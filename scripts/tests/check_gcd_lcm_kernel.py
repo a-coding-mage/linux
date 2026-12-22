@@ -658,7 +658,8 @@ def main():
         if args.caller == "rust": verify_rust_api(build)
         address, size = key_symbol(build)
         # This invariant makes the embedded link-time address valid in guest.
-        if "panic=-1 nokaslr" not in (ROOT / "scripts/tests/boot_kernel.py").read_text():
+        boot_source = (ROOT / "scripts/tests/boot_kernel.py").read_text()
+        if '"panic=-1"' not in boot_source or '"nokaslr"' not in boot_source:
             raise ValueError("the address-bound fixture requires boot_kernel.py nokaslr")
     except (OSError, ValueError, IndexError, KeyError, struct.error, subprocess.CalledProcessError) as error:
         parser.error(str(error))

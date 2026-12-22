@@ -1866,6 +1866,15 @@ config COMPAT_VDSO
 	  You must have a 32-bit build of glibc 2.22 or later for programs
 	  to seamlessly take advantage of this.
 
+config RUST_ARM64_VDSO32_GETTIME
+	bool "Use Rust for 32-bit compat vDSO time wrappers"
+	depends on RUST && COMPAT_VDSO
+	default n
+	help
+	  Build only the 32-bit compat vDSO gettimeofday and clock_gettime
+	  wrappers from their Rust translation. The original C implementation
+	  remains the default and reference implementation.
+
 config THUMB2_COMPAT_VDSO
 	bool "Compile the 32-bit vDSO for Thumb-2 mode" if EXPERT
 	depends on COMPAT_VDSO

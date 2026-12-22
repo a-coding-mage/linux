@@ -64,7 +64,7 @@ class InitMainBuild(unittest.TestCase):
                                     setting['HAS_SEPARATE_PREEMPT_RESCHED_BITS'] and not any(
                                         setting[name] for name in ('PARAVIRT_XXL', 'ARM64_PSEUDO_NMI', 'GCC_PLUGIN_LATENT_ENTROPY')))
                         self.assertEqual('CONFIG_RUST_INIT_MAIN=y' in config.read_text().splitlines(),
-                                         eligible and requested == 'y')
+                                         eligible and requested != 'n')
 
     def test_actual_makefile_c_rust_c_keeps_main_slot_and_inspection_owner(self):
         # Execute make's real rule selection, recording the selected standard

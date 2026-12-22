@@ -12,6 +12,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 from test_migration_invariants import environment
@@ -215,6 +216,15 @@ int main(void) {
             binary_stamp = products[0].stat().st_mtime_ns
             with (component / 'zorro.ids').open('ab') as stream:
                 stream.write(b'\nffff Test Vendor\n\t0001 Test Product\n')
+            ids = component / 'zorro.ids'
+            previous = products[1].stat().st_mtime_ns
+            deadline = time.monotonic() + 2
+            while ids.stat().st_mtime_ns <= previous and time.monotonic() < deadline:
+                # Some filesystems expose millisecond timestamps. Make the
+                # input observably newer than devlist.h before testing Kbuild.
+                time.sleep(0.01)
+                os.utime(ids, None)
+            self.assertGreater(ids.stat().st_mtime_ns, previous)
             build(sequence[-1])
             self.assertEqual(products[0].stat().st_mtime_ns, binary_stamp)
             self.assertEqual(products[1].read_bytes(), self.compare((component / 'zorro.ids').read_bytes(), 0)[3])

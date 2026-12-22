@@ -100,7 +100,15 @@ $(munge)-rust := y
 endif
 
 c-obj-vdso := note.o
+ifeq ($(CONFIG_RUST_ARM64_VDSO32_GETTIME),y)
+c-obj-vdso-gettimeofday :=
+c-obj-vdso-generic-gettimeofday := vgettimeofday-c.o
+rust-obj-vdso-gettimeofday := vgettimeofday.o
+else
 c-obj-vdso-gettimeofday := vgettimeofday.o
+c-obj-vdso-generic-gettimeofday :=
+rust-obj-vdso-gettimeofday :=
+endif
 
 ifneq ($(c-gettimeofday-y),)
 VDSO_CFLAGS_gettimeofday_o += -include $(c-gettimeofday-y)
@@ -109,11 +117,80 @@ endif
 VDSO_CFLAGS_REMOVE_vgettimeofday.o = $(CC_FLAGS_FTRACE) -Os
 
 # Build rules
-targets := $(c-obj-vdso) $(c-obj-vdso-gettimeofday) $(asm-obj-vdso) vdso.so vdso32.so.dbg vdso.so.raw
+targets := $(c-obj-vdso) $(c-obj-vdso-gettimeofday) \
+	$(c-obj-vdso-generic-gettimeofday) $(rust-obj-vdso-gettimeofday) \
+	$(asm-obj-vdso) vgettimeofday-c.o rust/libcore.rmeta \
+	rust/libcompiler_builtins.rmeta vdso.so vdso32.so.dbg vdso.so.raw
 c-obj-vdso := $(addprefix $(obj)/, $(c-obj-vdso))
 c-obj-vdso-gettimeofday := $(addprefix $(obj)/, $(c-obj-vdso-gettimeofday))
+c-obj-vdso-generic-gettimeofday := $(addprefix $(obj)/, $(c-obj-vdso-generic-gettimeofday))
+rust-obj-vdso-gettimeofday := $(addprefix $(obj)/, $(rust-obj-vdso-gettimeofday))
 asm-obj-vdso := $(addprefix $(obj)/, $(asm-obj-vdso))
-obj-vdso := $(c-obj-vdso) $(c-obj-vdso-gettimeofday) $(asm-obj-vdso)
+obj-vdso := $(c-obj-vdso) $(c-obj-vdso-gettimeofday) \
+	$(c-obj-vdso-generic-gettimeofday) $(rust-obj-vdso-gettimeofday) \
+	$(asm-obj-vdso)
+
+ifeq ($(CONFIG_RUST_ARM64_VDSO32_GETTIME),y)
+vdso32_rust_target := armv7-unknown-linux-gnueabi
+vdso32_rust_lib_src := $(or $(RUST_LIB_SRC),$(shell $(RUSTC) --print sysroot)/lib/rustlib/src/rust/library)
+vdso32_rust_features := +v8,-fp-armv8,-fpregs,-vfp2,-vfp3,-vfp4,-neon
+ifeq ($(CONFIG_THUMB2_COMPAT_VDSO),y)
+vdso32_rust_features := $(vdso32_rust_features),+thumb-mode
+endif
+vdso32_rust_core := $(obj)/rust/libcore.rmeta
+vdso32_rust_builtins := $(obj)/rust/libcompiler_builtins.rmeta
+vdso32_rust_cfg := $(if $(filter y,$(CONFIG_COMPAT_32BIT_TIME)),--cfg CONFIG_COMPAT_32BIT_TIME)
+vdso32_helper_ccflags := $(call cc32-option,-fkeep-static-functions,-fno-inline-functions)
+vdso32_helper_objcopy_flags := \
+	--globalize-symbol=__cvdso_clock_gettime \
+	--globalize-symbol=__cvdso_clock_getres \
+	--localize-symbol=__vdso_clock_gettime64 \
+	--localize-symbol=__vdso_clock_getres_time64 \
+	--localize-symbol=__aeabi_unwind_cpp_pr0 \
+	--localize-symbol=__aeabi_unwind_cpp_pr1 \
+	--localize-symbol=__aeabi_unwind_cpp_pr2
+ifeq ($(CONFIG_COMPAT_32BIT_TIME),y)
+vdso32_helper_objcopy_flags += \
+	--globalize-symbol=__cvdso_clock_gettime32 \
+	--globalize-symbol=__cvdso_clock_getres_time32 \
+	--globalize-symbol=__cvdso_gettimeofday \
+	--localize-symbol=__vdso_clock_gettime \
+	--localize-symbol=__vdso_clock_getres \
+	--localize-symbol=__vdso_gettimeofday
+endif
+
+quiet_cmd_vdso32_rust_core = RUSTC32C $@
+      cmd_vdso32_rust_core = mkdir -p $(dir $@); RUSTC_BOOTSTRAP=1 $(RUSTC) \
+	--crate-name core --edition=2021 --crate-type rlib --target=$(vdso32_rust_target) \
+	--sysroot=/dev/null --cfg no_fp_fmt_parse -Cpanic=abort \
+	-Ctarget-feature=$(vdso32_rust_features) --out-dir $(dir $@) \
+	--emit=dep-info=$(depfile) --emit=metadata=$@ $<
+$(vdso32_rust_core): $(vdso32_rust_lib_src)/core/src/lib.rs \
+	$(wildcard $(objtree)/include/config/RUSTC_VERSION_TEXT) FORCE
+	$(call if_changed_dep,vdso32_rust_core)
+
+quiet_cmd_vdso32_rust_builtins = RUSTC32B $@
+      cmd_vdso32_rust_builtins = mkdir -p $(dir $@); RUSTC_BOOTSTRAP=1 $(RUSTC) \
+	--crate-name compiler_builtins --edition=2021 --crate-type rlib \
+	--target=$(vdso32_rust_target) --sysroot=/dev/null \
+	--extern core=$(vdso32_rust_core) --cfg no_fp_fmt_parse -Cpanic=abort \
+	-Ctarget-feature=$(vdso32_rust_features) --out-dir $(dir $@) \
+	--emit=dep-info=$(depfile) --emit=metadata=$@ $<
+$(vdso32_rust_builtins): $(srctree)/rust/compiler_builtins.rs $(vdso32_rust_core) FORCE
+	$(call if_changed_dep,vdso32_rust_builtins)
+
+quiet_cmd_vdso32_rustc = RUSTC32  $@
+      cmd_vdso32_rustc = mkdir -p $(dir $@); RUSTC_BOOTSTRAP=1 $(RUSTC) \
+	--crate-name vgettimeofday --edition=2021 --crate-type rlib \
+	--target=$(vdso32_rust_target) --sysroot=/dev/null \
+	--extern core=$(vdso32_rust_core) --extern compiler_builtins=$(vdso32_rust_builtins) \
+	$(vdso32_rust_cfg) -Zcrate-attr=no_std -A non_camel_case_types \
+	-Cpanic=abort -Copt-level=2 -Crelocation-model=pic \
+	-Ctarget-feature=$(vdso32_rust_features) --out-dir $(obj) \
+	--emit=dep-info=$(depfile) --emit=obj=$@ $<
+$(obj)/vgettimeofday.o: $(src)/vgettimeofday.rs $(vdso32_rust_core) $(vdso32_rust_builtins) FORCE
+	$(call if_changed_dep,vdso32_rustc)
+endif
 
 targets += vdso.lds
 CPPFLAGS_vdso.lds += -P -C -U$(ARCH)
@@ -135,6 +212,9 @@ $(c-obj-vdso): %.o: %.c FORCE
 	$(call if_changed_dep,vdsocc)
 $(c-obj-vdso-gettimeofday): %.o: %.c FORCE
 	$(call if_changed_dep,vdsocc_gettimeofday)
+
+$(c-obj-vdso-generic-gettimeofday): $(src)/vgettimeofday.c $(c-gettimeofday-y) FORCE
+	$(call if_changed_dep,vdso32_gettimeofday)
 $(asm-obj-vdso): %.o: %.S FORCE
 	$(call if_changed_dep,vdsoas)
 
@@ -149,6 +229,9 @@ quiet_cmd_vdsocc = CC32    $@
       cmd_vdsocc = $(CC_COMPAT) -Wp,-MD,$(depfile) $(VDSO_CFLAGS) -c -o $@ $<
 quiet_cmd_vdsocc_gettimeofday = CC32    $@
       cmd_vdsocc_gettimeofday = $(CC_COMPAT) -Wp,-MD,$(depfile) $(VDSO_CFLAGS) $(VDSO_CFLAGS_gettimeofday_o) -c -o $@ $<
+quiet_cmd_vdso32_gettimeofday = CC32    $@
+      cmd_vdso32_gettimeofday = $(CC_COMPAT) -Wp,-MD,$(depfile) $(VDSO_CFLAGS) $(VDSO_CFLAGS_gettimeofday_o) $(vdso32_helper_ccflags) -c -o $@ $< && \
+	$(OBJCOPY) $(vdso32_helper_objcopy_flags) $@
 quiet_cmd_vdsoas = AS32    $@
       cmd_vdsoas = $(CC_COMPAT) -Wp,-MD,$(depfile) $(VDSO_AFLAGS) -c -o $@ $<
 

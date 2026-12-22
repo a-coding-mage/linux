@@ -5,6 +5,7 @@ arch/alpha/boot/tools/mkbb.rs d482bb509b7d065808de40ce78b5bca39f40b783
 arch/alpha/boot/tools/objstrip.rs d482bb509b7d065808de40ce78b5bca39f40b783
 arch/arm/vdso/vdsomunge.rs d482bb509b7d065808de40ce78b5bca39f40b783
 arch/arm64/kernel/pi/relacheck.rs d482bb509b7d065808de40ce78b5bca39f40b783
+arch/arm64/kernel/vdso32/vgettimeofday.rs d482bb509b7d065808de40ce78b5bca39f40b783
 arch/arm64/kvm/hyp/nvhe/gen-hyprel.rs d482bb509b7d065808de40ce78b5bca39f40b783
 arch/mips/boot/compressed/calc_vmlinuz_load_addr.rs d482bb509b7d065808de40ce78b5bca39f40b783
 arch/mips/boot/elf2ecoff.rs d482bb509b7d065808de40ce78b5bca39f40b783

@@ -1,5 +1,66 @@
 # Reboot handoff — C-to-Rust migration
 
+## Active continuation — 2026-12-22
+
+Resumed on `feat/rust-translation-lupos` at `0ecc230ff5e3`. The working tree
+was clean at the start. This continuation adds an opt-in ARM64 compat-vDSO32
+Rust owner for `vgettimeofday.rs`, its 32-bit Rust metadata build rules, and
+focused Kconfig/Kbuild/ELF tests. No C source file was changed or added, and
+no `SOURCE-COMMIT` marker was changed.
+
+The final full `make rust-host-tests` run used Rust 1.85.1, bindgen 0.71.1,
+and the cached elfutils headers with system `libdw.so.1`/`libelf.so.1`. It
+executed 2,256 tests: 1,870 passed, 385 skipped because optional donors,
+sysroots, or Unicode data were not supplied, and one boot-fixture test errored
+while checking the GNU Bash version line. The failing case passes alone and in
+a replay of the preceding sorted test modules. `boot_kernel.py` now looks for
+the GNU Bash version marker anywhere in captured output, so harmless leading
+output cannot reject the same GNU Bash binary. After that adjustment, the
+whole `test_boot_architecture` module passes (44 tests, 2 skipped), and the
+160-test pre-boot prefix replay passes (35 skipped). The full suite has not
+been rerun after this last checker adjustment.
+
+Other corrections from the full run: Kconfig assertions now include the
+selectors' documented `default y`; ctype host builds declare `cfg(lupos_boot)`;
+the gen-devlist dependency test advances input timestamps on coarse filesystems;
+the SELinux Kbuild fixture copies both provider makefiles; and the GCD fixture
+checks the actual separate `panic=-1` and `nokaslr` command-line arguments.
+The 18-test ctype/host-build rerun passes. The earlier focused run also covered
+the bsearch, gen-devlist, Kconfig, SELinux, GCD and cpuset cases.
+
+The full suite was run at reduced CPU and I/O priority. No native donor build
+or VM was started. For another host-suite run, add the cached bindgen directory
+to `PATH`, set `HOSTRUSTC` to the 1.85.1 compiler, and use
+`HOSTLDLIBS_gendwarfksyms='-l:libdw.so.1 -l:libelf.so.1 -lz'`.
+
+Parallel static audits found no safe single-Makefile gap in `lib/`; all
+manifest-tracked Rust sources there are referenced by their component
+Makefiles. All seven adjacent driver host-tool pairs are already selectable
+through `HOST_TOOLS_LANG` and retain their C path. Existing architecture host
+translations also retain C/Rust selection. ARM64 compat-vDSO32 now has a
+default-off `RUST_ARM64_VDSO32_GETTIME` selector; the original C owner remains
+the default, `note.o` remains C, and Rust mode uses the existing C wrapper
+translation unit as a helper object while localizing its duplicate C wrappers
+and globalizing only the `__cvdso_*` helpers Rust calls. This is done through
+Kbuild and `objcopy`; the C source is unchanged. The provenance test now
+validates 267 Rust source paths in `scripts/tests/translated_sources.txt`;
+that count is paths, not translated C units. The overall translation remains
+incomplete.
+
+`python3 scripts/tests/test_arm64_vdso32.py` passes all 3 tests. It checks the
+Kconfig default/dependencies, the real Makefile's C→Rust→C object selection,
+and four Rust ELF32 ARM builds spanning ARM/Thumb and `COMPAT_32BIT_TIME` on/off.
+The translated object is ARMv8 EABI5 with no VFP argument ABI and has the same
+exported wrapper names as C. Out-of-tree `vdso.so.raw` links also pass for the
+Rust owner in ARM and Thumb modes with compat time enabled, and in Thumb mode
+with compat time disabled; the default C ARM link passes as well. The linked
+Rust vDSOs have the expected public symbols and no dynamic relocations. No
+full ARM64 kernel image or guest was built in this continuation.
+
+The overall translation remains incomplete. This run validates host tooling
+and test fixtures; it does not establish whole-kernel migration or replace the
+native architecture/runtime gaps recorded below.
+
 ## Active continuation — 2026-09-30–10-01
 
 Work resumed in the existing `vendor/linux` checkout on

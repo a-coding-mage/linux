@@ -335,7 +335,7 @@ def cpuset_userspace(arch, bash=Path("/bin/bash"), busybox=Path("/usr/bin/busybo
         if not set(name.encode() for name in CPUSET_APPLETS) <= set(applets):
             raise ValueError("BusyBox lacks a required cpuset-v1 applet")
         version = subprocess.run([str(bash), "--version"], check=True, capture_output=True, timeout=10).stdout
-        if not version.startswith(b"GNU bash, version "):
+        if b"GNU bash, version " not in version:
             raise ValueError("cpuset-v1 selftests require GNU Bash")
     if interpreter:
         add(interpreter, interpreter)

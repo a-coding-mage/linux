@@ -101,7 +101,9 @@ def host_rust_flags(work):
 def copy_inputs(tree):
     for path in (COMPONENT / "genheaders.c", COMPONENT / "genheaders.rs",
                  COMPONENT / "Makefile", *(COMPONENT / "include" / h for h in
-                 (*HEADERS, "classmap.h", "initial_sid_to_string.h"))):
+                 (*HEADERS, "classmap.h", "initial_sid_to_string.h")),
+                 *(COMPONENT / "ss" / name for name in
+                   ("services-provider.mk", "policydb-provider.mk"))):
         destination = tree / path
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source(path), destination)

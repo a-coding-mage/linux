@@ -42,7 +42,7 @@ class InitMountsBuild(unittest.TestCase):
                                     (SELECTOR + '=' + requested + '\n' if requested else ''))
                                 run([tool, '--olddefconfig', source], cwd=work, env=env)
                                 self.assertEqual(SELECTOR + '=y' in config.read_text().splitlines(),
-                                                 rust == initrd == requested == 'y')
+                                                 rust == initrd == 'y' and requested != 'n')
 
     def native(self, variable):
         build, work, env, reader, watch = self.prepare(variable)

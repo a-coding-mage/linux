@@ -285,7 +285,7 @@ class InitNoinitramfsBuild(unittest.TestCase):
                                     ('CONFIG_RUST_INIT_NOINITRAMFS=' + selected + '\n' if selected else ''))
                                 run([tool, '--olddefconfig', source], cwd=work, env=env)
                                 self.assertEqual('CONFIG_RUST_INIT_NOINITRAMFS=y' in config.read_text().splitlines(),
-                                                 rust == selected == 'y' and initrd == 'n')
+                                                 rust == 'y' and initrd == 'n' and selected != 'n')
 
     def native(self, variable):
         build, work, env, reader, watch = self.prepare(variable)

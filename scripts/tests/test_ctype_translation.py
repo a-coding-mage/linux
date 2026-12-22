@@ -274,7 +274,8 @@ class CtypeTranslationTests(unittest.TestCase):
                      "--emit=obj", "-Crelocation-model=pic", "-Copt-level=2",
                      "-Cpanic=abort", "-Coverflow-checks=yes", "-Dwarnings",
                      "-Dunsafe-op-in-unsafe-fn", "-Wmissing-docs", "-Wrust-2018-idioms",
-                     "-Wunreachable-pub", "--check-cfg=cfg(CONFIG_RUST)"]
+                     "-Wunreachable-pub", "--check-cfg=cfg(CONFIG_RUST)",
+                     "--check-cfg=cfg(lupos_boot)"]
             if native:
                 flags += ["--cfg=CONFIG_RUST", "--extern", "ffi=" + str(ffi)]
             run(cls.rustc + flags + [source, "-o", obj])
@@ -292,7 +293,8 @@ class CtypeTranslationTests(unittest.TestCase):
         flags = ["--edition=2021", "-Crelocation-model=pic", "-Copt-level=2",
                  "-Cpanic=abort", "-Coverflow-checks=yes", "-Dwarnings",
                  "-Dunsafe-op-in-unsafe-fn", "-Wmissing-docs", "-Wrust-2018-idioms",
-                 "-Wunreachable-pub", "--check-cfg=cfg(CONFIG_RUST)", "--cfg=CONFIG_RUST"]
+                 "-Wunreachable-pub", "--check-cfg=cfg(CONFIG_RUST)",
+                 "--check-cfg=cfg(lupos_boot)", "--cfg=CONFIG_RUST"]
         cls.independent_flags = flags
         cls.native_ffi = native_ffi
         owner = cls.directory / "table-owner.rs"
