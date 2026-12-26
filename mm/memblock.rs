@@ -1324,7 +1324,7 @@ mod sparse_pfn {
         }
         #[cfg(not(CONFIG_X86_64))]
         {
-            b::RUST_MEMBLOCK_NR_SECTION_ROOTS
+            b::rust_memblock_nr_section_roots()
         }
     }
 

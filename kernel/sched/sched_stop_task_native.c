@@ -8,7 +8,7 @@
 
 #include "sched_stop_task_registration.inc"
 
-int lupos_stop_task_cpu(struct task_struct *p)
+int lupos_stop_task_task_cpu(struct task_struct *p)
 {
 	return task_cpu(p);
 }

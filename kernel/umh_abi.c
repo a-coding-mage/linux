@@ -4,6 +4,7 @@
  * remains exactly include/linux/umh.h; all setup policy remains in umh.rs.
  */
 #include "umh_native_bindings.h"
+#include <linux/export.h>
 
 struct subprocess_info *call_usermodehelper_setup(const char *path, char **argv,
 		char **envp, gfp_t gfp_mask,
@@ -17,3 +18,13 @@ struct subprocess_info *call_usermodehelper_setup(const char *path, char **argv,
 
 	return lupos_umh_setup_body(path, argv, envp, gfp_mask, &callbacks, data);
 }
+
+/* Export records for the entry points of umh.c. All but
+ * call_usermodehelper_setup() are Rust body symbols, not C forwarding wrappers.
+ */
+EXPORT_SYMBOL_GPL(usermodehelper_read_trylock);
+EXPORT_SYMBOL_GPL(usermodehelper_read_lock_wait);
+EXPORT_SYMBOL_GPL(usermodehelper_read_unlock);
+EXPORT_SYMBOL(call_usermodehelper_setup);
+EXPORT_SYMBOL(call_usermodehelper_exec);
+EXPORT_SYMBOL(call_usermodehelper);

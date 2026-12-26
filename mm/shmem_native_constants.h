@@ -2,6 +2,22 @@
 #ifndef RUST_SHMEM_CONSTANTS_H
 #define RUST_SHMEM_CONSTANTS_H
 #define SM_CONST(n) static const __typeof__(n) RUST_SHMEM_##n = (n)
+/*
+ * bindgen emits an unsigned value above S64_MAX as an extern static, which has
+ * no definition to link against. The same bits as a long become a constant.
+ */
+#define SM_CONST_HIGH(n) static const long RUST_SHMEM_##n = (long)(n)
+/* Enumerators are not macros: an #ifdef guard would silently drop them. */
+SM_CONST(AOP_WRITEPAGE_ACTIVATE);
+SM_CONST(DCACHE_DONTCACHE);
+SM_CONST(FILEID_INVALID);
+SM_CONST(GRPQUOTA);
+SM_CONST(MPOL_DEFAULT);
+SM_CONST(USRQUOTA);
+SM_CONST(VM_FAULT_LOCKED);
+SM_CONST(VM_FAULT_MAJOR);
+SM_CONST(VM_FAULT_NOPAGE);
+SM_CONST(VM_FAULT_RETRY);
 #ifdef ATTR_MODE
 SM_CONST(ATTR_MODE);
 #endif
@@ -128,14 +144,17 @@ SM_CONST(F_SEAL_SHRINK);
 #ifdef F_SEAL_WRITE
 SM_CONST(F_SEAL_WRITE);
 #endif
+#ifdef GFP_CONSTRAINT_MASK
+SM_CONST(GFP_CONSTRAINT_MASK);
+#endif
 #ifdef GFP_KERNEL
 SM_CONST(GFP_KERNEL);
 #endif
 #ifdef GFP_KERNEL_ACCOUNT
 SM_CONST(GFP_KERNEL_ACCOUNT);
 #endif
-#ifdef GRPQUOTA
-SM_CONST(GRPQUOTA);
+#ifdef GFP_RECLAIM_MASK
+SM_CONST(GFP_RECLAIM_MASK);
 #endif
 #ifdef CONFIG_PGTABLE_HAS_HUGE_LEAVES
 SM_CONST(HPAGE_PMD_NR);
@@ -148,14 +167,18 @@ SM_CONST(L1_CACHE_BYTES);
 #ifdef MAP_FIXED
 SM_CONST(MAP_FIXED);
 #endif
-#ifdef MAX
-SM_CONST(MAX);
-#endif
 #ifdef MAX_LFS_FILESIZE
 SM_CONST(MAX_LFS_FILESIZE);
 #endif
 #ifdef MAX_PAGECACHE_ORDER
-SM_CONST(MAX_PAGECACHE_ORDER);
+/*
+ * min() is a statement expression, which a file-scope initializer cannot use.
+ * MIN() takes the same operands; the has_transparent_hugepage leaf asserts
+ * that both spellings agree.
+ */
+#define SM_MAX_PAGECACHE_ORDER MIN(MAX_XAS_ORDER, PREFERRED_MAX_PAGECACHE_ORDER)
+static const __typeof__(SM_MAX_PAGECACHE_ORDER) RUST_SHMEM_MAX_PAGECACHE_ORDER =
+	SM_MAX_PAGECACHE_ORDER;
 #endif
 #ifdef NAME_MAX
 SM_CONST(NAME_MAX);
@@ -164,7 +187,7 @@ SM_CONST(NAME_MAX);
 SM_CONST(O_RDWR);
 #endif
 #ifdef PAGE_MASK
-SM_CONST(PAGE_MASK);
+SM_CONST_HIGH(PAGE_MASK);
 #endif
 #ifdef PAGE_SHIFT
 SM_CONST(PAGE_SHIFT);
@@ -281,7 +304,7 @@ SM_CONST(SHMEM_SEEN_QUOTA);
 SM_CONST(SHORT_SYMLINK_LEN);
 #endif
 #ifdef SHRINK_STOP
-SM_CONST(SHRINK_STOP);
+SM_CONST_HIGH(SHRINK_STOP);
 #endif
 #ifdef SLAB_ACCOUNT
 SM_CONST(SLAB_ACCOUNT);
@@ -349,13 +372,13 @@ SM_CONST(THP_FILE_FALLBACK);
 SM_CONST(THP_FILE_FALLBACK_CHARGE);
 #endif
 #ifdef THP_ORDERS_ALL_FILE_DEFAULT
-SM_CONST(THP_ORDERS_ALL_FILE_DEFAULT);
+#define SM_THP_ORDERS_ALL_FILE_DEFAULT \
+	((BIT(SM_MAX_PAGECACHE_ORDER + 1) - 1) & ~BIT(0))
+static const __typeof__(SM_THP_ORDERS_ALL_FILE_DEFAULT)
+	RUST_SHMEM_THP_ORDERS_ALL_FILE_DEFAULT = SM_THP_ORDERS_ALL_FILE_DEFAULT;
 #endif
 #ifdef TMPFS_MAGIC
 SM_CONST(TMPFS_MAGIC);
-#endif
-#ifdef USRQUOTA
-SM_CONST(USRQUOTA);
 #endif
 #ifdef UTF8_LATEST
 SM_CONST(UTF8_LATEST);
@@ -391,4 +414,5 @@ SM_CONST(__GFP_NOMEMALLOC);
 SM_CONST(__GFP_NOWARN);
 #endif
 #undef SM_CONST
+#undef SM_CONST_HIGH
 #endif

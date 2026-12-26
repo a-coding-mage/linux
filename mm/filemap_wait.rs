@@ -5,7 +5,24 @@ const PAGE_WAIT_TABLE_SIZE: usize = 1 << PAGE_WAIT_TABLE_BITS;
 #[link_section = ".data..cacheline_aligned"]
 static mut FOLIO_WAIT_TABLE: rust_filemap_wait_table = unsafe { zeroed() };
 static mut SYSCTL_PAGE_LOCK_UNFAIRNESS: c_int = 5;
-static mut FILEMAP_SYSCTL_TABLE: [ctl_table; 1] = unsafe { zeroed() };
+#[repr(transparent)]
+struct FilemapSysctlTable([ctl_table; 1]);
+// The descriptor is immutable, as in C; its data keeps the native access rules.
+unsafe impl Sync for FilemapSysctlTable {}
+// SYSCTL_ZERO is an address into the native sysctl_vals object.
+static FILEMAP_SYSCTL_TABLE: FilemapSysctlTable = FilemapSysctlTable([ctl_table {
+    procname: kernel::str::as_char_ptr_in_const_context(c"page_lock_unfairness"),
+    data: addr_of_mut!(SYSCTL_PAGE_LOCK_UNFAIRNESS).cast(),
+    maxlen: size_of::<c_int>() as c_int,
+    mode: 0o644,
+    proc_handler: Some(proc_dointvec_minmax),
+    extra1: addr_of!(sysctl_vals)
+        .cast::<c_int>()
+        .wrapping_add(RUST_FILEMAP_SYSCTL_ZERO_INDEX as usize)
+        .cast_mut()
+        .cast(),
+    ..unsafe { zeroed() }
+}]);
 unsafe fn folio_waitqueue(folio: *mut folio) -> *mut wait_queue_head_t {
     addr_of_mut!(FOLIO_WAIT_TABLE.queues)
         .cast::<wait_queue_head_t>()
@@ -23,17 +40,11 @@ pub unsafe extern "C" fn pagecache_init() {
         );
     }
     page_writeback_init();
-    let table = addr_of_mut!(FILEMAP_SYSCTL_TABLE).cast::<ctl_table>();
-    sysctl_set_procname(
-        table,
-        kernel::str::as_char_ptr_in_const_context(c"page_lock_unfairness"),
+    rust_filemap_register_sysctl_init(
+        kernel::str::as_char_ptr_in_const_context(c"vm"),
+        addr_of!(FILEMAP_SYSCTL_TABLE.0).cast(),
+        1,
     );
-    sysctl_set_data(table, addr_of_mut!(SYSCTL_PAGE_LOCK_UNFAIRNESS).cast());
-    sysctl_set_maxlen(table, size_of::<c_int>() as c_int);
-    sysctl_set_mode(table, 0o644);
-    sysctl_set_proc_handler(table, Some(proc_dointvec_minmax));
-    sysctl_set_extra1(table, rust_filemap_sysctl_zero());
-    rust_filemap_register_sysctl_init(kernel::str::as_char_ptr_in_const_context(c"vm"), table, 1);
 }
 unsafe extern "C" fn wake_page_function(
     wait: *mut wait_queue_entry_t,
@@ -115,8 +126,10 @@ unsafe fn folio_wait_bit_common(
     let wait_page = wait_page.as_mut_ptr();
     let wait = addr_of_mut!((*wait_page).wait);
     let mut thrashing = false;
-    let mut pflags = MaybeUninit::<c_ulong>::uninit();
-    let mut in_thrashing = MaybeUninit::<bool>::uninit();
+    // Zeroed, as INIT_STACK_ALL_ZERO does in C: delay accounting may be enabled
+    // during the wait, and then only the "end" call looks at in_thrashing.
+    let mut pflags = MaybeUninit::<c_ulong>::zeroed();
+    let mut in_thrashing = MaybeUninit::<bool>::zeroed();
     if bit_nr == PG_locked as c_int && !folio_test_uptodate(folio) && folio_test_workingset(folio) {
         delayacct_thrashing_start(in_thrashing.as_mut_ptr());
         psi_memstall_enter(pflags.as_mut_ptr());
@@ -188,8 +201,10 @@ pub unsafe extern "C" fn softleaf_entry_wait_on_locked(entry: softleaf_t, ptl: *
     let wait_page = wait_page.as_mut_ptr();
     let wait = addr_of_mut!((*wait_page).wait);
     let mut thrashing = false;
-    let mut pflags = MaybeUninit::<c_ulong>::uninit();
-    let mut in_thrashing = MaybeUninit::<bool>::uninit();
+    // Zeroed, as INIT_STACK_ALL_ZERO does in C: delay accounting may be enabled
+    // during the wait, and then only the "end" call looks at in_thrashing.
+    let mut pflags = MaybeUninit::<c_ulong>::zeroed();
+    let mut in_thrashing = MaybeUninit::<bool>::zeroed();
     let folio = softleaf_to_folio(entry);
     let q = folio_waitqueue(folio);
     if !folio_test_uptodate(folio) && folio_test_workingset(folio) {

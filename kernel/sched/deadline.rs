@@ -4,7 +4,8 @@
 // SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
 // RECONCILED-SOURCE-COMMIT: e1d84f501551943a11f4c5271e9f5c85d7e15168
 // SOURCE ONLY: incomplete owner, inactive admission. See deadline review inventory.
-#![no_std]
+//! Rust source owner of kernel/sched/deadline.c.
+#![allow(missing_docs)]
 use core::ptr::{addr_of, addr_of_mut};
 use kernel::ffi::{c_int, c_uint, c_ulong};
 use kernel::bindings::sched_deadline as b;

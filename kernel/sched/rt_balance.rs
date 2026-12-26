@@ -325,7 +325,8 @@ unsafe extern "C" fn pull_rt_task(this_rq: *mut b::rq) {
         if rt_overload_count == 1 && b::rust_rt_cpumask_test_cpu((*this_rq).cpu as _, b::rust_rt_rd_rto_mask((*this_rq).rd)) { return; }
         #[cfg(all(CONFIG_IRQ_WORK, CONFIG_SMP))]
         if b::rust_rt_feat_RT_PUSH_IPI() { tell_cpu_to_push(this_rq); return; }
-        each_cpu(b::rust_rt_rd_rto_mask((*this_rq).rd), |cpu| {
+        // The body drops this_rq's lock, after which this_rq->rd may be another domain.
+        each_cpu_of(|| b::rust_rt_rd_rto_mask((*this_rq).rd), |cpu| {
             if this_cpu == cpu { return; }
             let src_rq = b::rust_rt_cpu_rq(cpu);
             if (*src_rq).rt.highest_prio.next >= (*this_rq).rt.highest_prio.curr { return; }

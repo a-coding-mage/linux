@@ -4,7 +4,6 @@
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. SOURCE ONLY, not build-admitted.
 // Kernel-provided layouts and primitives remain authoritative.
 //! Scheduler debug owners, continued with configured native interfaces.
-#![no_std]
 compile_error!("Lupos scheduler debug source proposal is not build-admitted; qualification is incomplete");
 
 use core::ptr::{addr_of, addr_of_mut, null_mut};

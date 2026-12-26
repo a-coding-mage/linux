@@ -97,6 +97,14 @@ config RUSTC_CLANG_LLVM_COMPATIBLE
 	  LTO) require the same LLVM major version to work properly. For best
 	  compatibility it is recommended that the exact same LLVM is used.
 
+config CLANG_READS_RUSTC_LLVM_IR
+	bool
+	default y if CC_IS_CLANG && RUSTC_LLVM_MAJOR_VERSION <= $(shell,expr $(cc-version) / 10000)
+	help
+	  This indicates whether Clang can read the LLVM IR that rustc emits.
+	  LLVM reads IR from its own or an older major version, but not from a
+	  newer one.
+
 config ARCH_HAS_CC_CAN_LINK
 	bool
 
@@ -2282,6 +2290,9 @@ config RUST
 	select CFI_ICALL_NORMALIZE_INTEGERS if CFI
 	depends on !KASAN || CC_IS_CLANG
 	depends on !KASAN_SW_TAGS || RUSTC_VERSION >= 109600
+	# rustc cannot emit KMSAN instrumentation, so whatever Rust code writes or
+	# returns looks uninitialized to C, and the reports never stop.
+	depends on !KMSAN
 	help
 	  Enables Rust support in the kernel.
 
@@ -2294,6 +2305,25 @@ config RUST
 	  See Documentation/rust/ for more information.
 
 	  If unsure, say N.
+
+config RUST_NATIVE_POLICY_SUPPORTED
+	def_bool y
+	depends on RUST
+	depends on !STACKPROTECTOR || (X86_64 && SMP && STACKPROTECTOR_STRONG)
+	depends on !STACKPROTECTOR || CLANG_READS_RUSTC_LLVM_IR
+	depends on !STACKPROTECTOR || !(RUST_INLINE_HELPERS || LTO_CLANG)
+	depends on !STACKPROTECTOR || !(KSTACK_ERASE || GCC_PLUGIN_LATENT_ENTROPY || KCOV)
+	depends on !STACKPROTECTOR || !GCOV_PROFILE_ALL
+	help
+	  Some Rust owners replace C files that are built with the stack
+	  protector. scripts/Makefile.rust-native-policy gives them the same
+	  protection by merging rustc's LLVM IR with IR from Clang. This symbol
+	  mirrors the configurations which that makefile accepts, so that those
+	  owners are not offered where their build would stop with an error.
+
+	  Without it, their selectors are unset and the original C files are
+	  built. Configurations that require a Rust owner must check that its
+	  selector is set.
 
 source "kernel/Kconfig.pid-rust"
 source "kernel/Kconfig.exit-rust"
@@ -2317,6 +2347,8 @@ config RUST_INIT_MAIN
 	depends on HAS_SEPARATE_PREEMPT_RESCHED_BITS
 	depends on !PARAVIRT_XXL && !ARM64_PSEUDO_NMI
 	depends on !GCC_PLUGIN_LATENT_ENTROPY
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !(KASAN || KCSAN)
 	default y
 	help
 	  Build init/main.o from the Rust translation of the kernel boot
@@ -2380,6 +2412,8 @@ config RUST_INIT_INITRAMFS
 	bool "Rust initramfs extraction and population"
 	depends on RUST && BLK_DEV_INITRD
 	depends on !GCC_PLUGIN_LATENT_ENTROPY
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !(KASAN || KCSAN)
 	default y
 	help
 	  Build init/initramfs.o from the Rust implementation. Archive parsing,
@@ -2578,6 +2612,8 @@ config RUST_FORK
 	bool "Rust process creation and task/MM lifetime"
 	depends on RUST && X86_64 && MMU && THREAD_INFO_IN_TASK
 	depends on !RANDSTRUCT && !GCC_PLUGIN_LATENT_ENTROPY && !CFI
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !(KASAN || KCSAN)
 	default y
 	help
 	  Select Rust as the sole algorithm owner of kernel/fork.o, including

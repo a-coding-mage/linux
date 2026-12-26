@@ -26,22 +26,18 @@ RF_CONST(FMODE_WRITE);
 RF_CONST(GFP_KERNEL);
 RF_CONST(GFP_NOWAIT);
 RF_CONST(GFP_RECLAIM_MASK);
-RF_CONST(INIT_COLD);
 RF_CONST(IOCB_DIRECT);
 RF_CONST(IOCB_DONTCACHE);
 RF_CONST(IOCB_NOIO);
 RF_CONST(IOCB_NOWAIT);
 RF_CONST(IOCB_WAITQ);
 RF_CONST(MAY_WRITE);
-#ifdef CONFIG_NUMA
-RF_CONST(NO_INTERLEAVE_INDEX);
-#endif
 RF_CONST(PAGECACHE_TAG_DIRTY);
 RF_CONST(PAGECACHE_TAG_WRITEBACK);
 RF_CONST(PAGE_SHIFT);
 RF_CONST(PAGE_SIZE);
 #ifdef CONFIG_MMU
-RF_CONST(PMD_MASK);
+RF_CONST(PMD_SIZE);
 #endif
 RF_CONST(SEEK_DATA);
 RF_CONST(SZ_2M);
@@ -69,6 +65,21 @@ RF_CONST(__GFP_NORETRY);
 RF_CONST(__GFP_NOWARN);
 RF_CONST(__GFP_WRITE);
 #undef RF_CONST
+/*
+ * Bindgen cannot emit unsigned values above the signed maximum as constants;
+ * expose these through their complements.
+ */
+#ifdef CONFIG_MMU
+static_assert(PMD_MASK == ~(PMD_SIZE - 1));
+#endif
+#ifdef CONFIG_NUMA
+static const __typeof__(NO_INTERLEAVE_INDEX)
+	RUST_FILEMAP_NO_INTERLEAVE_INDEX_COMPLEMENT = ~NO_INTERLEAVE_INDEX;
+#endif
+/* Derived from the actual SYSCTL_ZERO pointer macro, not a duplicated number. */
+enum {
+	RUST_FILEMAP_SYSCTL_ZERO_INDEX = (const int *)SYSCTL_ZERO - sysctl_vals,
+};
 #if defined(CONFIG_CC_HAS_SANE_FUNCTION_ALIGNMENT) || (CONFIG_FUNCTION_ALIGNMENT == 0)
 static const bool RUST_FILEMAP_CFG_INIT_COLD = true;
 #endif

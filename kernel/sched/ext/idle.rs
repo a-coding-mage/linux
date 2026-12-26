@@ -7,7 +7,6 @@
  * Native leaves are an explicit, unqualified C runtime boundary, not Rust
  * algorithm coverage. No old idle.c/ext.c implementation fallback is admitted.
  */
-#![no_std]
 
 //! # Common FFI safety requirements
 //!

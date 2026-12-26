@@ -6,6 +6,7 @@
  * Configured native headers own all layouts and constants. Opaque objects are
  * never allocated, dereferenced, or borrowed as Rust references here.
  */
+//! Automatic session task groups; owner of kernel/sched/autogroup.c.
 #[cfg(CONFIG_RUST_SCHED_AUTOGROUP)]
 compile_error!("SOURCE ONLY HOLD: scheduler autogroup is not admitted");
 

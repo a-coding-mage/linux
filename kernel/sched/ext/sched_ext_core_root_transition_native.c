@@ -17,6 +17,8 @@ static s32 scx_enable(struct scx_enable_cmd *cmd, struct bpf_link *link)
 	static DEFINE_MUTEX(helper_mutex);
 	return lupos_scx_root_enable_body(cmd, link, &helper, &helper_mutex);
 }
+int lupos_scx_st_enable(struct scx_enable_cmd *cmd, struct bpf_link *link)
+{ return scx_enable(cmd, link); }
 
 struct scx_enable_cmd *lupos_scx_root_work_cmd(struct kthread_work *work)
 { return container_of(work, struct scx_enable_cmd, work); }
@@ -182,5 +184,4 @@ void lupos_scx_root_warn_disabled_at_tail(void)
 void lupos_scx_root_warn_set_enabling(void)
 { WARN_ON_ONCE(scx_set_enable_state(SCX_ENABLING) != SCX_DISABLED); }
 void lupos_scx_root_warn_root_present(void) { WARN_ON_ONCE(scx_root); }
-void lupos_scx_root_warn_init_task_enabled(void) { WARN_ON_ONCE(scx_init_task_enabled); }
 void lupos_scx_root_warn_cgroup_enabled(void) { WARN_ON_ONCE(scx_cgroup_enabled); }

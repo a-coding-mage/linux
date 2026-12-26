@@ -6,10 +6,6 @@
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_bypass_bindings.h"
 
-/* Preserve timer_setup's actual static native callback identity and CFI type. */
-static void scx_bypass_lb_timerfn(struct timer_list *timer)
-{ lupos_scx_core_bypass_lb_timer_body(timer); }
-
 /* The self-referential native initializer and its READ_ONCE(donor_dsq->seq)
  * precede the body's nr/parameter reads, just as ext.c:5715. The cursor stays
  * at this address through every lock-drop/reacquire and is never copied. */
@@ -25,10 +21,9 @@ u32 lupos_scx_core_bypass_cpu_cursor_frame(struct scx_sched *sch,
 
 struct rq *lupos_scx_core_bypass_cpu_rq(int cpu) { return cpu_rq(cpu); }
 u32 lupos_scx_core_bypass_nr_read_once(struct scx_dispatch_q *dsq) { return READ_ONCE(dsq->nr); }
-/* DIV_ROUND_UP evaluates d twice. F00 permits this exact macro envelope to
- * reference its one private slot after common-native composition. */
+/* DIV_ROUND_UP evaluates d twice, so the slot is read twice as in ext.c. */
 u32 lupos_scx_core_bypass_delta_threshold(u32 min_delta_us)
-{ return DIV_ROUND_UP(min_delta_us, READ_ONCE(scx_slice_bypass_us)); }
+{ return DIV_ROUND_UP(min_delta_us, lupos_scx_core_slice_bypass_us_read_once()); }
 u64 lupos_scx_core_bypass_ktime_get_ns(void) { return ktime_get_ns(); }
 void lupos_scx_core_bypass_rq_lock_irq(struct rq *rq) { raw_spin_rq_lock_irq(rq); }
 void lupos_scx_core_bypass_rq_unlock_irq(struct rq *rq) { raw_spin_rq_unlock_irq(rq); }
@@ -99,10 +94,7 @@ bool lupos_scx_core_bypass_dsp_enabled(struct scx_sched *sch) { return scx_bypas
 void lupos_scx_core_bypass_mod_timer(struct timer_list *timer, u32 intv_us)
 { mod_timer(timer, jiffies + usecs_to_jiffies(intv_us)); }
 bool lupos_scx_core_bypass_timer_pending(struct timer_list *timer) { return timer_pending(timer); }
-/* Keep both lockdep sites and all seven warning-state objects separate. */
-/* F00 owns this one private lock; exact operands retain diagnostic text. */
-void lupos_scx_core_bypass_assert_inc_lock(void) { lockdep_assert_held(&scx_bypass_lock); }
-void lupos_scx_core_bypass_assert_dec_lock(void) { lockdep_assert_held(&scx_bypass_lock); }
+/* Keep all seven warning-state objects separate. */
 void lupos_scx_core_bypass_warn_inc_depth(struct scx_sched *sch) { WARN_ON_ONCE(sch->bypass_depth < 0); }
 void lupos_scx_core_bypass_warn_dec_depth(struct scx_sched *sch) { WARN_ON_ONCE(sch->bypass_depth < 1); }
 void lupos_scx_core_bypass_depth_write_once(struct scx_sched *sch, s32 depth) { WRITE_ONCE(sch->bypass_depth, depth); }

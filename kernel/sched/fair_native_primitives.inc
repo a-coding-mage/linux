@@ -37,6 +37,8 @@ FAIR_LEAF(struct task_struct *, rq_curr_once, (struct rq *rq), { return READ_ONC
 FAIR_LEAF(struct task_struct *, current, (void), { return current; })
 FAIR_LEAF(int, task_cpu, (struct task_struct *p), { return task_cpu(p); })
 FAIR_LEAF(struct rq *, task_rq, (struct task_struct *p), { return task_rq(p); })
+/* An inline function without CONFIG_SMP. */
+FAIR_LEAF(void, set_task_cpu, (struct task_struct *p, unsigned int cpu), { set_task_cpu(p, cpu); })
 FAIR_LEAF(struct task_struct *, task_of, (struct sched_entity *se), { return task_of(se); })
 FAIR_LEAF(bool, entity_is_task, (struct sched_entity *se), { return entity_is_task(se); })
 FAIR_LEAF(struct cfs_rq *, cfs_rq_of, (const struct sched_entity *se), { return cfs_rq_of(se); })
@@ -73,6 +75,7 @@ FAIR_LEAF(void, list_splice_init, (struct list_head *a, struct list_head *b), { 
 FAIR_LEAF(void, init_list_head, (struct list_head *a), { INIT_LIST_HEAD(a); })
 FAIR_LEAF(bool, list_empty, (const struct list_head *a), { return list_empty(a); })
 FAIR_LEAF(struct list_head *, list_next_rcu, (struct list_head *a), { return rcu_dereference_raw(a->next); })
+FAIR_LEAF(struct rb_node *, rb_last, (const struct rb_root *root), { return rb_last(root); })
 FAIR_LEAF(struct rb_node *, rb_parent, (struct rb_node *n), { return rb_parent(n); })
 FAIR_LEAF(void, rb_add_augmented_cached, (struct rb_node *n, struct rb_root_cached *root, bool (*less)(struct rb_node *, const struct rb_node *), const struct rb_augment_callbacks *cb), { rb_add_augmented_cached(n, root, less, cb); })
 FAIR_LEAF(void, rb_erase_augmented_cached, (struct rb_node *n, struct rb_root_cached *root, const struct rb_augment_callbacks *cb), { rb_erase_augmented_cached(n, root, cb); })

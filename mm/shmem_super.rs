@@ -67,7 +67,7 @@ unsafe extern "C" fn shmem_fill_super(sb: *mut super_block, fc: *mut fs_context)
         {
             (*sb).s_flags |= RUST_SHMEM_SB_NOUSER as c_ulong;
         }
-        (*sb).s_d_flags |= DCACHE_DONTCACHE as c_uint;
+        (*sb).s_d_flags |= RUST_SHMEM_DCACHE_DONTCACHE as c_uint;
         (*info).max_blocks = (*ctx).blocks as c_ulong;
         (*info).max_inodes = (*ctx).inodes as c_ulong;
         (*info).free_ispace = (*info)

@@ -117,15 +117,14 @@ static const unsigned long RUST_MEMBLOCK_NR_SECTION_ROOTS_L4 = NR_SECTION_ROOTS;
 #define pgtable_l5_enabled() 1
 static const unsigned long RUST_MEMBLOCK_NR_SECTION_ROOTS_L5 = NR_SECTION_ROOTS;
 #pragma pop_macro("pgtable_l5_enabled")
-#else
-/* Other native schemas must supply a constant root count. Do not invent an
- * architecture's runtime physical-address-width policy here. */
-static_assert(__builtin_constant_p(NR_SECTION_ROOTS));
-static const unsigned long RUST_MEMBLOCK_NR_SECTION_ROOTS = NR_SECTION_ROOTS;
 #endif
 #endif /* __BINDGEN__ */
 #ifdef CONFIG_X86_64
 bool rust_memblock_cpu_has_la57(void);
+#else
+/* The root count can depend on a runtime physical address width, as with arm64
+ * LPA2. Do not invent an architecture's policy here: evaluate its own macro. */
+unsigned long rust_memblock_nr_section_roots(void);
 #endif
 void rust_memblock_preempt_disable(void);
 void rust_memblock_preempt_enable(void);

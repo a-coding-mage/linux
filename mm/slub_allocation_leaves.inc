@@ -105,7 +105,7 @@ RSL_LEAF(void __init, setup_kmalloc_cache_index_table, (void), setup_kmalloc_cac
 RSL_LEAF(void __init, create_kmalloc_caches, (void), create_kmalloc_caches();)
 RSL_LEAF(struct kmem_cache *, kmalloc_cache_at, (enum kmalloc_cache_type t, unsigned int idx), return kmalloc_caches[t][idx];)
 RSL_LEAF(unsigned int, debug_guardpage_minorder, (void), return debug_guardpage_minorder();)
-RSL_LEAF(void, hash_pointers_finalize, (bool debug), hash_pointers_finalize(debug);)
+RSL_LEAF(void __init, hash_pointers_finalize, (bool debug), hash_pointers_finalize(debug);)
 RSL_LEAF(unsigned long, get_random_long, (void), return get_random_long();)
 RSL_LEAF(struct slub_percpu_sheaves __percpu *, alloc_percpu_sheaves, (void), return alloc_percpu(struct slub_percpu_sheaves);)
 RSL_LEAF(unsigned long *, bitmap_alloc, (unsigned int n, gfp_t f), return bitmap_alloc(n,f);)
@@ -133,7 +133,7 @@ RSL_LEAF(struct zone *, zonelist_zone, (struct zoneref *p), return zonelist_zone
 #endif
 #ifdef CONFIG_HARDENED_USERCOPY
 RSL_LEAF(void *, kfence_object_start, (const void *p), return kfence_object_start(p);)
-RSL_LEAF(void, usercopy_abort, (const char *why, const char *name, bool to_user, unsigned long offset, unsigned long n), usercopy_abort(why,name,to_user,offset,n);)
+RSL_LEAF(void __noreturn, usercopy_abort, (const char *why, const char *name, bool to_user, unsigned long offset, unsigned long n), usercopy_abort(why,name,to_user,offset,n);)
 #endif
 #ifdef CONFIG_STACKDEPOT
 RSL_LEAF(unsigned int, stack_depot_fetch, (depot_stack_handle_t h, unsigned long **p), return stack_depot_fetch(h,p);)

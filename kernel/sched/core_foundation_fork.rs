@@ -180,7 +180,7 @@ pub unsafe extern "C" fn to_ratio(period: u64, runtime: u64) -> u64 {
     // SAFETY: The native division is reached only with a nonzero period;
     // its scalar arguments require no pointer lifetime or shared-state access.
     unsafe {
-        if runtime == LUPOS_CORE_RUNTIME_INF {
+        if runtime == RUNTIME_INF {
             return LUPOS_CORE_BW_UNIT;
         }
         if period == 0 {

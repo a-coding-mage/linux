@@ -287,7 +287,7 @@ pub unsafe extern "C" fn wait_bit_init() {
     // SAFETY: The caller upholds the native wait API pointer and locking contract.
     unsafe {
     for i in 0..LUPOS_WAITING_WAIT_TABLE_SIZE {
-        lupos_waiting_init_bit_waitqueue_head(lupos_waiting_bit_table().add(i as usize));
+        lupos_waiting_init_bit_waitqueue_head(i as c_int);
     }
 
     }

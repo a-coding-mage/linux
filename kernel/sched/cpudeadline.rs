@@ -32,17 +32,17 @@ use kernel::ffi::{c_int, c_uint, c_ulong, c_void};
 
 #[inline]
 fn parent(i: c_int) -> c_int {
-    (i - 1) >> 1
+    i.wrapping_sub(1) >> 1
 }
 
 #[inline]
 fn left_child(i: c_int) -> c_int {
-    (i << 1) + 1
+    (i << 1).wrapping_add(1)
 }
 
 #[inline]
 fn right_child(i: c_int) -> c_int {
-    (i << 1) + 2
+    (i << 1).wrapping_add(2)
 }
 
 unsafe fn cpudl_heapify_down(cp: *mut cpudl, mut idx: c_int) {
@@ -232,10 +232,10 @@ pub unsafe extern "C" fn cpudl_clear(cp: *mut cpudl, cpu: c_int, online: bool) {
         let flags = b::lupos_support_dl_clear_lock(cp);
         let old_idx = (*(*cp).elements.add(cpu as usize)).idx;
         if old_idx != IDX_INVALID {
-            let new_cpu = (*(*cp).elements.add(((*cp).size - 1) as usize)).cpu;
-            (*(*cp).elements.add(old_idx as usize)).dl = (*(*cp).elements.add(((*cp).size - 1) as usize)).dl;
+            let new_cpu = (*(*cp).elements.add((*cp).size.wrapping_sub(1) as usize)).cpu;
+            (*(*cp).elements.add(old_idx as usize)).dl = (*(*cp).elements.add((*cp).size.wrapping_sub(1) as usize)).dl;
             (*(*cp).elements.add(old_idx as usize)).cpu = new_cpu;
-            (*cp).size -= 1;
+            (*cp).size = (*cp).size.wrapping_sub(1);
             (*(*cp).elements.add(new_cpu as usize)).idx = old_idx;
             (*(*cp).elements.add(cpu as usize)).idx = IDX_INVALID;
             cpudl_heapify(cp, old_idx);
@@ -267,7 +267,7 @@ pub unsafe extern "C" fn cpudl_set(cp: *mut cpudl, cpu: c_int, dl: u64) {
         let old_idx = (*(*cp).elements.add(cpu as usize)).idx;
         if old_idx == IDX_INVALID {
             let new_idx = (*cp).size;
-            (*cp).size += 1;
+            (*cp).size = new_idx.wrapping_add(1);
             (*(*cp).elements.add(new_idx as usize)).dl = dl;
             (*(*cp).elements.add(new_idx as usize)).cpu = cpu;
             (*(*cp).elements.add(cpu as usize)).idx = new_idx;

@@ -212,6 +212,7 @@ use b::rust_migrate_huge_page_size as huge_page_size;
 use b::rust_migrate_huge_pte_lockptr as huge_pte_lockptr;
 #[cfg(all(CONFIG_HUGETLB_PAGE))]
 use b::rust_migrate_huge_pte_none as huge_pte_none;
+#[cfg(CONFIG_HUGETLB_PAGE)]
 use b::rust_migrate_huge_ptep_get as huge_ptep_get;
 use b::rust_migrate_hugepage_migration_supported as hugepage_migration_supported;
 #[cfg(all(CONFIG_HUGETLB_PAGE))]

@@ -99,6 +99,7 @@ unsigned long rust_mglru_vma_start(struct vm_area_struct *v) { return v->vm_star
 unsigned long rust_mglru_vma_end(struct vm_area_struct *v) { return v->vm_end; }
 bool rust_mglru_vma_locked_or_special(struct vm_area_struct *v) { return v->vm_flags & (VM_LOCKED | VM_SPECIAL); }
 bool rust_mglru_vma_special(struct vm_area_struct *v) { return v->vm_flags & VM_SPECIAL; }
+bool rust_mglru_vma_is_gate(struct vm_area_struct *v) { return v == get_gate_vma(v->vm_mm); }
 const vma_flags_t *rust_mglru_vma_flags_ptr(struct vm_area_struct *v) { return &v->flags; }
 void rust_mglru_vma_iter_init(struct vma_iterator *vmi, struct mm_struct *mm, unsigned long addr) { vma_iter_init(vmi, mm, addr); }
 struct vm_area_struct *rust_mglru_vma_next(struct vma_iterator *vmi) { return vma_next(vmi); }
@@ -163,7 +164,8 @@ bool rust_mglru_is_active_lru(int lru) { return is_active_lru(lru); }
 int rust_mglru_tolower(int c) { return tolower(c); }
 void *rust_mglru_err_ptr(long err) { return ERR_PTR(err); }
 bool rust_mglru_is_err_or_null(const void *p) { return IS_ERR_OR_NULL(p); }
-unsigned long rust_mglru_debugfs_get_aux_num(struct file *file) { return debugfs_get_aux_num(file); }
+unsigned long rust_mglru_debugfs_get_aux_num(const struct file *file) { return debugfs_get_aux_num(file); }
+void rust_mglru_seq_puts(struct seq_file *m, const char *s) { seq_puts(m, s); }
 unsigned long rust_mglru_copy_from_user(void *dst, const void __user *src, unsigned long len) { return copy_from_user(dst, src, len); }
 int rust_mglru_scan_cmd(const char *cur, char *cmd, u64 *memcg, unsigned int *nid, unsigned long *seq, int *end, char *swap, unsigned long *opt) { return sscanf(cur, "%c %llu %u %lu %n %4s %n %lu %n", cmd, memcg, nid, seq, end, swap, end, opt, end); }
 void rust_mglru_init_hlist_nulls_head(struct hlist_nulls_head *head, unsigned long val) { INIT_HLIST_NULLS_HEAD(head, val); }

@@ -27,7 +27,7 @@ enum s_alloc { sa_rootdomain, sa_sd, sa_sd_shared, sa_sd_storage, sa_none };
 extern int max_lid;
 struct sched_domain *lupos_topology_data_sd(struct s_data *d, int cpu);
 
-#define LUPOS_TOPOLOGY_SD_FLAG_COUNT __SD_FLAG_CNT
+static const unsigned int LUPOS_TOPOLOGY_SD_FLAG_COUNT = __SD_FLAG_CNT;
 #define LUPOS_TOPOLOGY_SDF_SHARED_CHILD SDF_SHARED_CHILD
 #define LUPOS_TOPOLOGY_SDF_SHARED_PARENT SDF_SHARED_PARENT
 #define LUPOS_TOPOLOGY_CAPACITY_SCALE SCHED_CAPACITY_SCALE

@@ -5,6 +5,8 @@ config RUST_USERFAULTFD
 	depends on X86_64 && SMP && CC_IS_CLANG
 	depends on !RANDSTRUCT && !GCC_PLUGIN_LATENT_ENTROPY && !CFI
 	depends on !KSTACK_ERASE && !RUST_INLINE_HELPERS && !LTO_CLANG && !KCOV
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !(KASAN || KCSAN)
 	default y
 	help
 	  Build userfaultfd.o from the Rust implementation. Page filling,

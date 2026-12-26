@@ -6,6 +6,7 @@
  * Continued from the existing Rust against native commit
  * 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Native headers own every layout.
  */
+//! CPUFreq utilization update hooks; owner of kernel/sched/cpufreq.c.
 #[cfg(CONFIG_RUST_SCHED_CPUFREQ)]
 compile_error!("SOURCE ONLY HOLD: scheduler CPUFreq hooks are not admitted");
 

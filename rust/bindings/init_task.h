@@ -94,7 +94,8 @@ enum { RUST_INIT_TASK_SPIN_RAW_OFFSET = offsetof(spinlock_t, rlock) };
 static const unsigned int RUST_INIT_TASK_MM_CID_UNSET = MM_CID_UNSET;
 #endif
 #ifdef CONFIG_SCHED_CLASS_EXT
-static const unsigned long long RUST_INIT_TASK_SCX_DSQ_INVALID = SCX_DSQ_INVALID;
+/* Signed: bindgen only evaluates constants that fit in 64 signed bits. */
+static const long long RUST_INIT_TASK_SCX_DSQ_INVALID = (long long)SCX_DSQ_INVALID;
 enum { RUST_INIT_TASK_SCX_SLICE_DFL = SCX_SLICE_DFL };
 #endif
 #ifdef CONFIG_X86_64

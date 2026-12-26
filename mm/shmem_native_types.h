@@ -3,6 +3,8 @@
 #define RUST_SHMEM_TYPES_H
 #include "shmem_native_includes.h"
 typedef pgoff_t rust_shmem_pgoff_t;
+/* bindgen folds ssize_t into isize and drops its name; keep an alias. */
+typedef ssize_t rust_shmem_ssize_t;
 #ifdef CONFIG_SHMEM
 struct shmem_falloc {
 	wait_queue_head_t *waitq; /* faults into hole wait for punch to end */

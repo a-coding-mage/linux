@@ -16,8 +16,10 @@
 
 #define LUPOS_SCX_ARENA_ENOMEM ENOMEM
 #define LUPOS_SCX_ARENA_EINVAL EINVAL
-#define LUPOS_SCX_ARENA_PAGE_SIZE PAGE_SIZE
 #define LUPOS_SCX_ARENA_PAGE_SHIFT PAGE_SHIFT
+
+/* Values bindgen cannot evaluate from a macro. */
+enum { LUPOS_SCX_ARENA_PAGE_SIZE = PAGE_SIZE };
 
 /*
  * sch storage belongs to the ext owner. These leaves borrow it; only

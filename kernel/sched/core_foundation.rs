@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Rust algorithm owner for core.c:1..5524. Source phase; not accepted/buildable.
+
+// kernel/sched/sched.h; the native constant is signed because bindgen drops larger ones.
+const RUNTIME_INF: u64 = LUPOS_CORE_RUNTIME_INF as u64;
+
 include!("core_foundation_locks.rs");
 include!("core_foundation_wake.rs");
 

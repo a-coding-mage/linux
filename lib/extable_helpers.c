@@ -8,6 +8,7 @@
 #include <linux/extable.h>
 #include <linux/module.h>
 #include <linux/stddef.h>
+#include <linux/uaccess.h>
 
 /* lib/extable.rs implements x86's relative insn/fixup/data entries. */
 #ifndef ARCH_HAS_RELATIVE_EXTABLE

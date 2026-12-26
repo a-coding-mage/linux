@@ -4,7 +4,7 @@
 --no-default '.*'
 --no-prepend-enum-name
 --allowlist-function 'lupos_membarrier_.*'
---allowlist-type 'lupos_membarrier_cpumask|mm_struct|task_struct|rq|mutex|smp_call_func_t'
+--allowlist-type 'membarrier_cmd|membarrier_cmd_flag|lupos_membarrier_cpumask|mm_struct|task_struct|rq|mutex|smp_call_func_t'
 --allowlist-var 'MEMBARRIER_.*|EINVAL|ENOMEM|EPERM'
 --opaque-type 'mm_struct|task_struct|rq|mutex'
 --with-attribute-custom-struct=mm_struct='#[cfi_encoding="9mm_struct"]'

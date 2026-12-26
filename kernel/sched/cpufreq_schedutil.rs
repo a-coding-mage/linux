@@ -4,6 +4,7 @@
  * 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. The native private header owns
  * sugov storage layouts; no guessed Rust policy, lock or per-CPU layouts.
  */
+//! Schedutil CPUFreq governor; owner of kernel/sched/cpufreq_schedutil.c.
 #[cfg(CONFIG_RUST_SCHED_CPUFREQ_SCHEDUTIL)]
 compile_error!("SOURCE ONLY HOLD: scheduler schedutil is not admitted");
 
@@ -392,7 +393,7 @@ pub unsafe extern "C" fn sugov_tunables_free(kobj: *mut kobject) {
 /// # Safety
 /// Native governor sysfs holds the attribute set alive and provides its buffer.
 #[export_name = "lupos_sugov_rate_limit_us_show"]
-pub unsafe extern "C" fn rate_limit_us_show(a: *mut gov_attr_set, buf: *mut c_char) -> ssize_t {
+pub unsafe extern "C" fn rate_limit_us_show(a: *mut gov_attr_set, buf: *mut c_char) -> isize {
     unsafe { lupos_sugov_rate_emit(buf, (*lupos_sugov_tunables_from_attr(a)).rate_limit_us) }
 }
 
@@ -403,13 +404,13 @@ pub unsafe extern "C" fn rate_limit_us_show(a: *mut gov_attr_set, buf: *mut c_ch
 pub unsafe extern "C" fn rate_limit_us_store(
     a: *mut gov_attr_set,
     buf: *const c_char,
-    count: size_t,
-) -> ssize_t {
+    count: usize,
+) -> isize {
     unsafe {
         let tunables = lupos_sugov_tunables_from_attr(a);
         let mut rate = 0;
         if kstrtouint(buf, 10, &mut rate) != 0 {
-            return -(LUPOS_SUGOV_EINVAL as ssize_t);
+            return -(LUPOS_SUGOV_EINVAL as isize);
         }
         (*tunables).rate_limit_us = rate;
         let mut p = lupos_sugov_attr_first(a);
@@ -417,7 +418,7 @@ pub unsafe extern "C" fn rate_limit_us_store(
             sugov_update_rate_limit_us(p);
             p = lupos_sugov_attr_next(a, p);
         }
-        count as ssize_t
+        count as isize
     }
 }
 

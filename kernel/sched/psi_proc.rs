@@ -4,14 +4,14 @@
 /// # Safety
 /// Called from the native proc write callback with a live file and user buffer.
 unsafe fn psi_write(file: *mut b::file, user_buf: *const c_char,
-                    nbytes: usize, res: b::psi_res) -> b::ssize_t {
+                    nbytes: usize, res: b::psi_res) -> isize {
     unsafe {
-        if b::rust_psi_disabled() { return -(b::RUST_PSI_EOPNOTSUPP as b::ssize_t); }
-        if nbytes == 0 { return -(b::RUST_PSI_EINVAL as b::ssize_t); }
+        if b::rust_psi_disabled() { return -(b::RUST_PSI_EOPNOTSUPP as isize); }
+        if nbytes == 0 { return -(b::RUST_PSI_EINVAL as isize); }
         let mut buf = [0 as c_char; 32];
         let size = min(nbytes, buf.len());
         if b::rust_psi_copy_from_user(buf.as_mut_ptr().cast(), user_buf.cast(), size as c_ulong) != 0 {
-            return -(b::RUST_PSI_EFAULT as b::ssize_t);
+            return -(b::RUST_PSI_EFAULT as isize);
         }
         buf[size - 1] = 0;
         let seq = (*file).private_data.cast::<b::seq_file>();
@@ -19,26 +19,26 @@ unsafe fn psi_write(file: *mut b::file, user_buf: *const c_char,
         let slot = b::rust_psi_seq_private_slot(seq);
         if !(*slot).is_null() {
             b::rust_psi_mutex_unlock(addr_of_mut!((*seq).lock));
-            return -(b::RUST_PSI_EBUSY as b::ssize_t);
+            return -(b::RUST_PSI_EBUSY as isize);
         }
         let mut need_worker = false;
         let new = psi_trigger_create(addr_of_mut!(b::psi_system), buf.as_mut_ptr(),
                                      res, file, null_mut(), &mut need_worker);
         if b::rust_psi_is_err(new.cast()) {
             b::rust_psi_mutex_unlock(addr_of_mut!((*seq).lock));
-            return b::rust_psi_ptr_err(new.cast()) as b::ssize_t;
+            return b::rust_psi_ptr_err(new.cast()) as isize;
         }
         if need_worker {
             let ret = psi_trigger_create_rtpoll_worker(addr_of_mut!(b::psi_system));
             if ret != 0 {
                 psi_trigger_destroy(new);
                 b::rust_psi_mutex_unlock(addr_of_mut!((*seq).lock));
-                return ret as b::ssize_t;
+                return ret as isize;
             }
         }
         b::rust_psi_store_trigger(slot, new);
         b::rust_psi_mutex_unlock(addr_of_mut!((*seq).lock));
-        nbytes as b::ssize_t
+        nbytes as isize
     }
 }
 
@@ -60,7 +60,7 @@ macro_rules! proc_callbacks {
         /// Native proc write callback supplies a valid file and userspace range.
         #[no_mangle]
         pub unsafe extern "C" fn $write(file: *mut b::file, user_buf: *const c_char,
-            nbytes: usize, _pos: *mut b::loff_t) -> b::ssize_t {
+            nbytes: usize, _pos: *mut b::loff_t) -> isize {
             unsafe { psi_write(file, user_buf, nbytes, b::$resource as b::psi_res) }
         }
     };

@@ -6,10 +6,11 @@
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_consume_bindings.h"
 
-/* F07 owns this exact native callback target and its Rust algorithm. This is
- * only a same-TU declaration, not a definition, fallback or independent object.
- * The callback owner must be composed before future admission. */
-static void deferred_bal_cb_workfn(struct rq *rq);
+/* F07 owns the Rust body; the callback is static beside its only user. */
+static void deferred_bal_cb_workfn(struct rq *rq)
+{
+	lupos_scx_core_deferred_bal_body(rq);
+}
 
 struct scx_dispatch_q *lupos_scx_core_consume_resolve_local(struct scx_sched *sch,
         struct rq *rq, struct task_struct *p, u64 *flags)

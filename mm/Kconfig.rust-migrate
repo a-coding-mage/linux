@@ -3,6 +3,9 @@ config RUST_MIGRATE
 	bool "Rust page and folio migration owner"
 	depends on RUST && MIGRATION
 	depends on !RANDSTRUCT && !GCC_PLUGIN_LATENT_ENTROPY && !CFI
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !(KASAN || KCSAN)
+	depends on !KSTACK_ERASE && !(CC_IS_CLANG && KCOV)
 	default y
 	help
 	  Build migrate.o from the Rust page/folio migration owner. Native

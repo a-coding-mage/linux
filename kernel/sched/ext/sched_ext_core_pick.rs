@@ -271,7 +271,7 @@ pub unsafe extern "C" fn kick_sync_wait_bal_cb(rq: *mut rq) {
                     lupos_scx_core_pick_lock_irq(rq);
                     waited = true;
                 }
-                cpu += 1;
+                cpu = cpu.wrapping_add(1);
             }
             if !waited {
                 break;

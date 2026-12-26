@@ -787,7 +787,7 @@ VM_BUG_ON(condition);
 #endif
 
 #if defined(CONFIG_COMPACTION)
-void rust_compaction_register_sysctl_init(const char *path, const struct ctl_table *table, size_t count, const char *name)
+void __init rust_compaction_register_sysctl_init(const char *path, const struct ctl_table *table, size_t count, const char *name)
 {
 #ifdef CONFIG_SYSCTL
 __register_sysctl_init(path, table, name, count);

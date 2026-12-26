@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Only native header/arch/atomic/diagnostic/trace/export/syscall ABI leaves.
  * No original mm/filemap.c algorithm remains in this translation unit. */
-#define CREATE_TRACE_POINTS
 #include "filemap_native_includes.h"
+#define CREATE_TRACE_POINTS
+#include <trace/events/filemap.h>
 #include "filemap_native_primitives.h"
 #include "filemap_native_diagnostics.h"
 

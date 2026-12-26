@@ -22,7 +22,7 @@ unsafe fn shmem_falloc_wait(vmf: *mut vm_fault, inode: *mut inode) -> vm_fault_t
     {
         let mut wait = MaybeUninit::<wait_queue_entry_t>::uninit();
         rust_shmem_init_wait(wait.as_mut_ptr(), Some(synchronous_wake_function));
-        ret = VM_FAULT_NOPAGE as vm_fault_t;
+        ret = RUST_SHMEM_VM_FAULT_NOPAGE as vm_fault_t;
         pin = maybe_unlock_mmap_for_io(vmf, null_mut());
         let queue = (*fa).waitq;
         prepare_to_wait(
@@ -38,7 +38,7 @@ unsafe fn shmem_falloc_wait(vmf: *mut vm_fault, inode: *mut inode) -> vm_fault_t
     spin_unlock(addr_of_mut!((*inode).i_lock));
     if !pin.is_null() {
         fput(pin);
-        ret = VM_FAULT_RETRY as vm_fault_t;
+        ret = RUST_SHMEM_VM_FAULT_RETRY as vm_fault_t;
     }
     ret
 }
@@ -69,7 +69,7 @@ unsafe extern "C" fn shmem_fault(vmf: *mut vm_fault) -> vm_fault_t {
     }
     if !f.is_null() {
         (*vmf).page = folio_file_page(f, rust_shmem_vmf_pgoff(vmf));
-        ret |= VM_FAULT_LOCKED as vm_fault_t;
+        ret |= RUST_SHMEM_VM_FAULT_LOCKED as vm_fault_t;
     }
     ret
 }
@@ -94,7 +94,7 @@ pub unsafe extern "C" fn shmem_get_unmapped_area(
     {
         if rust_shmem_IS_ERR_VALUE(addr)
             || addr & !(RUST_SHMEM_PAGE_MASK as c_ulong) != 0
-            || addr > task_size - len
+            || addr > task_size.wrapping_sub(len)
             || rust_shmem_data_shmem_huge == RUST_SHMEM_SHMEM_HUGE_DENY
             || flags & RUST_SHMEM_MAP_FIXED as c_ulong != 0
             || uaddr == addr
@@ -127,7 +127,7 @@ pub unsafe extern "C" fn shmem_get_unmapped_area(
                 }
                 if orders != 0 {
                     order = highest_order(orders);
-                    hsize = (RUST_SHMEM_PAGE_SIZE as c_ulong) << order;
+                    hsize = (RUST_SHMEM_PAGE_SIZE as c_ulong).wrapping_shl(order as u32);
                 }
             }
             if (*SHMEM_SB(sb)).huge as c_int == RUST_SHMEM_SHMEM_HUGE_NEVER && order == 0 {
@@ -137,11 +137,11 @@ pub unsafe extern "C" fn shmem_get_unmapped_area(
         if len < hsize {
             return addr;
         }
-        let offset = (pgoff << RUST_SHMEM_PAGE_SHIFT) & (hsize - 1);
+        let offset = (pgoff << RUST_SHMEM_PAGE_SHIFT) & hsize.wrapping_sub(1);
         if offset != 0 && offset.wrapping_add(len) < hsize.wrapping_mul(2) {
             return addr;
         }
-        if addr & (hsize - 1) == offset {
+        if addr & hsize.wrapping_sub(1) == offset {
             return addr;
         }
         let inflated_len = len
@@ -154,12 +154,12 @@ pub unsafe extern "C" fn shmem_get_unmapped_area(
         if rust_shmem_IS_ERR_VALUE(inflated) || inflated & !(RUST_SHMEM_PAGE_MASK as c_ulong) != 0 {
             return addr;
         }
-        let off = inflated & (hsize - 1);
+        let off = inflated & hsize.wrapping_sub(1);
         inflated = inflated.wrapping_add(offset.wrapping_sub(off));
         if off > offset {
             inflated = inflated.wrapping_add(hsize);
         }
-        if inflated > task_size - len {
+        if inflated > task_size.wrapping_sub(len) {
             addr
         } else {
             inflated
@@ -197,7 +197,7 @@ unsafe fn shmem_get_pgoff_policy(
 ) -> *mut mempolicy {
     #[cfg(CONFIG_NUMA)]
     {
-        *ilx = ((*info).vfs_inode.i_ino as Pgoff).wrapping_add(index >> order);
+        *ilx = ((*info).vfs_inode.i_ino as Pgoff).wrapping_add(index.wrapping_shr(order));
         let p = mpol_shared_policy_lookup(addr_of_mut!((*info).policy), index);
         if p.is_null() {
             rust_shmem_current_policy()

@@ -23,7 +23,7 @@ LUPOS_CORE_VOID(lupos_core_preempt_disable, (void), preempt_disable())
 LUPOS_CORE_VOID(lupos_core_preempt_enable, (void), preempt_enable())
 LUPOS_CORE_VOID(lupos_core_preempt_enable_no_resched, (void), preempt_enable_no_resched())
 LUPOS_CORE_VALUE(int, lupos_core_preempt_count, (void), preempt_count())
-LUPOS_CORE_VOID(lupos_core_preempt_count_set, (int count), preempt_count_set(count))
+LUPOS_CORE_VOID(lupos_core_preempt_count_set, (unsigned long count), preempt_count_set(count))
 LUPOS_CORE_VOID(lupos_core_migrate_disable_inline, (void), __migrate_disable())
 LUPOS_CORE_VOID(lupos_core_migrate_enable_inline, (void), __migrate_enable())
 LUPOS_CORE_BODY(unsigned long, lupos_core_local_irq_save, (void), unsigned long flags; local_irq_save(flags); return flags;)
@@ -241,6 +241,8 @@ LUPOS_CORE_VALUE(struct rb_node *, lupos_core_rb_find_first, (const void *key, c
 LUPOS_CORE_VALUE(const struct cpumask *, lupos_core_cpu_smt_mask, (int cpu), cpu_smt_mask(cpu))
 LUPOS_CORE_VOID(lupos_core_core_key_enable, (void), static_branch_enable(&__sched_core_enabled))
 LUPOS_CORE_VOID(lupos_core_core_key_disable, (void), static_branch_disable(&__sched_core_enabled))
+#endif
+#if defined(CONFIG_SCHED_CORE) || defined(CONFIG_SCHED_MM_CID)
 LUPOS_CORE_VALUE(bool, lupos_core_schedule_work, (struct work_struct *work), schedule_work(work))
 #endif
 #ifdef CONFIG_UCLAMP_TASK
@@ -257,7 +259,7 @@ LUPOS_CORE_VALUE(bool, lupos_core_task_group_is_autogroup, (struct task_group *t
 #endif
 #ifdef CONFIG_SCHED_HRTICK
 LUPOS_CORE_VALUE(bool, lupos_core_hrtimer_active, (const struct hrtimer *timer), hrtimer_active(timer))
-LUPOS_CORE_VALUE(bool, lupos_core_hrtimer_is_queued, (const struct hrtimer *timer), hrtimer_is_queued(timer))
+LUPOS_CORE_VALUE(bool, lupos_core_hrtimer_is_queued, (struct hrtimer *timer), hrtimer_is_queued(timer))
 LUPOS_CORE_VALUE(ktime_t, lupos_core_hrtimer_get_expires, (const struct hrtimer *timer), hrtimer_get_expires(timer))
 LUPOS_CORE_VOID(lupos_core_hrtimer_start, (struct hrtimer *timer, ktime_t time, enum hrtimer_mode mode), hrtimer_start(timer,time,mode))
 LUPOS_CORE_VALUE(ktime_t, lupos_core_ktime_add_ns, (ktime_t kt, u64 ns), ktime_add_ns(kt,ns))
@@ -299,8 +301,10 @@ LUPOS_CORE_VALUE(bool, lupos_core_schedstats_key_likely, (void), static_branch_l
 LUPOS_CORE_VOID(lupos_core_preempt_notifier_key_inc, (void), static_branch_inc(&lupos_core_preempt_notifier_key))
 LUPOS_CORE_VOID(lupos_core_preempt_notifier_key_dec, (void), static_branch_dec(&lupos_core_preempt_notifier_key))
 LUPOS_CORE_VALUE(bool, lupos_core_preempt_notifier_enabled, (void), static_branch_unlikely(&lupos_core_preempt_notifier_key))
-LUPOS_CORE_VOID(lupos_core_hlist_add_head, (struct hlist_node *node, struct hlist_head *head), hlist_add_head(node,head))
 LUPOS_CORE_VOID(lupos_core_hlist_del, (struct hlist_node *node), hlist_del(node))
+#endif
+#if defined(CONFIG_PREEMPT_NOTIFIERS) || defined(CONFIG_SCHED_MM_CID)
+LUPOS_CORE_VOID(lupos_core_hlist_add_head, (struct hlist_node *node, struct hlist_head *head), hlist_add_head(node,head))
 #endif
 LUPOS_CORE_VOID(lupos_core_kcov_prepare_switch, (struct task_struct *p), kcov_prepare_switch(p))
 LUPOS_CORE_VOID(lupos_core_kcov_finish_switch, (struct task_struct *p), kcov_finish_switch(p))
@@ -467,7 +471,9 @@ LUPOS_CORE_VOID(lupos_core_cpus_read_lock, (void), cpus_read_lock())
 LUPOS_CORE_VOID(lupos_core_cpus_read_unlock, (void), cpus_read_unlock())
 LUPOS_CORE_VOID(lupos_core_rcu_sleep_check, (void), rcu_sleep_check())
 LUPOS_CORE_VALUE(bool, lupos_core_rcu_read_lock_held, (void), rcu_read_lock_held())
+#ifndef CONFIG_PREEMPT_RCU
 LUPOS_CORE_VOID(lupos_core_rcu_all_qs, (void), rcu_all_qs())
+#endif
 LUPOS_CORE_VALUE(int, lupos_core_rcu_preempt_depth, (void), rcu_preempt_depth())
 LUPOS_CORE_VOID(lupos_core_rcu_note_context_switch, (bool preempt), rcu_note_context_switch(preempt))
 LUPOS_CORE_VOID(lupos_core_rcu_init_rq_curr, (struct rq *rq, struct task_struct *p), RCU_INIT_POINTER(rq->curr, p))

@@ -21,7 +21,7 @@ unsafe fn shmem_get_sbmpol(sb: *mut shmem_sb_info) -> *mut mempolicy {
 unsafe fn shmem_show_mpol(seq: *mut seq_file, p: *mut mempolicy) {
     #[cfg(all(CONFIG_NUMA, CONFIG_TMPFS))]
     {
-        if p.is_null() || (*p).mode == MPOL_DEFAULT as _ {
+        if p.is_null() || (*p).mode == RUST_SHMEM_MPOL_DEFAULT as _ {
             return;
         }
         let mut buffer = [0 as c_char; 64];
@@ -76,7 +76,7 @@ unsafe fn shmem_alloc_and_add_folio(
         let mut suitable = shmem_suitable_orders(inode, vmf, mapping, index, orders);
         let mut order = highest_order(suitable);
         while suitable != 0 {
-            pages = 1 << order;
+            pages = (1 as c_ulong).wrapping_shl(order as u32) as c_long;
             let aligned = round_down(index, pages as c_ulong);
             f = shmem_alloc_folio(gfp, order as c_int, info, aligned);
             if !f.is_null() {
@@ -85,7 +85,7 @@ unsafe fn shmem_alloc_and_add_folio(
             }
             #[cfg(CONFIG_TRANSPARENT_HUGEPAGE)]
             if pages == RUST_SHMEM_HPAGE_PMD_NR as c_long {
-                count_vm_event(RUST_SHMEM_THP_FILE_FALLBACK);
+                count_vm_event(RUST_SHMEM_THP_FILE_FALLBACK as vm_event_item);
             }
             count_mthp_stat(order as _, MTHP_STAT_SHMEM_FALLBACK);
             order = next_order(&mut suitable, order);
@@ -98,7 +98,7 @@ unsafe fn shmem_alloc_and_add_folio(
     }
     __folio_set_locked(f);
     __folio_set_swapbacked(f);
-    gfp &= GFP_RECLAIM_MASK as gfp_t;
+    gfp &= RUST_SHMEM_GFP_RECLAIM_MASK as gfp_t;
     let mut error = mem_cgroup_charge(f, mm, gfp);
     'finish: {
         if error != 0 {
@@ -115,8 +115,8 @@ unsafe fn shmem_alloc_and_add_folio(
             } else if pages > 1 {
                 #[cfg(CONFIG_TRANSPARENT_HUGEPAGE)]
                 if pages == RUST_SHMEM_HPAGE_PMD_NR as c_long {
-                    count_vm_event(RUST_SHMEM_THP_FILE_FALLBACK);
-                    count_vm_event(RUST_SHMEM_THP_FILE_FALLBACK_CHARGE);
+                    count_vm_event(RUST_SHMEM_THP_FILE_FALLBACK as vm_event_item);
+                    count_vm_event(RUST_SHMEM_THP_FILE_FALLBACK_CHARGE as vm_event_item);
                 }
                 count_mthp_stat(folio_order(f) as _, MTHP_STAT_SHMEM_FALLBACK);
                 count_mthp_stat(folio_order(f) as _, MTHP_STAT_SHMEM_FALLBACK_CHARGE);
@@ -172,7 +172,8 @@ unsafe fn shmem_swap_alloc_folio(
     loop {
         let mut ilx = 0;
         let p = shmem_get_pgoff_policy(info, index, order as _, &mut ilx);
-        let f = swapin_sync(entry, gfp, 1 << order, vmf, p, ilx);
+        let orders = (1 as c_ulong).wrapping_shl(order as u32);
+        let f = swapin_sync(entry, gfp, orders, vmf, p, ilx);
         mpol_cond_put(p);
         if !IS_ERR(f.cast()) || order == 0 {
             return f;
@@ -193,7 +194,7 @@ unsafe fn shmem_replace_folio(
     let old = *foliop;
     let entry = rust_shmem_folio_swap(old);
     let nr = folio_nr_pages(old) as c_int;
-    gfp &= !(GFP_CONSTRAINT_MASK as gfp_t);
+    gfp &= !(RUST_SHMEM_GFP_CONSTRAINT_MASK as gfp_t);
     #[cfg(CONFIG_TRANSPARENT_HUGEPAGE)]
     if nr > 1 {
         gfp = thp_shmem_limit_gfp_mask(vma_thp_gfp_mask(vma), gfp);
@@ -214,14 +215,14 @@ unsafe fn shmem_replace_folio(
     __swap_cache_replace_folio(ci, old, new);
     mem_cgroup_replace_folio(old, new);
     shmem_update_stats(new, nr);
-    shmem_update_stats(old, -nr);
+    shmem_update_stats(old, nr.wrapping_neg());
     swap_cluster_unlock_irq(ci);
     folio_add_lru(new);
     *foliop = new;
     folio_clear_swapcache(old);
     rust_shmem_clear_folio_private(old);
     folio_unlock(old);
-    folio_put_refs(old, nr + 1);
+    folio_put_refs(old, nr.wrapping_add(1));
     0
 }
 unsafe fn shmem_set_folio_swapin_error(
@@ -240,11 +241,15 @@ unsafe fn shmem_set_folio_swapin_error(
     if old != swp_to_radix_entry(swap) {
         return;
     }
-    let nr = folio_nr_pages(f) as c_long;
+    let nr = folio_nr_pages(f) as c_int;
     folio_wait_writeback(f);
     folio_put_swap(f, null_mut());
     swap_cache_del_folio(f);
-    shmem_recalc_inode(inode, -nr, -nr);
+    shmem_recalc_inode(
+        inode,
+        nr.wrapping_neg() as c_long,
+        nr.wrapping_neg() as c_long,
+    );
 }
 unsafe fn shmem_split_large_entry(
     inode: *mut inode,
@@ -261,27 +266,27 @@ unsafe fn shmem_split_large_entry(
         'split: {
             let old = xas_load(xas);
             if !xa_is_value(old) || swp_to_radix_entry(swap) != old {
-                xas_set_err(xas, -(RUST_SHMEM_EEXIST as c_int));
+                xas_set_err(xas, -(RUST_SHMEM_EEXIST as c_long));
                 break 'split;
             }
             let mut cur = xas_get_order(xas);
             if cur == 0 {
                 break 'split;
             }
-            let swap_index = round_down(index, 1 << cur);
-            let mut order = xas_try_split_min_order(cur);
+            let swap_index = round_down(index, order_nr(cur));
+            let mut order = xas_try_split_min_order(cur as c_uint) as c_int;
             while cur > 0 {
-                let aligned = round_down(index, 1 << cur);
+                let aligned = round_down(index, order_nr(cur));
                 let offset = aligned.wrapping_sub(swap_index);
-                xas_set_order(xas, index, order);
-                xas_try_split(xas, old, cur);
+                xas_set_order(xas, index, order as c_uint);
+                xas_try_split(xas, old, cur as c_uint);
                 if xas_error(xas) != 0 {
                     break 'split;
                 }
                 let mut i: c_ulong = 0;
-                while i < 1 << cur {
+                while i < order_nr(cur) {
                     let tmp = swp_entry(
-                        swp_type(swap),
+                        swp_type(swap) as c_ulong,
                         swp_offset(swap).wrapping_add(offset).wrapping_add(i),
                     );
                     __xa_store(
@@ -290,14 +295,14 @@ unsafe fn shmem_split_large_entry(
                         swp_to_radix_entry(tmp),
                         0,
                     );
-                    i += 1 << order;
+                    i = i.wrapping_add(order_nr(order));
                 }
                 cur = order;
-                order = xas_try_split_min_order(order);
+                order = xas_try_split_min_order(order as c_uint) as c_int;
             }
         }
         rust_shmem_xas_unlock_irq(xas);
-        if !xas_nomem(xas, gfp & GFP_RECLAIM_MASK as gfp_t) {
+        if !xas_nomem(xas, gfp & RUST_SHMEM_GFP_RECLAIM_MASK as gfp_t) {
             break;
         }
     }
@@ -346,8 +351,8 @@ unsafe fn shmem_swapin_folio(
     }
     if order != 0 {
         swap = swp_entry(
-            swp_type(swap),
-            swp_offset(swap).wrapping_add(index.wrapping_sub(round_down(index, 1 << order))),
+            swp_type(swap) as c_ulong,
+            swp_offset(swap).wrapping_add(index.wrapping_sub(round_down(index, order_nr(order)))),
         );
     }
     let mut f = swap_cache_get_folio(swap);
@@ -371,7 +376,7 @@ unsafe fn shmem_swapin_folio(
                 break 'attempt;
             }
             if !fault_type.is_null() {
-                *fault_type |= VM_FAULT_MAJOR as vm_fault_t;
+                *fault_type |= RUST_SHMEM_VM_FAULT_MAJOR as vm_fault_t;
                 count_vm_event(PGMAJFAULT);
                 count_memcg_event_mm(mm, PGMAJFAULT);
             }
@@ -413,7 +418,7 @@ unsafe fn shmem_swapin_folio(
         if error != 0 {
             break 'attempt;
         }
-        shmem_recalc_inode(inode, 0, -nr);
+        shmem_recalc_inode(inode, 0, nr.wrapping_neg());
         if sgp == SGP_WRITE {
             folio_mark_accessed(f);
         }
@@ -472,12 +477,12 @@ unsafe fn shmem_get_folio_gfp(
             (*vma).vm_mm
         };
         let mut allocated = false;
-        let mut f = filemap_get_entry((*inode).i_mapping, index);
+        let mut f = filemap_get_entry((*inode).i_mapping, index).cast::<folio>();
         if !f.is_null() && !vma.is_null() && userfaultfd_minor(vma) {
             if !xa_is_value(f.cast()) {
                 folio_put(f);
             }
-            *fault_type = handle_userfault(vmf, RUST_SHMEM_VM_UFFD_MINOR);
+            *fault_type = handle_userfault(vmf, RUST_SHMEM_VM_UFFD_MINOR as c_ulong);
             return 0;
         }
         if xa_is_value(f.cast()) {
@@ -519,7 +524,7 @@ unsafe fn shmem_get_folio_gfp(
                 return -(RUST_SHMEM_ENOENT as c_int);
             }
             if !vma.is_null() && userfaultfd_missing(vma) {
-                *fault_type = handle_userfault(vmf, RUST_SHMEM_VM_UFFD_MISSING);
+                *fault_type = handle_userfault(vmf, RUST_SHMEM_VM_UFFD_MISSING as c_ulong);
                 return 0;
             }
             let orders = shmem_allowable_huge_orders(inode, vma, index, write_end, false);
@@ -530,7 +535,7 @@ unsafe fn shmem_get_folio_gfp(
                 if !IS_ERR(f.cast()) {
                     #[cfg(CONFIG_TRANSPARENT_HUGEPAGE)]
                     if folio_test_pmd_mappable(f) {
-                        count_vm_event(RUST_SHMEM_THP_FILE_ALLOC);
+                        count_vm_event(RUST_SHMEM_THP_FILE_ALLOC as vm_event_item);
                     }
                     count_mthp_stat(folio_order(f) as _, MTHP_STAT_SHMEM_ALLOC);
                     huge = true;

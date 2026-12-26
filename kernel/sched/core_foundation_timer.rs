@@ -115,7 +115,7 @@ unsafe fn hrtick_schedule_exit(rq: *mut rq) {
             (*rq).hrtick_time = lupos_core_ktime_add_ns(ktime_get(), (*rq).hrtick_delay as u64);
             hrtick_cond_restart(rq);
         } else if lupos_core_idle_rq(rq)
-            && lupos_core_hrtimer_is_queued(addr_of!((*rq).hrtick_timer))
+            && lupos_core_hrtimer_is_queued(addr_of_mut!((*rq).hrtick_timer))
         {
             hrtimer_cancel(addr_of_mut!((*rq).hrtick_timer));
         }

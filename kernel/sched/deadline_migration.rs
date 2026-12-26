@@ -81,7 +81,7 @@ unsafe fn dl_task_offline_migration(rq: *mut b::rq, p: *mut b::task_struct) -> *
         let mut later = find_lock_later_rq(p, rq);
         if later.is_null() {
             let mut cpu = b::rust_dl_cpumask_any_and(b::rust_dl_active_mask(), (*p).cpus_ptr);
-            if cpu >= b::nr_cpu_ids {
+            if cpu >= b::rust_dl_nr_cpu_ids() {
                 b::rust_dl_warn_offline_no_cpu(b::rust_dl_bandwidth_enabled());
                 cpu = b::rust_dl_cpumask_any(b::rust_dl_active_mask());
             }
@@ -106,7 +106,7 @@ unsafe fn dl_task_offline_migration(rq: *mut b::rq, p: *mut b::task_struct) -> *
         b::rust_dl_raw_spin_lock(addr_of_mut!((*new_bw).lock));
         __dl_add(new_bw, (*se).dl_bw, b::rust_dl_cpumask_weight(b::rust_dl_rd_span((*later).rd)) as c_int);
         b::rust_dl_raw_spin_unlock(addr_of_mut!((*new_bw).lock));
-        b::set_task_cpu(p, (*later).cpu as c_uint);
+        b::rust_dl_set_task_cpu(p, (*later).cpu as c_uint);
         b::rust_dl_double_unlock_balance(later, rq);
         later
     }
@@ -212,7 +212,7 @@ unsafe fn find_later_rq(task: *mut b::task_struct) -> c_int {
                     return this_cpu;
                 }
                 let best = b::rust_dl_cpumask_any_and_distribute(mask, span) as c_int;
-                if best < b::nr_cpu_ids as c_int {
+                if best < b::rust_dl_nr_cpu_ids() as c_int {
                     b::rust_dl_rcu_read_unlock();
                     return best;
                 }
@@ -222,7 +222,7 @@ unsafe fn find_later_rq(task: *mut b::task_struct) -> c_int {
         b::rust_dl_rcu_read_unlock();
         if this_cpu != -1 { return this_cpu; }
         cpu = b::rust_dl_cpumask_any_distribute(mask) as c_int;
-        if cpu < b::nr_cpu_ids as c_int { cpu } else { -1 }
+        if cpu < b::rust_dl_nr_cpu_ids() as c_int { cpu } else { -1 }
     }
 }
 unsafe fn pick_next_pushable_dl_task(rq: *mut b::rq) -> *mut b::task_struct {
@@ -344,7 +344,7 @@ unsafe extern "C" fn pull_dl_task(this_rq: *mut b::rq) {
                 if !push_task.is_null() {
                     b::rust_dl_preempt_disable();
                     b::rust_dl_raw_spin_rq_unlock(this_rq);
-                    b::stop_one_cpu_nowait((*src).cpu as c_uint, Some(b::push_cpu_stop), push_task.cast(), addr_of_mut!((*src).push_work));
+                    b::rust_dl_stop_one_cpu_nowait((*src).cpu as c_uint, Some(b::push_cpu_stop), push_task.cast(), addr_of_mut!((*src).push_work));
                     b::rust_dl_preempt_enable();
                     b::rust_dl_raw_spin_rq_lock(this_rq);
                 }
@@ -436,7 +436,7 @@ pub unsafe extern "C" fn dl_add_task_root_domain(p: *mut b::task_struct) {
         let mask = b::rust_dl_local_cpu_mask();
         dl_get_task_effective_cpus(p, mask);
         let cpu = b::rust_dl_cpumask_first_and(b::rust_dl_active_mask(), mask);
-        b::rust_dl_bug_no_effective_cpu(cpu >= b::nr_cpu_ids);
+        b::rust_dl_bug_no_effective_cpu(cpu >= b::rust_dl_nr_cpu_ids());
         let rq = b::rust_dl_cpu_rq(cpu as c_int);
         let bw = addr_of_mut!((*(*rq).rd).dl_bw);
         b::rust_dl_raw_spin_lock(addr_of_mut!((*bw).lock));

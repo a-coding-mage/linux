@@ -32,13 +32,13 @@ unsafe fn sched_feat_set(mut cmp: *mut c_char) -> c_int {
 /// # Safety
 /// The caller must satisfy the original debug.c entry point's object lifetime,
 /// synchronization, IRQ-context and user-buffer contract, where applicable.
-pub unsafe extern "C" fn lupos_debug_feat_write(filp: *mut file, ubuf: *const c_char, mut cnt: b::size_t, ppos: *mut b::loff_t) -> b::ssize_t {
+pub unsafe extern "C" fn lupos_debug_feat_write(filp: *mut file, ubuf: *const c_char, mut cnt: usize, ppos: *mut b::loff_t) -> isize {
     // SAFETY: The caller supplies the live native objects and original entry
     // point's locking/IRQ/VFS context; native primitives retain their checks.
     unsafe {
     let mut buf = [0 as c_char; 64];
     cnt = core::cmp::min(cnt, 63);
-    if b::lupos_debug_copy_from_user(buf.as_mut_ptr().cast(), ubuf.cast(), cnt as c_ulong) != 0 { return -(b::LUPOS_DEBUG_EFAULT as b::ssize_t); }
+    if b::lupos_debug_copy_from_user(buf.as_mut_ptr().cast(), ubuf.cast(), cnt as c_ulong) != 0 { return -(b::LUPOS_DEBUG_EFAULT as isize); }
     buf[cnt as usize] = 0;
     let cmp = b::lupos_debug_strstrip(buf.as_mut_ptr());
     let inode = b::lupos_debug_file_inode(filp);
@@ -47,9 +47,9 @@ pub unsafe extern "C" fn lupos_debug_feat_write(filp: *mut file, ubuf: *const c_
     let ret = sched_feat_set(cmp);
     b::lupos_debug_inode_unlock(inode);
     b::lupos_debug_cpus_read_unlock();
-    if ret < 0 { return ret as b::ssize_t; }
+    if ret < 0 { return ret as isize; }
     *ppos = (*ppos).wrapping_add(cnt as b::loff_t);
-    cnt as b::ssize_t
+    cnt as isize
 
     }
 }
@@ -60,18 +60,18 @@ pub unsafe extern "C" fn lupos_debug_feat_write(filp: *mut file, ubuf: *const c_
 /// # Safety
 /// The caller must satisfy the original debug.c entry point's object lifetime,
 /// synchronization, IRQ-context and user-buffer contract, where applicable.
-pub unsafe extern "C" fn lupos_debug_scaling_write(_filp: *mut file, ubuf: *const c_char, cnt: b::size_t, ppos: *mut b::loff_t) -> b::ssize_t {
+pub unsafe extern "C" fn lupos_debug_scaling_write(_filp: *mut file, ubuf: *const c_char, cnt: usize, ppos: *mut b::loff_t) -> isize {
     // SAFETY: The caller supplies the live native objects and original entry
     // point's locking/IRQ/VFS context; native primitives retain their checks.
     unsafe {
     let mut scaling: c_uint = 0;
     let ret = b::lupos_debug_kstrtouint_from_user(ubuf, cnt, 10, &mut scaling);
-    if ret != 0 { return ret as b::ssize_t; }
-    if scaling >= b::LUPOS_DEBUG_TUNABLESCALING_END { return -(b::LUPOS_DEBUG_EINVAL as b::ssize_t); }
+    if ret != 0 { return ret as isize; }
+    if scaling >= b::LUPOS_DEBUG_TUNABLESCALING_END { return -(b::LUPOS_DEBUG_EINVAL as isize); }
     b::sysctl_sched_tunable_scaling = scaling;
-    if b::lupos_debug_update_scaling() != 0 { return -(b::LUPOS_DEBUG_EINVAL as b::ssize_t); }
+    if b::lupos_debug_update_scaling() != 0 { return -(b::LUPOS_DEBUG_EINVAL as isize); }
     *ppos = (*ppos).wrapping_add(cnt as b::loff_t);
-    cnt as b::ssize_t
+    cnt as isize
 
     }
 }
@@ -83,17 +83,17 @@ pub unsafe extern "C" fn lupos_debug_scaling_write(_filp: *mut file, ubuf: *cons
 /// # Safety
 /// The caller must satisfy the original debug.c entry point's object lifetime,
 /// synchronization, IRQ-context and user-buffer contract, where applicable.
-pub unsafe extern "C" fn lupos_debug_cache_enable_write(_filp: *mut file, ubuf: *const c_char, cnt: b::size_t, ppos: *mut b::loff_t) -> b::ssize_t {
+pub unsafe extern "C" fn lupos_debug_cache_enable_write(_filp: *mut file, ubuf: *const c_char, cnt: usize, ppos: *mut b::loff_t) -> isize {
     // SAFETY: The caller supplies the live native objects and original entry
     // point's locking/IRQ/VFS context; native primitives retain their checks.
     unsafe {
     let mut value = false;
     let ret = b::lupos_debug_kstrtobool_from_user(ubuf, cnt, &mut value);
-    if ret != 0 { return ret as b::ssize_t; }
+    if ret != 0 { return ret as isize; }
     b::sysctl_sched_cache_user = value as c_int;
     b::lupos_debug_cache_active_set();
     *ppos = (*ppos).wrapping_add(cnt as b::loff_t);
-    cnt as b::ssize_t
+    cnt as isize
 
     }
 }
@@ -121,19 +121,19 @@ pub unsafe extern "C" fn lupos_debug_cache_enable_show(m: *mut seq_file, _v: *mu
 /// # Safety
 /// The caller must satisfy the original debug.c entry point's object lifetime,
 /// synchronization, IRQ-context and user-buffer contract, where applicable.
-pub unsafe extern "C" fn lupos_debug_dynamic_write(_filp: *mut file, ubuf: *const c_char, mut cnt: b::size_t, ppos: *mut b::loff_t) -> b::ssize_t {
+pub unsafe extern "C" fn lupos_debug_dynamic_write(_filp: *mut file, ubuf: *const c_char, mut cnt: usize, ppos: *mut b::loff_t) -> isize {
     // SAFETY: The caller supplies the live native objects and original entry
     // point's locking/IRQ/VFS context; native primitives retain their checks.
     unsafe {
     let mut buf = [0 as c_char; 16];
     cnt = core::cmp::min(cnt, 15);
-    if b::lupos_debug_copy_from_user(buf.as_mut_ptr().cast(), ubuf.cast(), cnt as c_ulong) != 0 { return -(b::LUPOS_DEBUG_EFAULT as b::ssize_t); }
+    if b::lupos_debug_copy_from_user(buf.as_mut_ptr().cast(), ubuf.cast(), cnt as c_ulong) != 0 { return -(b::LUPOS_DEBUG_EFAULT as isize); }
     buf[cnt as usize] = 0;
     let mode = b::lupos_debug_dynamic_mode(b::lupos_debug_strstrip(buf.as_mut_ptr()));
-    if mode < 0 { return mode as b::ssize_t; }
+    if mode < 0 { return mode as isize; }
     b::lupos_debug_dynamic_update(mode);
     *ppos = (*ppos).wrapping_add(cnt as b::loff_t);
-    cnt as b::ssize_t
+    cnt as isize
 
     }
 }
@@ -151,8 +151,8 @@ pub unsafe extern "C" fn lupos_debug_dynamic_show(m: *mut seq_file, _v: *mut c_v
     let mut i = ((cfg!(CONFIG_PREEMPT_RT) || cfg!(CONFIG_ARCH_HAS_PREEMPT_LAZY)) as c_int) * 2;
     let mode = b::lupos_debug_dynamic_read();
     let mut end = 0;
-    while !b::lupos_debug_preempt_mode(end).is_null() { end += 1; }
-    end -= (!cfg!(CONFIG_ARCH_HAS_PREEMPT_LAZY)) as c_int;
+    while !b::lupos_debug_preempt_mode(end).is_null() { end = end.wrapping_add(1); }
+    end = end.wrapping_sub((!cfg!(CONFIG_ARCH_HAS_PREEMPT_LAZY)) as c_int);
     while i < end {
         if mode == i { b::lupos_debug_seq_puts(m, cstr!("(")); }
         b::lupos_debug_seq_puts(m, b::lupos_debug_preempt_mode(i));
@@ -172,7 +172,7 @@ pub unsafe extern "C" fn lupos_debug_dynamic_show(m: *mut seq_file, _v: *mut c_v
 /// # Safety
 /// The caller must satisfy the original debug.c entry point's object lifetime,
 /// synchronization, IRQ-context and user-buffer contract, where applicable.
-pub unsafe extern "C" fn lupos_debug_verbose_write(filp: *mut file, ubuf: *const c_char, cnt: b::size_t, ppos: *mut b::loff_t) -> b::ssize_t {
+pub unsafe extern "C" fn lupos_debug_verbose_write(filp: *mut file, ubuf: *const c_char, cnt: usize, ppos: *mut b::loff_t) -> isize {
     // SAFETY: The caller supplies the live native objects and original entry
     // point's locking/IRQ/VFS context; native primitives retain their checks.
     unsafe {
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn lupos_debug_verbose_write(filp: *mut file, ubuf: *const
     }
 }
 
-unsafe fn sched_server_write_common(filp: *mut file, ubuf: *const c_char, cnt: b::size_t, ppos: *mut b::loff_t, period_param: bool, server: *mut b::sched_dl_entity) -> b::ssize_t {
+unsafe fn sched_server_write_common(filp: *mut file, ubuf: *const c_char, cnt: usize, ppos: *mut b::loff_t, period_param: bool, server: *mut b::sched_dl_entity) -> isize {
     // SAFETY: The caller supplies the live native objects and original entry
     // point's locking/IRQ/VFS context; native primitives retain their checks.
     unsafe {
@@ -200,7 +200,7 @@ unsafe fn sched_server_write_common(filp: *mut file, ubuf: *const c_char, cnt: b
     let rq = b::lupos_debug_cpu_rq(cpu as c_int);
     let mut value = 0u64;
     let err = b::lupos_debug_kstrtoull_from_user(ubuf, cnt, 10, &mut value);
-    if err != 0 { return err as b::ssize_t; }
+    if err != 0 { return err as isize; }
     let mut rf = core::mem::MaybeUninit::<b::rq_flags>::uninit();
     b::lupos_debug_rq_lock(rq, rf.as_mut_ptr());
     let old_runtime = (*server).dl_runtime;
@@ -208,18 +208,18 @@ unsafe fn sched_server_write_common(filp: *mut file, ubuf: *const c_char, cnt: b
     let period = if period_param { value } else { (*server).dl_period };
     if runtime > period || period > b::LUPOS_DEBUG_SERVER_PERIOD_MAX as u64 || period < b::LUPOS_DEBUG_SERVER_PERIOD_MIN as u64 {
         b::lupos_debug_rq_unlock(rq, rf.as_mut_ptr());
-        return -(b::LUPOS_DEBUG_EINVAL as b::ssize_t);
+        return -(b::LUPOS_DEBUG_EINVAL as isize);
     }
     if !b::lupos_debug_cpu_online(b::lupos_debug_cpu_of(rq)) {
         b::lupos_debug_rq_unlock(rq, rf.as_mut_ptr());
-        return -(b::LUPOS_DEBUG_EBUSY as b::ssize_t);
+        return -(b::LUPOS_DEBUG_EBUSY as isize);
     }
     b::lupos_debug_update_rq_clock(rq);
     b::lupos_debug_server_stop(server);
     let retval = b::lupos_debug_server_apply_params(server, runtime, period, false);
     b::lupos_debug_server_start(server);
     b::lupos_debug_rq_unlock(rq, rf.as_mut_ptr());
-    if retval < 0 { return retval as b::ssize_t; }
+    if retval < 0 { return retval as isize; }
     if (old_runtime != 0) ^ (runtime != 0) {
         b::lupos_debug_info(cstr!("%s server %sabled on CPU %d%s.\n"),
             if server == addr_of_mut!((*rq).fair_server) { cstr!("Fair") } else { cstr!("Ext") },
@@ -227,7 +227,7 @@ unsafe fn sched_server_write_common(filp: *mut file, ubuf: *const c_char, cnt: b
             if runtime != 0 { cstr!("") } else { cstr!(", system may malfunction due to starvation") });
     }
     *ppos = (*ppos).wrapping_add(cnt as b::loff_t);
-    cnt as b::ssize_t
+    cnt as isize
 
     }
 }
@@ -257,7 +257,7 @@ macro_rules! server_callbacks {
         /// # Safety
         /// The caller must satisfy the original debug.c entry point's object lifetime,
         /// synchronization, IRQ-context and user-buffer contract, where applicable.
-        pub unsafe extern "C" fn $write(filp: *mut file, ubuf: *const c_char, cnt: b::size_t, ppos: *mut b::loff_t) -> b::ssize_t {
+        pub unsafe extern "C" fn $write(filp: *mut file, ubuf: *const c_char, cnt: usize, ppos: *mut b::loff_t) -> isize {
     // SAFETY: The caller supplies the live native objects and original entry
     // point's locking/IRQ/VFS context; native primitives retain their checks.
     unsafe {
@@ -287,22 +287,22 @@ fn cgroup_mode_name(index: c_int) -> *const c_char {
 /// # Safety
 /// The caller must satisfy the original debug.c entry point's object lifetime,
 /// synchronization, IRQ-context and user-buffer contract, where applicable.
-pub unsafe extern "C" fn lupos_debug_cgroup_write(_filp: *mut file, ubuf: *const c_char, mut cnt: b::size_t, ppos: *mut b::loff_t) -> b::ssize_t {
+pub unsafe extern "C" fn lupos_debug_cgroup_write(_filp: *mut file, ubuf: *const c_char, mut cnt: usize, ppos: *mut b::loff_t) -> isize {
     // SAFETY: The caller supplies the live native objects and original entry
     // point's locking/IRQ/VFS context; native primitives retain their checks.
     unsafe {
     let mut buf = [0 as c_char; 16];
     cnt = core::cmp::min(cnt, 15);
-    if b::lupos_debug_copy_from_user(buf.as_mut_ptr().cast(), ubuf.cast(), cnt as c_ulong) != 0 { return -(b::LUPOS_DEBUG_EFAULT as b::ssize_t); }
+    if b::lupos_debug_copy_from_user(buf.as_mut_ptr().cast(), ubuf.cast(), cnt as c_ulong) != 0 { return -(b::LUPOS_DEBUG_EFAULT as isize); }
     buf[cnt as usize] = 0;
     let value = b::lupos_debug_strstrip(buf.as_mut_ptr());
     let mut mode = 0;
     while mode < 5 && b::lupos_debug_strcmp(value, cgroup_mode_name(mode)) != 0 { mode += 1; }
-    if mode == 5 { return -(b::LUPOS_DEBUG_EINVAL as b::ssize_t); }
+    if mode == 5 { return -(b::LUPOS_DEBUG_EINVAL as isize); }
     b::lupos_debug_cgroup_mode_update(mode);
     b::lupos_debug_cgroup_mode_write(mode);
     *ppos = (*ppos).wrapping_add(cnt as b::loff_t);
-    cnt as b::ssize_t
+    cnt as isize
 
     }
 }
@@ -338,7 +338,7 @@ unsafe fn debugfs_server_init(ext: bool) {
     if dir.is_null() { return; }
     each_configured_cpu(b::lupos_debug_possible_mask(), |cpu| {
         let mut buf = [0 as c_char; 32];
-        b::lupos_debug_snprintf(buf.as_mut_ptr(), buf.len() as b::size_t, cstr!("cpu%lu"), cpu as c_ulong);
+        b::lupos_debug_snprintf(buf.as_mut_ptr(), buf.len(), cstr!("cpu%lu"), cpu as c_ulong);
         let cpu_dir = b::lupos_debug_create_dir(buf.as_ptr(), dir);
         let (runtime, period) = if ext {
             (b::LUPOS_DEBUG_EXT_RUNTIME, b::LUPOS_DEBUG_EXT_PERIOD)
@@ -479,16 +479,16 @@ pub unsafe extern "C" fn update_sched_domain_debugfs() {
     let mut cpu = b::lupos_debug_mask_first(mask);
     while cpu < b::lupos_debug_mask_bound() {
         let mut buf = [0 as c_char; 32];
-        b::lupos_debug_snprintf(buf.as_mut_ptr(), buf.len() as b::size_t, cstr!("cpu%d"), cpu as c_int);
+        b::lupos_debug_snprintf(buf.as_mut_ptr(), buf.len(), cstr!("cpu%d"), cpu as c_int);
         b::lupos_debug_lookup_and_remove(buf.as_ptr(), b::lupos_debug_sd_dentry);
         let d_cpu = b::lupos_debug_create_dir(buf.as_ptr(), b::lupos_debug_sd_dentry);
         let mut sd = b::lupos_debug_first_domain(cpu as c_int);
         let mut i: c_int = 0;
         while !sd.is_null() {
-            b::lupos_debug_snprintf(buf.as_mut_ptr(), buf.len() as b::size_t, cstr!("domain%d"), i);
+            b::lupos_debug_snprintf(buf.as_mut_ptr(), buf.len(), cstr!("domain%d"), i);
             let d_sd = b::lupos_debug_create_dir(buf.as_ptr(), d_cpu);
             register_sd(sd, d_sd);
-            i += 1;
+            i = i.wrapping_add(1);
             sd = (*sd).parent;
         }
         b::lupos_debug_mask_clear_cpu(cpu, mask);

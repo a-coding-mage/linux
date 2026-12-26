@@ -36,6 +36,14 @@ use kernel::ffi::{c_char as Char, c_ulong as ULong, c_void as Void};
 include!("vmalloc_primitive_aliases.rs");
 include!("vmalloc_constants.rs");
 const PAGE_SHIFT: u32 = RVM_PAGE_SHIFT as u32;
+// include/linux/cpumask.h: a macro, not a variable, when the count is fixed.
+#[cfg(any(not(CONFIG_SMP), CONFIG_FORCE_NR_CPUS))]
+const nr_cpu_ids: u32 = RVM_NR_CPUS as u32;
+// include/linux/gfp.h without CONFIG_NUMA.
+#[cfg(not(CONFIG_NUMA))]
+unsafe fn alloc_pages_noprof(gfp: gfp_t, order: u32) -> *mut page {
+    alloc_pages_node_noprof(numa_node_id(), gfp, order)
+}
 const PAGE_SIZE: ULong = RVM_PAGE_SIZE as ULong;
 const PAGE_MASK: ULong = !(PAGE_SIZE - 1);
 const GFP_KERNEL: gfp_t = RVM_GFP_KERNEL as gfp_t;

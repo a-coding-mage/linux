@@ -6,23 +6,6 @@
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_placement_tick_bindings.h"
 
-/* F17 must use these exact static class/work callback identities in the one
- * native envelope. No function-pointer casts or replacement callback metadata. */
-static int select_task_rq_scx(struct task_struct *p, int prev_cpu, int wake_flags)
-{ return lupos_scx_core_pt_select_task_rq_body(p, prev_cpu, wake_flags); }
-static void task_woken_scx(struct rq *rq, struct task_struct *p)
-{ lupos_scx_core_pt_task_woken_body(rq, p); }
-static void set_cpus_allowed_scx(struct task_struct *p, struct affinity_context *ac)
-{ lupos_scx_core_pt_set_cpus_allowed_body(p, ac); }
-static void rq_online_scx(struct rq *rq)
-{ lupos_scx_core_pt_rq_online_body(rq); }
-static void rq_offline_scx(struct rq *rq)
-{ lupos_scx_core_pt_rq_offline_body(rq); }
-static void scx_watchdog_workfn(struct work_struct *work)
-{ lupos_scx_core_pt_watchdog_work_body(work); }
-static void task_tick_scx(struct rq *rq, struct task_struct *curr, int queued)
-{ lupos_scx_core_pt_task_tick_body(rq, curr, queued); }
-
 struct scx_sched *lupos_scx_core_pt_task_sched(struct task_struct *p)
 { return scx_task_sched(p); }
 s32 lupos_scx_core_pt_task_cpu(struct task_struct *p) { return task_cpu(p); }

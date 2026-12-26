@@ -9,7 +9,6 @@
 //! Pressure stall information using native configured types and primitives.
 //! Native layouts, synchronization, instrumentation and callback ABI still need
 //! qualification. All PSI state decisions and accounting are owned by Rust.
-#![no_std]
 compile_error!("Lupos PSI source proposal is not build-admitted; qualification is incomplete");
 
 use core::cmp::{max, min};
@@ -58,7 +57,7 @@ unsafe fn group_init(group: *mut b::psi_group) {
         b::rust_psi_mutex_init_rtpoll(group);
         b::rust_psi_init_list(addr_of_mut!((*group).rtpoll_triggers));
         (*group).rtpoll_min_period = b::RUST_PSI_U32_MAX as u64;
-        (*group).rtpoll_next_update = b::RUST_PSI_U64_MAX as u64;
+        (*group).rtpoll_next_update = u64::MAX;
         b::rust_psi_init_rtpoll_wait(group);
         b::rust_psi_init_timer(group);
         b::rust_psi_assign_rtpoll_task(group, null_mut());
@@ -111,6 +110,12 @@ unsafe fn each_trigger(head: *mut b::list_head, mut visit: impl FnMut(*mut b::ps
             node = (*node).next;
         }
     }
+}
+
+/// # Safety
+/// The group is live and aggregator is a native PSI aggregator index.
+unsafe fn group_total(group: *mut b::psi_group, aggregator: usize) -> *mut u64 {
+    unsafe { addr_of_mut!((*group).total).cast::<[u64; STATES - 1]>().add(aggregator).cast() }
 }
 
 include!("psi_aggregation.rs");

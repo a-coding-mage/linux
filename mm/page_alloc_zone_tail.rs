@@ -1007,7 +1007,7 @@ unsafe fn __alloc_contig_migrate_range(cc: *mut compact_control, start: ULong, e
             break;
         }
     }
-    lru_cache_enable();
+    rust_pa_late_lru_cache_enable();
     if ret < 0 {
         if (*cc).gfp_mask & RUST_PA___GFP_NOWARN == 0 && ret == -(RUST_PA_EBUSY as i32) {
             alloc_contig_dump_pages(list);

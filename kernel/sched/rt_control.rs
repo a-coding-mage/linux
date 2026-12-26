@@ -228,7 +228,7 @@ pub unsafe extern "C" fn sched_group_set_rt_runtime(tg: *mut b::task_group, rt_r
         let rt_period = b::rust_rt_ktime_to_ns((*tg).rt_bandwidth.rt_period) as u64;
         let mut rt_runtime = (rt_runtime_us as u64).wrapping_mul(b::RUST_RT_NSEC_PER_USEC as u64);
         if rt_runtime_us < 0 { rt_runtime = b::RUST_RT_RUNTIME_INF as u64; }
-        else if rt_runtime_us as u64 > b::RUST_RT_U64_MAX as u64 / b::RUST_RT_NSEC_PER_USEC as u64 { return -(b::RUST_RT_EINVAL as c_int); }
+        else if rt_runtime_us as u64 > u64::MAX / b::RUST_RT_NSEC_PER_USEC as u64 { return -(b::RUST_RT_EINVAL as c_int); }
         tg_set_rt_bandwidth(tg, rt_period, rt_runtime)
     }
 }
@@ -261,7 +261,7 @@ pub unsafe extern "C" fn sched_group_set_rt_period(tg: *mut b::task_group, rt_pe
     // SAFETY: The caller must supply the native object lifetimes and
     // synchronization described in this function's safety contract.
     unsafe {
-        if rt_period_us > b::RUST_RT_U64_MAX as u64 / b::RUST_RT_NSEC_PER_USEC as u64 { return -(b::RUST_RT_EINVAL as c_int); }
+        if rt_period_us > u64::MAX / b::RUST_RT_NSEC_PER_USEC as u64 { return -(b::RUST_RT_EINVAL as c_int); }
         let rt_period = rt_period_us.wrapping_mul(b::RUST_RT_NSEC_PER_USEC as u64);
         let rt_runtime = (*tg).rt_bandwidth.rt_runtime;
         tg_set_rt_bandwidth(tg, rt_period, rt_runtime)
@@ -352,7 +352,7 @@ pub unsafe extern "C" fn sched_rt_handler(table: *const b::ctl_table, write: c_i
         b::sched_domains_mutex_unlock();
         b::rust_rt_mutex_unlock(b::rust_rt_handler_mutex());
         // Unconditional, including read requests and failed writes, exactly as C.
-        b::rebuild_sched_domains();
+        b::rust_rt_rebuild_sched_domains();
         ret
     }
 }

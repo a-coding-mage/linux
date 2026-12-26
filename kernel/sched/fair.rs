@@ -4,9 +4,10 @@
 // original scheduler headers and extracted private declarations, never replicas.
 // SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
 // RECONCILED-SOURCE-COMMIT: e1d84f501551943a11f4c5271e9f5c85d7e15168
-#![no_std]
 // Generated native ABI declarations inherit only the existing bindings crate
 // policy; handwritten scheduler code retains the kernel's ordinary diagnostics.
+//! Rust source owner of kernel/sched/fair.c.
+#![allow(missing_docs, non_upper_case_globals)]
 use kernel::bindings::sched_fair_native as b;
 use b::fair_sched_class;
 use core::cmp::{max, min};

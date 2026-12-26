@@ -19,6 +19,7 @@ struct scx_arena_scan {
 /* Values are native expressions, not copied layout numbers. */
 enum lupos_scx_structops_native_consts {
 	LUPOS_SCX_ST_CTX_BYTES = sizeof(__u64) * MAX_BPF_FUNC_ARGS,
+	LUPOS_SCX_ST_INT_MAX = INT_MAX,
 	LUPOS_SCX_ST_DISALLOW = offsetof(struct task_struct, scx.disallow),
 	LUPOS_SCX_ST_DISALLOW_END = offsetofend(struct task_struct, scx.disallow),
 	LUPOS_SCX_ST_SLICE = offsetof(struct task_struct, scx.slice),

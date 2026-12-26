@@ -2,13 +2,77 @@
 // Source repair of the existing ext.rs against the pinned native baseline
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Not a completed translation.
 // Native leaves are an explicit, unqualified C runtime boundary.
-#![no_std]
+#![allow(
+    non_snake_case,
+    non_upper_case_globals,
+    missing_docs,
+    unreachable_pub,
+    // The re-exports below also name bodies that only native C calls.
+    unused_imports
+)]
 
 compile_error!("SOURCE ONLY HOLD: sched_ext core owners and qualification remain incomplete");
 
 use core::{mem::MaybeUninit, ptr};
 use kernel::bindings::sched_ext_core_native::*;
 use kernel::ffi::{c_char, c_int, c_long, c_uint, c_ulong};
+
+// bindgen gives an enumerator the type of its whole enum. Each constant below
+// takes the type of the field or argument it is used with; values stay native.
+macro_rules! native_consts {
+    ($ty:ty: $($name:ident)*) => {
+        $(
+            pub(crate) const $name: $ty = kernel::bindings::sched_ext_core_native::$name as $ty;
+        )*
+    };
+}
+
+// enum scx_ent_flags: sched_ext_entity.flags
+native_consts!(u32:
+    SCX_TASK_QUEUED SCX_TASK_IN_CUSTODY SCX_TASK_RESET_RUNNABLE_AT SCX_TASK_DEQD_FOR_SLEEP
+    SCX_TASK_SUB_INIT SCX_TASK_IMMED SCX_TASK_PROTECTED SCX_TASK_CURSOR
+    SCX_TASK_STATE_MASK SCX_TASK_NONE SCX_TASK_INIT_BEGIN SCX_TASK_INIT SCX_TASK_READY
+    SCX_TASK_ENABLED SCX_TASK_DEAD
+    SCX_TASK_REENQ_REASON_MASK SCX_TASK_REENQ_KFUNC SCX_TASK_REENQ_IMMED
+    SCX_TASK_REENQ_PREEMPTED SCX_TASK_REENQ_CAP
+);
+
+// enum scx_public_consts, scx_dsq_id_flags: slices and DSQ ids
+native_consts!(u64:
+    SCX_SLICE_DFL SCX_SLICE_INF
+    SCX_DSQ_FLAG_BUILTIN SCX_DSQ_INVALID SCX_DSQ_GLOBAL SCX_DSQ_LOCAL SCX_DSQ_BYPASS
+    SCX_DSQ_REJECT SCX_DSQ_RESCUE SCX_DSQ_LOCAL_ON SCX_DSQ_LOCAL_CPU_MASK
+);
+
+// enum scx_ops_flags, scx_exit_flags, scx_sched_pcpu_flags, scx_cap_flags
+native_consts!(u64:
+    SCX_OPS_KEEP_BUILTIN_IDLE SCX_OPS_ENQ_LAST SCX_OPS_ENQ_EXITING SCX_OPS_SWITCH_PARTIAL
+    SCX_OPS_ALLOW_QUEUED_WAKEUP
+    SCX_OPS_ENQ_MIGRATION_DISABLED SCX_OPS_BUILTIN_IDLE_PER_NODE SCX_OPS_ALWAYS_ENQ_IMMED
+    SCX_OPS_TID_TO_TASK SCX_OPS_ALL_FLAGS SCX_OPS_HAS_CPU_PREEMPT
+    SCX_EFLAG_INITIALIZED SCX_SCHED_PCPU_BYPASSING
+    __SCX_CAP_ALL SCX_CAP_BASE
+);
+
+// enum scx_enq_flags, scx_deq_flags, scx_reenq_flags, scx_kick_flags
+native_consts!(u64:
+    SCX_ENQ_HEAD SCX_ENQ_CPU_SELECTED SCX_ENQ_PREEMPT SCX_ENQ_IMMED SCX_ENQ_RESCUE
+    SCX_ENQ_REENQ SCX_ENQ_LAST SCX_ENQ_CLEAR_OPSS SCX_ENQ_DSQ_PRIQ SCX_ENQ_NESTED
+    SCX_ENQ_GDSQ_FALLBACK SCX_ENQ_IGNORE_CAPS SCX_ENQ_APPLY_SLICE SCX_ENQ_SLICE_DFL
+    SCX_DEQ_SLEEP SCX_DEQ_CORE_SCHED_EXEC SCX_DEQ_SCHED_CHANGE
+    SCX_REENQ_ANY SCX_REENQ_CAP_REVOKE SCX_REENQ_TSR_RQ_OPEN SCX_REENQ_TSR_NOT_FIRST
+    __SCX_REENQ_FILTER_MASK __SCX_REENQ_TSR_MASK
+    SCX_KICK_IDLE SCX_KICK_PREEMPT SCX_KICK_WAIT
+);
+
+// enum scx_ops_state: sched_ext_entity.ops_state
+native_consts!(c_ulong: SCX_OPSS_NONE SCX_OPSS_QUEUEING SCX_OPSS_QUEUED SCX_OPSS_DISPATCHING);
+
+// internal.h macros over enum operands, carried by enumerators.
+pub(crate) const SCX_OPSS_STATE_MASK: c_ulong =
+    kernel::bindings::sched_ext_core_native::LUPOS_SCX_CORE_OPSS_STATE_MASK as c_ulong;
+pub(crate) const SCX_OPSS_QSEQ_MASK: c_ulong =
+    kernel::bindings::sched_ext_core_native::LUPOS_SCX_CORE_OPSS_QSEQ_MASK as c_ulong;
 
 // Existing identities now project F01's exact native enum authority.
 pub const SCX_SLICE_OOB_DUR_BITS: u32 =
@@ -293,9 +357,9 @@ pub(crate) unsafe fn dsq_is_rq_owned(dsq: *mut scx_dispatch_q) -> bool {
     // store. Native race semantics remain held; no stable-id promise is added.
     unsafe {
         let id = scx_shared_dsq_id_read(dsq);
-        id == LUPOS_SCX_CORE_DSQ_LOCAL as u64
-            || id == LUPOS_SCX_CORE_DSQ_REJECT as u64
-            || id == LUPOS_SCX_CORE_DSQ_RESCUE as u64
+        id == SCX_DSQ_LOCAL
+            || id == SCX_DSQ_REJECT
+            || id == SCX_DSQ_RESCUE
     }
 }
 
@@ -420,16 +484,16 @@ pub(crate) unsafe fn rq_is_open(rq: *mut rq, enq_flags: u64) -> bool {
         if lupos_scx_core_class_above(ext, (*rq).next_class) {
             return true;
         }
-        if (*rq).scx.flags & LUPOS_SCX_CORE_RQ_IN_DISPATCH as u32 != 0 {
+        if (*rq).scx.flags & SCX_RQ_IN_DISPATCH != 0 {
             return true;
         }
-        if enq_flags & LUPOS_SCX_CORE_ENQ_PREEMPT as u64 != 0 {
+        if enq_flags & SCX_ENQ_PREEMPT != 0 {
             // Native field access handles the configured curr/donor union.
             // Preserve the original plain rq->curr read, not READ_ONCE.
             let curr = lupos_scx_core_rq_curr(rq);
             return scx_shared_class_read(curr) != ext
                 || lupos_scx_core_likely_not_protected(
-                    scx_shared_flags_read(ptr::addr_of!((*curr).scx)) & LUPOS_SCX_CORE_TASK_PROTECTED as u32 == 0,
+                    scx_shared_flags_read(ptr::addr_of!((*curr).scx)) & SCX_TASK_PROTECTED == 0,
                 );
         }
         false

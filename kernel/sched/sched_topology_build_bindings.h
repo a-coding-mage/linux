@@ -2,11 +2,11 @@
 #ifndef LUPOS_SCHED_TOPOLOGY_BUILD_BINDINGS_H
 #define LUPOS_SCHED_TOPOLOGY_BUILD_BINDINGS_H
 /* Included after native s_data/s_alloc and configured scheduler headers. */
-#define LUPOS_TOPOLOGY_BUILD_SA_ROOTDOMAIN sa_rootdomain
-#define LUPOS_TOPOLOGY_BUILD_SA_SD sa_sd
-#define LUPOS_TOPOLOGY_BUILD_SA_SD_SHARED sa_sd_shared
-#define LUPOS_TOPOLOGY_BUILD_SA_SD_STORAGE sa_sd_storage
-#define LUPOS_TOPOLOGY_BUILD_SA_NONE sa_none
+static const int LUPOS_TOPOLOGY_BUILD_SA_ROOTDOMAIN = sa_rootdomain;
+static const int LUPOS_TOPOLOGY_BUILD_SA_SD = sa_sd;
+static const int LUPOS_TOPOLOGY_BUILD_SA_SD_SHARED = sa_sd_shared;
+static const int LUPOS_TOPOLOGY_BUILD_SA_SD_STORAGE = sa_sd_storage;
+static const int LUPOS_TOPOLOGY_BUILD_SA_NONE = sa_none;
 /* Caller contract: construction is serialized by sched_domains_mutex and stable
  * CPU topology. d/sdd are live exclusive native objects; allocators require
  * sleepable context. A successful per-CPU allocation is zeroed; setters/getters

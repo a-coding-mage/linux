@@ -34,6 +34,8 @@ pub unsafe extern "C" fn lupos_topology_debug_setup(_str: *mut c_char) -> c_int 
     0
 }
 
+/* static inline in C: no caller without EAS, cache-aware scheduling and NUMA. */
+#[allow(dead_code)]
 unsafe fn sched_debug() -> bool {
     // SAFETY: Scheduler callers use the initialized native diagnostic flag.
     unsafe { sched_debug_verbose }
@@ -125,7 +127,7 @@ unsafe fn sched_domain_debug(mut sd: *mut sched_domain, cpu: c_int) {
         lupos_topology_debug_attach(cpu);
         loop {
             if sched_domain_debug_one(sd, cpu, level, lupos_topology_tmpmask()) != 0 { break; }
-            level += 1;
+            level = level.wrapping_add(1);
             sd = (*sd).parent;
             if sd.is_null() { break; }
         }

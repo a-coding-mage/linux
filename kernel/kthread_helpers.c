@@ -161,7 +161,7 @@ void lupos_kthread_percpu_ref_release(struct percpu_ref *ref) { ref->data->relea
 #endif
 
 /* Native callback identities avoid guessing LLVM CFI type encodings. */
-int lupos_kthread_thread_callback(void *data) { return lupos_kthread_thread(data); }
+int lupos_kthread_thread_callback(void *data) { lupos_kthread_thread(data); }
 void lupos_kthread_flush_callback(struct kthread_work *work) { lupos_kthread_flush_work_fn(work); }
 void kthread_delayed_work_timer_fn(struct timer_list *timer) { lupos_kthread_delayed_work_timer(timer); }
 static int lupos_kthread_online_callback(unsigned int cpu) { return lupos_kthread_online_cpu(cpu); }

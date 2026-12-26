@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+//! /proc/schedstat implementation, translated from kernel/sched/stats.c.
 /*
  * /proc/schedstat implementation
  */

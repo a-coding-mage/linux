@@ -170,10 +170,33 @@ int lupos_scx_core_object_add_uevent(struct kobj_uevent_env *env, const struct s
 const struct attribute_group *lupos_scx_core_object_global_attr_group(void) { return &scx_global_attr_group; }
 const struct kset_uevent_ops *lupos_scx_core_object_uevent_ops(void) { return &scx_uevent_ops; }
 
-/* F11 owns these exact static native callback shims. F10's timer shim is an
- * explicit pending owner dependency, not a fallback body supplied by F09. */
-#include "sched_ext_core_exit_dump_bindings.h"
-static void scx_bypass_lb_timerfn(struct timer_list *timer);
+/* scx_alloc_and_add_sched() installs these. F11 owns the exit bodies, F10 the
+ * bypass timer body. */
+static void scx_disable_irq_workfn(struct irq_work *irq_work)
+{
+	lupos_scx_exit_disable_irq_workfn(
+		container_of(irq_work, struct scx_sched, disable_irq_work));
+}
+static void scx_propagate_exit_irq_workfn(struct irq_work *irq_work)
+{
+	struct scx_sched *sch = container_of(irq_work, struct scx_sched,
+					     propagate_exit_irq_work);
+
+	/* Preserve the pinned tree's guard, not conventional irqsave primitives. */
+	scoped_guard (raw_spinlock_irqsave, lupos_scx_core_sched_lock()) {
+		lupos_scx_exit_propagate_irq_workfn(sch);
+	}
+}
+static void scx_disable_workfn(struct kthread_work *work)
+{
+	lupos_scx_exit_disable_workfn(
+		container_of(work, struct scx_sched, disable_work));
+}
+static void scx_bypass_lb_timerfn(struct timer_list *timer)
+{
+	lupos_scx_core_bypass_lb_timer_body(timer);
+}
+
 int lupos_scx_core_object_node_limit(void) { return MAX_NUMNODES; }
 struct scx_sched *lupos_scx_core_object_work_sched(struct work_struct *work)
 { return container_of(to_rcu_work(work), struct scx_sched, rcu_work); }

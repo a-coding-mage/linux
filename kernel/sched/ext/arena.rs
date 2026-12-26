@@ -20,7 +20,7 @@
  * Native headers own layouts, configured page geometry and primitive ABI.
  * The native leaves are an explicit, unqualified runtime C boundary.
  */
-#![no_std]
+//! Kernel-side sub-allocator over BPF arena pages (kernel/sched/ext/arena.c).
 
 compile_error!("SOURCE ONLY HOLD: sched_ext arena is not admitted");
 
@@ -88,7 +88,7 @@ pub unsafe extern "C" fn scx_arena_clear_chunk(
         let order = lupos_scx_arena_pool_order(pool) as u32;
         let start = lupos_scx_arena_chunk_start(chunk);
         let chunk_sz = lupos_scx_arena_chunk_end(chunk).wrapping_sub(start).wrapping_add(1);
-        let end_bit = chunk_sz >> order;
+        let end_bit = chunk_sz.wrapping_shr(order);
 
         /* Preserve for_each_set_bitrange's [b, e) and next-search ordering. */
         let mut b: c_ulong = 0;
@@ -100,8 +100,8 @@ pub unsafe extern "C" fn scx_arena_clear_chunk(
             }
             lupos_scx_arena_pool_free(
                 pool,
-                start.wrapping_add(b << order),
-                ((e - b) << order) as usize,
+                start.wrapping_add(b.wrapping_shl(order)),
+                e.wrapping_sub(b).wrapping_shl(order) as usize,
             );
             b = e.wrapping_add(1);
         }

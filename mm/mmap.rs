@@ -244,6 +244,11 @@ unsafe fn round_hint_to_min(hint: c_ulong) -> c_ulong {
         hint
     }
 }
+// include/linux/capability.h without CONFIG_MULTIUSER.
+#[cfg(not(CONFIG_MULTIUSER))]
+fn capable(_cap: c_int) -> bool {
+    true
+}
 #[no_mangle]
 pub unsafe extern "C" fn mlock_future_ok(
     mm: *const mm_struct,

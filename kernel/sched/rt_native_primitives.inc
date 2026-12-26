@@ -2,6 +2,7 @@
 /* Runtime header/macro/architecture operations. Rust retains rt.c's decisions,
  * iteration, ordering and rollback. This file contains no rt.c body fallback. */
 RT_LEAF(unsigned int, nr_cpu_ids, (void), { return nr_cpu_ids; })
+RT_LEAF(unsigned int, cpumask_iteration_limit, (void), { return small_cpumask_bits; })
 RT_LEAF(struct rq *, cpu_rq, (int cpu), { return cpu_rq(cpu); })
 RT_LEAF(struct rq *, this_rq, (void), { return this_rq(); })
 RT_LEAF(struct rq *, task_rq, (struct task_struct *p), { return task_rq(p); })
@@ -153,6 +154,8 @@ RT_LEAF(void, print_throttling_once, (void), { printk_deferred_once("sched: RT t
  * traverse the header so Rust never assumes an out-of-line symbol exists. */
 RT_LEAF(unsigned int, cpumask_any_distribute, (const struct cpumask *mask), { return cpumask_any_distribute(mask); })
 RT_LEAF(unsigned int, cpumask_any_and_distribute, (const struct cpumask *a, const struct cpumask *b), { return cpumask_any_and_distribute(a, b); })
+/* An inline function without CONFIG_CPUSETS. */
+RT_LEAF(void, rebuild_sched_domains, (void), { rebuild_sched_domains(); })
 RT_LEAF(void, stop_one_cpu_nowait, (unsigned int cpu, cpu_stop_fn_t fn, void *arg, struct cpu_stop_work *work), { stop_one_cpu_nowait(cpu, fn, arg, work); })
 #ifdef CONFIG_RT_GROUP_SCHED
 RT_LEAF(struct mutex *, constraints_mutex, (void), { return &rt_constraints_mutex; })

@@ -15,8 +15,12 @@
 #define LUPOS_SCX_CID_ENOMEM ENOMEM
 #define LUPOS_SCX_CID_EINVAL EINVAL
 #define LUPOS_SCX_CID_NUMA_NO_NODE NUMA_NO_NODE
-#define LUPOS_SCX_CID_SHARD_SIZE_DFL SCX_CID_SHARD_SIZE_DFL
-#define LUPOS_SCX_CID_SHARD_MAX_CPUS SCX_CID_SHARD_MAX_CPUS
+
+/* Values bindgen cannot evaluate from a macro. */
+enum {
+	LUPOS_SCX_CID_SHARD_SIZE_DFL	= SCX_CID_SHARD_SIZE_DFL,
+	LUPOS_SCX_CID_SHARD_MAX_CPUS	= SCX_CID_SHARD_MAX_CPUS,
+};
 
 /* Native storage, allocation, RCU and configured cpumask leaves. */
 void *lupos_scx_cid_kzalloc(size_t size);

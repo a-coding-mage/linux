@@ -5,7 +5,9 @@
 
 use core::mem::offset_of;
 use core::ptr::addr_of_mut;
-use kernel::bindings::{kfree, module, module_put, static_key_true, work_struct};
+#[cfg(CONFIG_MODULE_UNLOAD)]
+use kernel::bindings::module_put;
+use kernel::bindings::{kfree, module, static_key_true, work_struct};
 use kernel::ffi::{c_ulong, c_void};
 
 // work_struct and module embed zero-sized lockdep keys; only pointers cross.
@@ -23,6 +25,10 @@ extern "C" {
     fn lupos_once_mutex_lock();
     fn lupos_once_mutex_unlock();
 }
+
+/// include/linux/module.h without CONFIG_MODULE_UNLOAD.
+#[cfg(not(CONFIG_MODULE_UNLOAD))]
+fn module_put(_module: *mut module) {}
 
 /// `struct once_work`, private to the original translation unit.
 #[repr(C)]

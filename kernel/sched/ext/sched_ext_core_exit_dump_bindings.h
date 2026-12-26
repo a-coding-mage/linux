@@ -7,19 +7,17 @@
 struct scx_exit_dump_va_args;
 
 #define LUPOS_SCX_EXIT_EINVAL EINVAL
-#define LUPOS_SCX_EXIT_UINT_MAX UINT_MAX
 #define LUPOS_SCX_EXIT_MAX_BPRINTF_VARARGS MAX_BPRINTF_VARARGS
-#define LUPOS_SCX_EXIT_MSG_LEN SCX_EXIT_MSG_LEN
-#define LUPOS_SCX_EXIT_BT_LEN SCX_EXIT_BT_LEN
-#define LUPOS_SCX_EXIT_TASK_STATE_SHIFT SCX_TASK_STATE_SHIFT
-#define LUPOS_SCX_EXIT_TASK_STATE_MASK SCX_TASK_STATE_MASK
-#define LUPOS_SCX_EXIT_OPSS_STATE_MASK SCX_OPSS_STATE_MASK
-#define LUPOS_SCX_EXIT_OPSS_QSEQ_SHIFT SCX_OPSS_QSEQ_SHIFT
-
-/* Exact native callback identities for F09 initialization in the same TU. */
-static void scx_disable_irq_workfn(struct irq_work *irq_work);
-static void scx_propagate_exit_irq_workfn(struct irq_work *irq_work);
-static void scx_disable_workfn(struct kthread_work *work);
+/* Values bindgen cannot evaluate from a macro. */
+enum {
+	LUPOS_SCX_EXIT_UINT_MAX		= UINT_MAX,
+	LUPOS_SCX_EXIT_MSG_LEN		= SCX_EXIT_MSG_LEN,
+	LUPOS_SCX_EXIT_BT_LEN		= SCX_EXIT_BT_LEN,
+	LUPOS_SCX_EXIT_TASK_STATE_SHIFT	= SCX_TASK_STATE_SHIFT,
+	LUPOS_SCX_EXIT_TASK_STATE_MASK	= SCX_TASK_STATE_MASK,
+	LUPOS_SCX_EXIT_OPSS_STATE_MASK	= SCX_OPSS_STATE_MASK,
+	LUPOS_SCX_EXIT_OPSS_QSEQ_SHIFT	= SCX_OPSS_QSEQ_SHIFT,
+};
 
 void lupos_scx_exit_disable_irq_workfn(struct scx_sched *sch);
 void lupos_scx_exit_propagate_irq_workfn(struct scx_sched *sch);

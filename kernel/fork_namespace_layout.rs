@@ -62,7 +62,7 @@ const _: () = {
     field!(ns_common, inum, RUST_FORK_LAYOUT_OFFSET_ns_common_inum);
     assert!(
         offset_of!(ns_common, __bindgen_anon_2)
-            + offset_of!(ns_common__bindgen_ty_2, tree)
+            + offset_of!(ns_common__bindgen_ty_2, rust_ns_tree)
             + offset_of!(ns_tree, ns_id)
             == RUST_FORK_LAYOUT_OFFSET_ns_common_ns_id as usize
     );

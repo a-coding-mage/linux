@@ -492,7 +492,7 @@ pub(crate) unsafe fn free_kick_syncs() {
             if !to_free.is_null() {
                 lupos_scx_core_deferred_free_syncs(to_free);
             }
-            cpu += 1;
+            cpu = cpu.wrapping_add(1);
         }
     }
 }
@@ -514,7 +514,7 @@ pub(crate) unsafe fn alloc_kick_syncs() -> c_int {
                 return -(ENOMEM as c_int);
             }
             lupos_scx_core_deferred_assign_syncs(ksyncs, new_ksyncs);
-            cpu += 1;
+            cpu = cpu.wrapping_add(1);
         }
         0
     }
@@ -633,13 +633,13 @@ pub unsafe extern "C" fn lupos_scx_core_deferred_kick_irq_body(_irq_work: *mut i
                 should_wait |= kick_one_cpu(cpu, pcpu, this_rq, ksyncs);
                 lupos_scx_core_deferred_mask_clear(cpu, lupos_scx_core_deferred_kick_mask(pcpu));
                 lupos_scx_core_deferred_mask_clear(cpu, lupos_scx_core_deferred_idle_mask(pcpu));
-                cpu += 1;
+                cpu = cpu.wrapping_add(1);
             }
             cpu = 0;
             while lupos_scx_core_deferred_next_cpu(lupos_scx_core_deferred_idle_mask(pcpu), &mut cpu) {
                 kick_one_cpu_if_idle(cpu, pcpu, this_rq);
                 lupos_scx_core_deferred_mask_clear(cpu, lupos_scx_core_deferred_idle_mask(pcpu));
-                cpu += 1;
+                cpu = cpu.wrapping_add(1);
             }
             pcpu = tmp;
         }

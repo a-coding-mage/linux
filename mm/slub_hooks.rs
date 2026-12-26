@@ -366,7 +366,7 @@ unsafe fn memcg_slab_post_charge(mut p: *mut Void, flags: gfp_t) -> bool {
                 return true;
             }
             let order = rust_slub_large_kmalloc_order(page);
-            if __memcg_kmem_charge_page(page, flags, order) != 0 {
+            if __memcg_kmem_charge_page(page, flags, order as i32) != 0 {
                 return false;
             }
             let size = ((RSL_PAGE_SIZE as u32) << order) as i32;

@@ -91,20 +91,20 @@ unsafe fn sched_numa_warn(message: *const kernel::ffi::c_char) {
         DONE = true;
 
         lupos_topology_numa_warn_begin(message);
-        let mut i = 0;
+        let mut i: kernel::ffi::c_int = 0;
         while (i as kernel::ffi::c_uint) < lupos_topology_numa_nr_node_ids() {
             lupos_topology_numa_warn_row_begin();
-            let mut j = 0;
+            let mut j: kernel::ffi::c_int = 0;
             while (j as kernel::ffi::c_uint) < lupos_topology_numa_nr_node_ids() {
                 let has_cpus = lupos_topology_numa_node_has_cpu(i)
                     && lupos_topology_numa_node_has_cpu(j);
                 lupos_topology_numa_warn_distance(
                     lupos_topology_numa_node_distance(i, j), has_cpus,
                 );
-                j += 1;
+                j = j.wrapping_add(1);
             }
             lupos_topology_numa_warn_row_end();
-            i += 1;
+            i = i.wrapping_add(1);
         }
         lupos_topology_numa_warn_end();
     }
@@ -133,13 +133,13 @@ pub unsafe extern "C" fn find_numa_distance(distance: kernel::ffi::c_int) -> boo
             if distances.is_null() {
                 break 'unlock;
             }
-            let mut i = 0;
+            let mut i: kernel::ffi::c_int = 0;
             while i < lupos_topology_numa_node_levels() {
                 if *distances.add(i as usize) == distance {
                     found = true;
                     break;
                 }
-                i += 1;
+                i = i.wrapping_add(1);
             }
         }
         lupos_topology_numa_rcu_read_unlock();
@@ -255,7 +255,7 @@ unsafe fn sched_record_numa_dist(
                 if distance < LUPOS_TOPOLOGY_NUMA_LOCAL_DISTANCE as kernel::ffi::c_int
                     || distance >= LUPOS_TOPOLOGY_NUMA_NR_DISTANCE_VALUES as kernel::ffi::c_int
                 {
-                    sched_numa_warn(c"Invalid distance value range".as_ptr());
+                    sched_numa_warn(c"Invalid distance value range".as_ptr().cast());
                     return -(LUPOS_TOPOLOGY_NUMA_EINVAL as kernel::ffi::c_int);
                 }
                 lupos_topology_numa_bitmap_set(distance_map.0, distance);
@@ -274,7 +274,7 @@ unsafe fn sched_record_numa_dist(
             j = lupos_topology_numa_find_next_bit(distance_map.0, j as kernel::ffi::c_ulong)
                 as kernel::ffi::c_int;
             *distances.add(i as usize) = j;
-            j += 1;
+            j = j.wrapping_add(1);
         }
         *dist = distances;
         *levels = nr_levels;
@@ -328,7 +328,7 @@ pub unsafe extern "C" fn sched_init_numa(offline_node: kernel::ffi::c_int) {
         }
         lupos_topology_numa_node_distances_assign(distances);
         lupos_topology_numa_max_distance_write_once(
-            *distances.add((nr_node_levels - 1) as usize),
+            *distances.add(nr_node_levels.wrapping_sub(1) as usize),
         );
         lupos_topology_numa_node_levels_write_once(nr_node_levels);
 
@@ -360,7 +360,7 @@ pub unsafe extern "C" fn sched_init_numa(offline_node: kernel::ffi::c_int) {
                     if sched_debug()
                         && arch_sched_node_distance(j, k) != arch_sched_node_distance(k, j)
                     {
-                        sched_numa_warn(c"Node-distance not symmetric".as_ptr());
+                        sched_numa_warn(c"Node-distance not symmetric".as_ptr().cast());
                     }
                     if arch_sched_node_distance(j, k) > lupos_topology_numa_domain_distance(i) {
                         continue;
@@ -375,9 +375,9 @@ pub unsafe extern "C" fn sched_init_numa(offline_node: kernel::ffi::c_int) {
         let topology = lupos_topology_numa_get_topology();
         let mut i: kernel::ffi::c_int = 0;
         while (*topology.add(i as usize)).mask.is_some() {
-            i += 1;
+            i = i.wrapping_add(1);
         }
-        let tl = lupos_topology_numa_topology_alloc(i + nr_levels + 1);
+        let tl = lupos_topology_numa_topology_alloc(i.wrapping_add(nr_levels).wrapping_add(1));
         if tl.is_null() {
             return;
         }
@@ -386,18 +386,18 @@ pub unsafe extern "C" fn sched_init_numa(offline_node: kernel::ffi::c_int) {
         i = 0;
         while (*topology.add(i as usize)).mask.is_some() {
             core::ptr::copy_nonoverlapping(topology.add(i as usize), tl.add(i as usize), 1);
-            i += 1;
+            i = i.wrapping_add(1);
         }
 
         /* Add the NUMA identity distance, aka single NODE. */
         lupos_topology_numa_init_node(tl.add(i as usize), Some(sd_numa_mask));
-        i += 1;
+        i = i.wrapping_add(1);
 
         /* Append the remaining NUMA levels. */
         for j in 1..nr_levels {
             lupos_topology_numa_init_level(tl.add(i as usize), Some(sd_numa_mask), Some(cpu_numa_flags));
             (*tl.add(i as usize)).numa_level = j;
-            i += 1;
+            i = i.wrapping_add(1);
         }
         lupos_topology_numa_set_saved_topology(topology);
         lupos_topology_numa_set_topology(tl);
@@ -438,7 +438,7 @@ unsafe fn sched_reset_numa() {
             lupos_topology_numa_synchronize_rcu();
             lupos_topology_numa_free(distances.cast());
             lupos_topology_numa_free(dom_distances.cast());
-            let mut i = 0;
+            let mut i: kernel::ffi::c_int = 0;
             while i < nr_levels && !masks.is_null() {
                 if !(*masks.add(i as usize)).is_null() {
                     let mut j = lupos_topology_numa_next_possible_node(-1);
@@ -448,7 +448,7 @@ unsafe fn sched_reset_numa() {
                     }
                     lupos_topology_numa_free((*masks.add(i as usize)).cast());
                 }
-                i += 1;
+                i = i.wrapping_add(1);
             }
             lupos_topology_numa_free(masks.cast());
         }
@@ -495,9 +495,9 @@ pub unsafe extern "C" fn sched_domains_numa_masks_set(cpu: kernel::ffi::c_uint) 
     // SAFETY: Masks and distance arrays remain live under caller exclusion.
     unsafe {
         let node = lupos_topology_numa_cpu_to_node(cpu as kernel::ffi::c_int);
-        let mut i = 0;
+        let mut i: kernel::ffi::c_int = 0;
         while i < lupos_topology_numa_levels() {
-            let mut j = 0;
+            let mut j: kernel::ffi::c_int = 0;
             while (j as kernel::ffi::c_uint) < lupos_topology_numa_nr_node_ids() {
                 if lupos_topology_numa_node_has_cpu(j)
                     && arch_sched_node_distance(j, node) <= lupos_topology_numa_domain_distance(i)
@@ -506,9 +506,9 @@ pub unsafe extern "C" fn sched_domains_numa_masks_set(cpu: kernel::ffi::c_uint) 
                         cpu, *(*lupos_topology_numa_masks().add(i as usize)).add(j as usize),
                     );
                 }
-                j += 1;
+                j = j.wrapping_add(1);
             }
-            i += 1;
+            i = i.wrapping_add(1);
         }
     }
 }
@@ -524,17 +524,17 @@ pub unsafe extern "C" fn sched_domains_numa_masks_set(cpu: kernel::ffi::c_uint) 
 pub unsafe extern "C" fn sched_domains_numa_masks_clear(cpu: kernel::ffi::c_uint) {
     // SAFETY: Mask arrays remain live under caller exclusion.
     unsafe {
-        let mut i = 0;
+        let mut i: kernel::ffi::c_int = 0;
         while i < lupos_topology_numa_levels() {
-            let mut j = 0;
+            let mut j: kernel::ffi::c_int = 0;
             while (j as kernel::ffi::c_uint) < lupos_topology_numa_nr_node_ids() {
                 let mask = *(*lupos_topology_numa_masks().add(i as usize)).add(j as usize);
                 if !mask.is_null() {
                     lupos_topology_numa_mask_clear_cpu(cpu, mask);
                 }
-                j += 1;
+                j = j.wrapping_add(1);
             }
-            i += 1;
+            i = i.wrapping_add(1);
         }
     }
 }
@@ -562,7 +562,7 @@ pub unsafe extern "C" fn sched_numa_find_closest(
             if masks.is_null() {
                 break 'unlock;
             }
-            let mut i = 0;
+            let mut i: kernel::ffi::c_int = 0;
             while i < lupos_topology_numa_levels() {
                 let mask = *(*masks.add(i as usize)).add(j as usize);
                 if mask.is_null() {
@@ -573,7 +573,7 @@ pub unsafe extern "C" fn sched_numa_find_closest(
                     found = cpu;
                     break;
                 }
-                i += 1;
+                i = i.wrapping_add(1);
             }
         }
         lupos_topology_numa_rcu_read_unlock();
@@ -681,9 +681,9 @@ pub unsafe extern "C" fn sched_numa_find_nth_cpu(
             let hop = hop_masks.offset_from(k.masks) as kernel::ffi::c_int;
             ret = if hop != 0 {
                 lupos_topology_numa_mask_nth_and_andnot(
-                    (cpu - k.w) as kernel::ffi::c_uint, cpus,
+                    cpu.wrapping_sub(k.w) as kernel::ffi::c_uint, cpus,
                     *(*k.masks.add(hop as usize)).add(node as usize),
-                    *(*k.masks.add((hop - 1) as usize)).add(node as usize),
+                    *(*k.masks.add(hop.wrapping_sub(1) as usize)).add(node as usize),
                 )
             } else {
                 lupos_topology_numa_mask_nth_and(

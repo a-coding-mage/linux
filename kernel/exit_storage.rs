@@ -2,6 +2,7 @@
 // Complete Rust-owned data initializers from kernel/exit.c and the native macros
 // they reach. Only canonical bindgen types and native-derived values are used.
 
+#[cfg(CONFIG_DEBUG_STACK_USAGE)]
 macro_rules! exit_raw_spin_lock {
     ($name:expr) => {{
         let mut lock: raw_spinlock_t = unsafe { zeroed() };
@@ -27,6 +28,7 @@ macro_rules! exit_raw_spin_lock {
     }};
 }
 
+#[cfg(CONFIG_DEBUG_STACK_USAGE)]
 macro_rules! exit_spin_lock {
     ($name:expr) => {{
         let mut lock: spinlock_t = unsafe { zeroed() };
@@ -95,7 +97,7 @@ static mut oops_count_attr: kobj_attribute = {
 };
 #[cfg(CONFIG_SYSFS)]
 #[no_mangle]
-pub unsafe extern "C" fn rust_exit_oops_count_show(_kobj: *mut kobject, _attr: *mut kobj_attribute, page: *mut c_char) -> isize {
+pub unsafe extern "C" fn rust_exit_oops_count_show(_kobj: *mut kobject, _attr: *mut kobj_attribute, page: *mut kernel::ffi::c_char) -> isize {
     b::sysfs_emit(page, c"%d\n".as_ptr().cast(), b::rust_exit_atomic_read(addr_of!(oops_count))) as isize
 }
 #[cfg(CONFIG_SYSFS)]

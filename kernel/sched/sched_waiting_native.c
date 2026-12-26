@@ -254,6 +254,16 @@ void lupos_waiting_spin_unlock_irqrestore(spinlock_t *lock, unsigned long flags)
 	spin_unlock_irqrestore(lock, flags);
 }
 
+void lupos_waiting_spin_lock_irq_disable(spinlock_t *lock)
+{
+	spin_lock_irq_disable(lock);
+}
+
+void lupos_waiting_spin_unlock_irq_enable(spinlock_t *lock)
+{
+	spin_unlock_irq_enable(lock);
+}
+
 void lupos_waiting_spin_lock_irq(spinlock_t *lock)
 {
 	spin_lock_irq(lock);
@@ -369,12 +379,11 @@ void lupos_waiting_smp_mb(void)
 }
 
 /* Native data-only owner keeps wait_bit.c's configured cacheline alignment. */
-static wait_queue_head_t lupos_waiting_bit_wait_table[LUPOS_WAITING_WAIT_TABLE_SIZE]
-	__cacheline_aligned;
+static wait_queue_head_t bit_wait_table[LUPOS_WAITING_WAIT_TABLE_SIZE] __cacheline_aligned;
 
 wait_queue_head_t *lupos_waiting_bit_table(void)
 {
-	return lupos_waiting_bit_wait_table;
+	return bit_wait_table;
 }
 
 unsigned long lupos_waiting_hash_long(unsigned long value, unsigned int bits)
@@ -411,7 +420,7 @@ bool lupos_waiting_test_bit(int bit, const unsigned long *word)
 	return test_bit(bit, word);
 }
 
-int lupos_waiting_call_bit_action(wait_bit_action_f *action,
+int __sched lupos_waiting_call_bit_action(wait_bit_action_f *action,
 				  struct wait_bit_key *key, int mode)
 {
 	/* Called only at the original action sites selected by the Rust owner. */
@@ -443,10 +452,12 @@ bool lupos_waiting_time_after_eq(unsigned long now, unsigned long timeout)
 	return time_after_eq(now, timeout);
 }
 
-void __init lupos_waiting_init_bit_waitqueue_head(struct wait_queue_head *head)
+/* The argument text becomes the lock class name. */
+void __init lupos_waiting_init_bit_waitqueue_head(int i)
 {
-	init_waitqueue_head(head);
+	init_waitqueue_head(bit_wait_table + i);
 }
+
 EXPORT_SYMBOL(__init_waitqueue_head);
 EXPORT_SYMBOL(add_wait_queue);
 EXPORT_SYMBOL(add_wait_queue_exclusive);

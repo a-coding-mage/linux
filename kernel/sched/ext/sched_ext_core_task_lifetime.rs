@@ -375,7 +375,7 @@ pub(crate) unsafe fn __scx_enable_task(sch: *mut scx_sched, p: *mut task_struct)
         let weight = if lupos_scx_core_task_idle_policy(p) {
             WEIGHT_IDLEPRIO as u32
         } else {
-            lupos_scx_core_task_prio_weight((*p).static_prio - MAX_RT_PRIO as c_int)
+            lupos_scx_core_task_prio_weight((*p).static_prio.wrapping_sub(MAX_RT_PRIO as c_int))
         };
         (*p).scx.weight = lupos_scx_core_task_weight_to_cgroup(weight as c_ulong) as u32;
         if lupos_scx_core_task_has_enable(sch) {
@@ -530,8 +530,8 @@ pub unsafe extern "C" fn init_scx_entity(scx: *mut sched_ext_entity) {
         (*scx).runnable_cpu = -1;
         lupos_scx_core_task_init_list(ptr::addr_of_mut!((*scx).runnable_node));
         (*scx).runnable_at = lupos_scx_core_task_jiffies();
-        (*scx).ddsp_dsq_id = LUPOS_SCX_CORE_TASK_DSQ_INVALID as u64;
-        scx_shared_slice_write(scx, LUPOS_SCX_CORE_TASK_SLICE_DFL as u64);
+        (*scx).ddsp_dsq_id = SCX_DSQ_INVALID;
+        scx_shared_slice_write(scx, SCX_SLICE_DFL);
     }
 }
 
@@ -904,7 +904,7 @@ pub unsafe extern "C" fn scx_allow_ttwu_queue(p: *const task_struct) -> bool {
         if lupos_scx_core_task_unlikely_no_sched(sch.is_null()) {
             return true;
         }
-        if lupos_scx_core_task_ops_flags(sch) & LUPOS_SCX_CORE_TASK_ALLOW_QUEUED_WAKEUP as u64 != 0 {
+        if lupos_scx_core_task_ops_flags(sch) & SCX_OPS_ALLOW_QUEUED_WAKEUP != 0 {
             return true;
         }
         if lupos_scx_core_task_unlikely_non_ext(scx_shared_class_read(p) != lupos_scx_core_ext_class()) {

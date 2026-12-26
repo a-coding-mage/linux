@@ -2,6 +2,8 @@
 --no-doc-comments
 --no-default '.*'
 --no-prepend-enum-name
+# Both macros and enumerators: bindgen would define the constants twice.
+--blocklist-item '(USR|GRP|PRJ)QUOTA'
 --opaque-type 'xregs_state|desc_struct|arch_lbr_state|local_apic|alt_instr|x86_msi_data|x86_msi_addr_lo|lowcore|tod_clock|tpi_info|uv_cb.*|uv_secret.*|zpci_fib'
 # Native type spelling for all owner callbacks crossing C/Rust.
 --with-attribute-custom-struct=rq='#[cfi_encoding="2rq"]'

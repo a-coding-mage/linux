@@ -16,6 +16,9 @@
 #include "sched.h"
 #include "pelt.h"
 
+/* Signed, because bindgen cannot represent a constant above S64_MAX. */
+static const long RUST_DL_RUNTIME_INF = (long)RUNTIME_INF;
+
 extern unsigned int rust_dl_period_max;
 extern unsigned int rust_dl_period_min;
 #define DL_LEAF(ret, name, args, body) ret rust_dl_##name args;

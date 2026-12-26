@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+//! Global load-average accounting, translated from kernel/sched/loadavg.c.
 /*
  * kernel/sched/loadavg.c
  *
@@ -26,9 +27,9 @@ use kernel::bindings::sched_loadavg_native::*;
 pub unsafe extern "C" fn get_avenrun(loads: *mut c_ulong, offset: c_ulong, shift: c_int) {
     // SAFETY: The caller supplies the output range and native shift precondition.
     unsafe {
-        *loads.add(0) = lupos_loadavg_avenrun_read(0).wrapping_add(offset) << shift;
-        *loads.add(1) = lupos_loadavg_avenrun_read(1).wrapping_add(offset) << shift;
-        *loads.add(2) = lupos_loadavg_avenrun_read(2).wrapping_add(offset) << shift;
+        *loads.add(0) = lupos_loadavg_avenrun_read(0).wrapping_add(offset).wrapping_shl(shift as c_uint);
+        *loads.add(1) = lupos_loadavg_avenrun_read(1).wrapping_add(offset).wrapping_shl(shift as c_uint);
+        *loads.add(2) = lupos_loadavg_avenrun_read(2).wrapping_add(offset).wrapping_shl(shift as c_uint);
     }
 }
 
@@ -58,22 +59,22 @@ pub unsafe extern "C" fn calc_load_fold_active(this_rq: *mut rq, adjust: c_long)
 }
 
 fn fixed_power_int(mut x: c_ulong, frac_bits: c_uint, mut n: c_uint) -> c_ulong {
-    let mut result = (1 as c_ulong) << frac_bits;
+    let mut result = (1 as c_ulong).wrapping_shl(frac_bits);
 
     if n != 0 {
         loop {
             if n & 1 != 0 {
                 result = result.wrapping_mul(x);
-                result = result.wrapping_add((1 as c_ulong) << (frac_bits - 1));
-                result >>= frac_bits;
+                result = result.wrapping_add((1 as c_ulong).wrapping_shl(frac_bits.wrapping_sub(1)));
+                result = result.wrapping_shr(frac_bits);
             }
             n >>= 1;
             if n == 0 {
                 break;
             }
             x = x.wrapping_mul(x);
-            x = x.wrapping_add((1 as c_ulong) << (frac_bits - 1));
-            x >>= frac_bits;
+            x = x.wrapping_add((1 as c_ulong).wrapping_shl(frac_bits.wrapping_sub(1)));
+            x = x.wrapping_shr(frac_bits);
         }
     }
 

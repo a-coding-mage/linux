@@ -89,7 +89,7 @@ unsafe extern "C" fn should_skip_vma(_start: ULong, _end: ULong, args: *mut mm_w
     if !vma_is_accessible(vma) || is_vm_hugetlb_page(vma) || !vma_has_recency(vma) {
         return 1;
     }
-    if rust_mglru_vma_locked_or_special(vma) || vma == get_gate_vma((*vma).vm_mm) {
+    if rust_mglru_vma_locked_or_special(vma) || rust_mglru_vma_is_gate(vma) {
         return 1;
     }
     if vma_is_anonymous(vma) {

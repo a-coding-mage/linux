@@ -252,7 +252,8 @@ unsafe fn print_cpu(m: *mut seq_file, cpu: c_int) {
     unsafe {
     let rq = b::lupos_debug_cpu_rq(cpu);
     #[cfg(CONFIG_X86)] {
-        let freq = if b::cpu_khz != 0 { b::cpu_khz } else { 1 };
+        let khz = b::cpu_khz;
+        let freq = if khz != 0 { khz } else { 1 };
         out!(m, 1190, "cpu#%d, %u.%03u MHz\n", cpu, freq / 1000, freq % 1000);
     }
     #[cfg(not(CONFIG_X86))] out!(m, 1194, "cpu#%d\n", cpu);
@@ -341,7 +342,8 @@ unsafe fn sched_show_numa(p: *mut task_struct, m: *mut seq_file) {
     // SAFETY: The caller supplies the live native objects and original entry
     // point's locking/IRQ/VFS context; native primitives retain their checks.
     unsafe {
-    if !(*p).mm.is_null() { out!(m, 1395, "%-45s:%21Ld\n", cstr!("mm->numa_scan_seq"), (*(*p).mm).numa_scan_seq as i64); }
+    let mm = (*p).mm;
+    if !mm.is_null() { out!(m, 1395, "%-45s:%21Ld\n", cstr!("mm->numa_scan_seq"), (*mm).__bindgen_anon_1.numa_scan_seq as i64); }
     out!(m, 1397, "%-45s:%21Ld\n", cstr!("numa_pages_migrated"), (*p).numa_pages_migrated as i64);
     out!(m, 1398, "%-45s:%21Ld\n", cstr!("numa_preferred_nid"), (*p).numa_preferred_nid as i64);
     out!(m, 1399, "%-45s:%21Ld\n", cstr!("total_numa_faults"), (*p).total_numa_faults as i64);

@@ -44,6 +44,8 @@ bool rust_memblock_cpu_has_la57(void)
 {
  return cpu_feature_enabled(X86_FEATURE_LA57);
 }
+#else
+unsigned long rust_memblock_nr_section_roots(void) { return NR_SECTION_ROOTS; }
 #endif
 /* Rust owns RCU-sched ordering; these retain native preemption, lockdep
  * callsite identity and once-only warning metadata. */

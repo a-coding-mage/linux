@@ -98,7 +98,7 @@ unsafe fn userfaultfd_register_range(
         cond_resched();
         vm_warn!(warn_029, !vma_can_userfault(v, flags, wp_async));
         vm_warn!(warn_030, !vctx(v).is_null() && vctx(v) != c);
-        vm_warn!(warn_031, !vma_test(v, VMA_MAYWRITE_BIT));
+        vm_warn!(warn_031, !vma_test(v, VMA_MAYWRITE_BIT as _));
         if !(vctx(v) == c && vma_test_all_mask(v, mask)) {
             vm_warn!(
                 warn_032,

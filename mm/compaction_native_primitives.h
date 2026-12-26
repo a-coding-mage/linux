@@ -265,7 +265,7 @@ void rust_compaction_bug_free_pfn(bool condition);
 void rust_compaction_bug_migratepages(bool condition);
 #endif
 #if defined(CONFIG_COMPACTION)
-void rust_compaction_register_sysctl_init(const char *path, const struct ctl_table *table, size_t count, const char *name);
+void __init rust_compaction_register_sysctl_init(const char *path, const struct ctl_table *table, size_t count, const char *name);
 #endif
 struct page * rust_compaction_mark_allocated_hooks(struct page *(*noprof)(struct page *, unsigned int, gfp_t), struct page *page, unsigned int order, gfp_t flags);
 #if defined(CONFIG_COMPACTION)

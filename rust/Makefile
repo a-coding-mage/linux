@@ -559,7 +559,10 @@ endif
 # prototypes for functions like `memcpy` -- if this flag is not passed,
 # `bindgen`-generated prototypes use `c_ulong` or `c_uint` depending on
 # architecture instead of generating `usize`.
-bindgen_c_flags_final = $(bindgen_c_flags_lto) -fno-builtin -D__BINDGEN__
+#
+# `bindgen-include` wraps C headers whose layout `bindgen` would get wrong.
+bindgen_c_flags_final = -I$(src)/bindgen-include $(bindgen_c_flags_lto) \
+	-fno-builtin -D__BINDGEN__
 
 # `--rust-target` points to our minimum supported Rust version.
 quiet_cmd_bindgen = BINDGEN $@

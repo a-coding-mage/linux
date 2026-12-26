@@ -54,7 +54,7 @@ unsafe extern "C" fn shmem_initxattrs(
             if (*sb).free_ispace < space as c_ulong {
                 space = 0;
             } else {
-                (*sb).free_ispace -= space as c_ulong;
+                (*sb).free_ispace = (*sb).free_ispace.wrapping_sub(space as c_ulong);
             }
             rust_shmem_raw_spin_unlock(addr_of_mut!((*sb).stat_lock));
             if space == 0 {
@@ -70,7 +70,8 @@ unsafe extern "C" fn shmem_initxattrs(
         }
         (*new).name = kasprintf(
             RUST_SHMEM_GFP_KERNEL_ACCOUNT as gfp_t,
-            c"security.%s".as_char_ptr(),
+            c"%s%s".as_char_ptr(),
+            XATTR_SECURITY_PREFIX.as_ptr(),
             (*attr).name,
         );
         if (*new).name.is_null() {
@@ -141,7 +142,7 @@ unsafe extern "C" fn shmem_xattr_handler_set(
         if (*sb).free_ispace < space as c_ulong {
             space = 0;
         } else {
-            (*sb).free_ispace -= space as c_ulong;
+            (*sb).free_ispace = (*sb).free_ispace.wrapping_sub(space as c_ulong);
         }
         rust_shmem_raw_spin_unlock(addr_of_mut!((*sb).stat_lock));
         if space == 0 {

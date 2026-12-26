@@ -43,7 +43,8 @@ static const gfp_t LUPOS_PID_IDR_MARKER = IDR_RT_MARKER;
 static const unsigned int LUPOS_PID_NS_TYPE = ns_common_type(&init_pid_ns);
 static const u64 LUPOS_PID_NS_ID = ns_init_id(&init_pid_ns);
 static const unsigned int LUPOS_PID_NS_INUM = ns_init_inum(&init_pid_ns);
-static const unsigned long LUPOS_PID_SPIN_OWNER = (unsigned long)SPINLOCK_OWNER_INIT;
+/* A long: bindgen cannot emit an unsigned value above S64_MAX as a constant. */
+static const long LUPOS_PID_SPIN_OWNER = (long)SPINLOCK_OWNER_INIT;
 static const unsigned int LUPOS_PID_SPIN_OWNER_CPU = -1;
 static const unsigned int LUPOS_PID_LD_WAIT_SPIN = LD_WAIT_SPIN;
 static const unsigned int LUPOS_PID_LD_WAIT_CONFIG = LD_WAIT_CONFIG;

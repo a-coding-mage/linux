@@ -95,7 +95,9 @@ unsigned long rust_pa_page_private(const struct page *p) { return page_private(p
 struct list_head *rust_pa_page_buddy_list(struct page *p) { return &p->buddy_list; }
 struct list_head *rust_pa_page_pcp_list(struct page *p) { return &p->pcp_list; }
 struct page *rust_pa_page_from_pcp(struct list_head *p) { return list_entry(p, struct page, pcp_list); }
+#ifdef CONFIG_TRANSPARENT_HUGEPAGE
 bool rust_pa_is_pmd_order(unsigned int o) { return is_pmd_order(o); }
+#endif
 int rust_pa_buddy_order(const struct page *p) { return buddy_order((struct page *)p); }
 bool rust_pa_page_lru(const struct page *p) { return PageLRU(p); }
 bool rust_pa_page_has_movable_ops(struct page *p) { return page_has_movable_ops(p); }
@@ -113,7 +115,9 @@ void rust_pa_cpumask_clear_cpu(unsigned int c, struct cpumask *m) { cpumask_clea
 bool rust_pa_cpumask_test_cpu(unsigned int c, const struct cpumask *m) { return cpumask_test_cpu(c,m); }
 void rust_pa_count_vm_events(enum vm_event_item i, long n) { __count_vm_events(i,n); }
 void rust_pa_count_zid_vm_events(enum vm_event_item i, int z, long n) { __count_vm_events(i - ZONE_NORMAL + z,n); }
+#ifdef CONFIG_NUMA
 void rust_pa_count_numa_events(struct zone *z, enum numa_stat_item i, long n) { __count_numa_events(z,i,n); }
+#endif
 bool rust_pa_numa_stat_enabled(void) {
 #ifdef CONFIG_NUMA
  return static_branch_likely(&vm_numa_stat_key);

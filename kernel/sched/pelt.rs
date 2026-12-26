@@ -28,7 +28,8 @@ unsafe fn decay_load(mut val: u64, n: u64) -> u64 {
 
         let mut local_n = n as u32;
         if native::lupos_pelt_unlikely_decay_period(local_n >= period) {
-            val >>= local_n / period;
+            // n <= period * 63 keeps the count below 64; C has no check either.
+            val = val.wrapping_shr(local_n / period);
             local_n %= period;
         }
 
@@ -146,6 +147,8 @@ unsafe fn ___update_load_avg(sa: *mut sched_avg, load: c_ulong) {
         (*sa).runnable_avg = native::lupos_pelt_div_u64(
             (*sa).runnable_sum, divider,
         ) as c_ulong;
+        // period_contrib stays below 1024, so the sum above cannot wrap to zero.
+        core::hint::assert_unchecked(divider != 0);
         native::lupos_pelt_write_util_avg(sa, ((*sa).util_sum / divider) as c_ulong);
     }
 }
@@ -331,7 +334,7 @@ pub unsafe extern "C" fn update_irq_load_avg(rq: *mut rq, mut running: u64) -> c
             >> native::LUPOS_PELT_SCHED_CAPACITY_SHIFT;
         let avg = addr_of_mut!((*rq).avg_irq);
         let mut ret = ___update_load_sum((*rq).clock.wrapping_sub(running), avg, 0, 0, 0);
-        ret += ___update_load_sum((*rq).clock, avg, 1, 1, 1);
+        ret = ret.wrapping_add(___update_load_sum((*rq).clock, avg, 1, 1, 1));
         if ret != 0 {
             ___update_load_avg(avg, 1);
             native::lupos_pelt_trace_irq(rq);

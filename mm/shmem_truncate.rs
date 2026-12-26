@@ -18,25 +18,20 @@ unsafe fn shmem_undo_range(inode: *mut inode, lstart: loff_t, lend: uoff_t, unfa
     let mut batch = MaybeUninit::<folio_batch>::uninit();
     let fb = batch.as_mut_ptr();
     let mut indices = [0 as Pgoff; RUST_SHMEM_FOLIO_BATCH_SIZE as usize];
+    let indices = indices.as_mut_ptr();
     let mut swaps: c_long = 0;
     let mut index = start;
     folio_batch_init(fb);
     while index < end
-        && find_lock_entries(
-            mapping,
-            &mut index,
-            end.wrapping_sub(1),
-            fb,
-            indices.as_mut_ptr(),
-        ) != 0
+        && find_lock_entries(mapping, &mut index, end.wrapping_sub(1), fb, indices) != 0
     {
         for i in 0..folio_batch_count(fb) as usize {
-            let f = (*fb).folios[i];
+            let f = batch_folio(fb, i);
             if xa_is_value(f.cast()) {
                 if !unfalloc {
                     swaps = swaps.wrapping_add(shmem_free_swap(
                         mapping,
-                        indices[i],
+                        *indices.add(i),
                         end.wrapping_sub(1),
                         f.cast(),
                     ));
@@ -53,16 +48,16 @@ unsafe fn shmem_undo_range(inode: *mut inode, lstart: loff_t, lend: uoff_t, unfa
         rust_shmem_cond_resched();
     }
     if !unfalloc {
-        let mut same = (lstart as u64 >> RUST_SHMEM_PAGE_SHIFT) == (lend >> RUST_SHMEM_PAGE_SHIFT);
-        let mut f =
-            shmem_get_partial_folio(inode, (lstart as u64 >> RUST_SHMEM_PAGE_SHIFT) as Pgoff);
+        let first = lstart >> RUST_SHMEM_PAGE_SHIFT;
+        let mut same = first as uoff_t == (lend >> RUST_SHMEM_PAGE_SHIFT);
+        let mut f = shmem_get_partial_folio(inode, first as Pgoff);
         if !f.is_null() {
             same = lend < folio_next_pos(f) as uoff_t;
             folio_mark_dirty(f);
-            if !truncate_inode_partial_folio(f, lstart, lend) {
+            if !truncate_inode_partial_folio(f, lstart, lend as loff_t) {
                 start = folio_next_index(f);
                 if same {
-                    end = (*rust_shmem_folio_index_ptr(f));
+                    end = *rust_shmem_folio_index_ptr(f);
                 }
             }
             folio_unlock(f);
@@ -74,8 +69,8 @@ unsafe fn shmem_undo_range(inode: *mut inode, lstart: loff_t, lend: uoff_t, unfa
         }
         if !f.is_null() {
             folio_mark_dirty(f);
-            if !truncate_inode_partial_folio(f, lstart, lend) {
-                end = (*rust_shmem_folio_index_ptr(f));
+            if !truncate_inode_partial_folio(f, lstart, lend as loff_t) {
+                end = *rust_shmem_folio_index_ptr(f);
             }
             folio_unlock(f);
             folio_put(f);
@@ -84,14 +79,7 @@ unsafe fn shmem_undo_range(inode: *mut inode, lstart: loff_t, lend: uoff_t, unfa
     index = start;
     while index < end {
         rust_shmem_cond_resched();
-        if find_get_entries(
-            mapping,
-            &mut index,
-            end.wrapping_sub(1),
-            fb,
-            indices.as_mut_ptr(),
-        ) == 0
-        {
+        if find_get_entries(mapping, &mut index, end.wrapping_sub(1), fb, indices) == 0 {
             if index == start || end != Pgoff::MAX {
                 break;
             }
@@ -99,18 +87,19 @@ unsafe fn shmem_undo_range(inode: *mut inode, lstart: loff_t, lend: uoff_t, unfa
             continue;
         }
         for i in 0..folio_batch_count(fb) as usize {
-            let f = (*fb).folios[i];
+            let f = batch_folio(fb, i);
             if xa_is_value(f.cast()) {
                 if unfalloc {
                     continue;
                 }
-                let freed = shmem_free_swap(mapping, indices[i], end.wrapping_sub(1), f.cast());
+                let freed =
+                    shmem_free_swap(mapping, *indices.add(i), end.wrapping_sub(1), f.cast());
                 if freed == 0 {
-                    let mut base = indices[i];
+                    let mut base = *indices.add(i);
                     let order = shmem_confirm_swap(mapping, base, radix_to_swp_entry(f.cast()));
                     if order > 0 {
-                        base = round_down(base, 1 << order);
-                        if base < start || base.wrapping_add(1 << order) > end {
+                        base = round_down(base, order_nr(order));
+                        if base < start || base.wrapping_add(order_nr(order)) > end {
                             continue;
                         }
                     }
@@ -124,13 +113,15 @@ unsafe fn shmem_undo_range(inode: *mut inode, lstart: loff_t, lend: uoff_t, unfa
             if !unfalloc || !folio_test_uptodate(f) {
                 if folio_mapping(f) != mapping {
                     folio_unlock(f);
-                    index = indices[i];
+                    index = *indices.add(i);
                     break;
                 }
                 vm_bug_folio!(folio_test_writeback(f), f);
                 if !folio_test_large(f) {
                     truncate_inode_folio(mapping, f);
-                } else if truncate_inode_partial_folio(f, lstart, lend) && !folio_test_large(f) {
+                } else if truncate_inode_partial_folio(f, lstart, lend as loff_t)
+                    && !folio_test_large(f)
+                {
                     folio_unlock(f);
                     index = start;
                     break;

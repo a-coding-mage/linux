@@ -93,6 +93,7 @@ static mut command_line: [c_char; b::RUST_SETUP_COMMAND_LINE_SIZE as usize] =
     [0; b::RUST_SETUP_COMMAND_LINE_SIZE as usize];
 #[cfg(CONFIG_CMDLINE_BOOL)]
 const fn builtin_command_line() -> [c_char; b::RUST_SETUP_COMMAND_LINE_SIZE as usize] {
+    #[cfg_attr(CONFIG_CMDLINE = "", allow(unused_mut))]
     let mut value = [0; b::RUST_SETUP_COMMAND_LINE_SIZE as usize];
     // Kconfig emits the string-valued CONFIG_CMDLINE cfg alongside autoconf.h.
     // Bindgen can omit empty string macros; the original initializer is all zero.
@@ -574,6 +575,8 @@ pub unsafe extern "C" fn setup_arch(cmdline_p: *mut *mut c_char) {
         addr_of!(b::_etext).cast_mut().cast(), addr_of!(b::_edata).cast_mut().cast(), b::_brk_end as *mut c_void);
     x86_configure_nx();
     b::parse_early_param();
+    // efi_enabled() is constant false without CONFIG_EFI, and C drops these calls.
+    #[cfg(CONFIG_EFI)]
     if b::rust_setup_efi_enabled(b::EFI_BOOT) { b::efi_memblock_x86_reserve_range(); }
     x86_report_nx();
     b::apic_setup_apic_calls();
@@ -583,6 +586,7 @@ pub unsafe extern "C" fn setup_arch(cmdline_p: *mut *mut c_char) {
         b::setup_clear_cpu_cap(b::X86_FEATURE_APIC);
     }
     b::e820__finish_early_params();
+    #[cfg(CONFIG_EFI)]
     if b::rust_setup_efi_enabled(b::EFI_BOOT) { b::efi_init(); }
     b::reserve_ibft_region();
     (b::x86_init.resources.dmi_setup.unwrap_unchecked())();
@@ -666,8 +670,13 @@ pub unsafe extern "C" fn setup_arch(cmdline_p: *mut *mut c_char) {
     (b::x86_init.resources.reserve_resources.unwrap_unchecked())();
     b::e820__setup_pci_gap();
     #[cfg(all(CONFIG_VT, CONFIG_VGA_CONSOLE))]
-    if !b::rust_setup_efi_enabled(b::EFI_BOOT) || b::efi_mem_type(0xa0000) != b::EFI_CONVENTIONAL_MEMORY as c_int {
-        b::vgacon_register_screen(addr_of_mut!(sysfb_primary_display.screen));
+    {
+        #[cfg(CONFIG_EFI)]
+        let vga = !b::rust_setup_efi_enabled(b::EFI_BOOT)
+            || b::efi_mem_type(0xa0000) != b::EFI_CONVENTIONAL_MEMORY as c_int;
+        #[cfg(not(CONFIG_EFI))]
+        let vga = true;
+        if vga { b::vgacon_register_screen(addr_of_mut!(sysfb_primary_display.screen)); }
     }
     (b::x86_init.oem.banner.unwrap_unchecked())();
     (b::x86_init.timers.wallclock_init.unwrap_unchecked())();

@@ -5,6 +5,7 @@
  * object linkage for the locally emitted BTF ID sets/context-filter users. */
 #error "SOURCE ONLY HOLD: sched_ext idle BTF and callback admission is pending"
 #include "sched_ext_idle_bindings.h"
+#include "sched_ext_core_structops_btf_bindings.h"
 
 __bpf_kfunc_start_defs();
 __bpf_kfunc s32 scx_bpf_cpu_node(s32 cpu, const struct bpf_prog_aux *aux)
@@ -125,4 +126,14 @@ int lupos_scx_idle_register_select_ops(void)
 int lupos_scx_idle_register_select_syscall(void)
 {
 	return register_btf_kfunc_id_set(BPF_PROG_TYPE_SYSCALL, &scx_kfunc_set_select_cpu);
+}
+
+/* scx_kfunc_context_filter()'s membership tests; the sets are local symbols. */
+bool lupos_scx_st_in_idle(u32 kfunc_id)
+{
+	return btf_id_set8_contains(&scx_kfunc_ids_idle, kfunc_id);
+}
+bool lupos_scx_st_in_select_cpu(u32 kfunc_id)
+{
+	return btf_id_set8_contains(&scx_kfunc_ids_select_cpu, kfunc_id);
 }

@@ -197,7 +197,7 @@ pub unsafe extern "C" fn sched_tick() {
         lupos_core_header_psi_account_irqtime(rq, donor, null_mut());
         update_rq_clock(rq);
         let pressure = lupos_core_arch_scale_hw_pressure(lupos_core_cpu_of(rq));
-        lupos_core_header_update_hw_load_avg(lupos_core_rq_clock_task(rq), rq, pressure);
+        lupos_core_header_update_hw_load_avg(lupos_core_rq_clock_task(rq), rq, pressure as u64);
         if dynamic_preempt_lazy() && lupos_core_tif_test_bit(LUPOS_CORE_TIF_NEED_RESCHED_LAZY)
         {
             resched_curr(rq);

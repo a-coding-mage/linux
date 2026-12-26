@@ -2,6 +2,8 @@
 config RUST_KTHREAD
 	bool "Rust kernel thread lifecycle and worker implementation"
 	depends on RUST
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !(KASAN || KCSAN)
 	default y
 	help
 	  Select Rust as the production owner of kernel/kthread.o. All task

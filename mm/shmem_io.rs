@@ -109,14 +109,20 @@ unsafe extern "C" fn shmem_file_read_iter(iocb: *mut kiocb, to: *mut iov_iter) -
             }
             break;
         }
-        let end = core::cmp::min(size, (*iocb).ki_pos.wrapping_add((*to).count as loff_t));
+        let end = core::cmp::min(
+            size,
+            (*iocb).ki_pos.wrapping_add(iov_iter_count(to) as loff_t),
+        );
         let fsize = if !f.is_null() && !fallback {
             folio_size(f)
         } else {
             RUST_SHMEM_PAGE_SIZE as usize
         };
-        let offset = (*iocb).ki_pos as usize & (fsize - 1);
-        let nr = core::cmp::min(end.wrapping_sub((*iocb).ki_pos) as usize, fsize - offset);
+        let offset = (*iocb).ki_pos as usize & fsize.wrapping_sub(1);
+        let nr = core::cmp::min(
+            end.wrapping_sub((*iocb).ki_pos),
+            fsize.wrapping_sub(offset) as loff_t,
+        ) as usize;
         let ret;
         if !f.is_null() {
             if rust_shmem_mapping_writably_mapped(mapping) {
@@ -194,7 +200,7 @@ unsafe extern "C" fn zero_pipe_buf_try_steal(
 }
 unsafe fn splice_zeropage_into_pipe(pipe: *mut pipe_inode_info, pos: loff_t, size: usize) -> usize {
     let offset = pos as usize & !(RUST_SHMEM_PAGE_MASK as usize);
-    let size = core::cmp::min(size, RUST_SHMEM_PAGE_SIZE as usize - offset);
+    let size = core::cmp::min(size, (RUST_SHMEM_PAGE_SIZE as usize).wrapping_sub(offset));
     if !pipe_is_full(pipe) {
         let buf = pipe_head_buf(pipe);
         core::ptr::write(buf, zeroed());
@@ -255,7 +261,8 @@ unsafe extern "C" fn shmem_file_splice_read(
         if fallback {
             size = core::cmp::min(
                 size,
-                RUST_SHMEM_PAGE_SIZE as usize - (*pos as usize & !(RUST_SHMEM_PAGE_MASK as usize)),
+                (RUST_SHMEM_PAGE_SIZE as usize)
+                    .wrapping_sub(*pos as usize & !(RUST_SHMEM_PAGE_MASK as usize)),
             );
         }
         let part = core::cmp::min(isize.wrapping_sub(*pos), size as loff_t) as usize;

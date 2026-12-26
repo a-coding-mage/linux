@@ -79,27 +79,6 @@ __printf(2, 3) void scx_dump_line(struct seq_buf *s, const char *fmt, ...)
 	va_end(trace_args.args);
 }
 
-static void scx_disable_irq_workfn(struct irq_work *irq_work)
-{
-	lupos_scx_exit_disable_irq_workfn(
-		container_of(irq_work, struct scx_sched, disable_irq_work));
-}
-static void scx_propagate_exit_irq_workfn(struct irq_work *irq_work)
-{
-	struct scx_sched *sch = container_of(irq_work, struct scx_sched,
-					     propagate_exit_irq_work);
-
-	/* Preserve the pinned tree's guard, not conventional irqsave primitives. */
-	scoped_guard (raw_spinlock_irqsave, lupos_scx_core_sched_lock()) {
-		lupos_scx_exit_propagate_irq_workfn(sch);
-	}
-}
-static void scx_disable_workfn(struct kthread_work *work)
-{
-	lupos_scx_exit_disable_workfn(
-		container_of(work, struct scx_sched, disable_work));
-}
-
 void lupos_scx_exit_rcu_lock(void) __acquires_shared(RCU) { rcu_read_lock(); }
 void lupos_scx_exit_rcu_unlock(void) __releases_shared(RCU) { rcu_read_unlock(); }
 void lupos_scx_exit_preempt_disable(void) { preempt_disable(); }

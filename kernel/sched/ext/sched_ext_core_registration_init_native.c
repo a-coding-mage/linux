@@ -5,14 +5,108 @@
  * No private metadata extern workaround or separately linked native object.
  */
 #error "SOURCE ONLY HOLD: sched_ext registration/init ABI, sections, metadata and protection qualification incomplete"
+
+/* ext.c is part of build_policy.o: keep its module name for built-in modinfo,
+ * dynamic debug and the length-checked extack prefixes in net headers. */
+#undef KBUILD_MODNAME
+#define KBUILD_MODNAME "build_policy"
+
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_registration_init_bindings.h"
 
-/* F01's sole Rust update_curr_scx algorithm has no native shell. This exact
- * static class callback only forwards through the agreed F17 C-ABI seam. */
+/* Class callbacks: ext.c's static names, signatures and kCFI types, defined
+ * beside the class table. Each forwards to its one Rust body. */
+static void enqueue_task_scx(struct rq *rq, struct task_struct *p, int core_enq_flags)
+{
+	lupos_scx_core_enq_enqueue_task_body(rq, p, core_enq_flags);
+}
+static bool dequeue_task_scx(struct rq *rq, struct task_struct *p, int core_deq_flags)
+{
+	return lupos_scx_core_enq_dequeue_task_body(rq, p, core_deq_flags);
+}
+static void yield_task_scx(struct rq *rq)
+{
+	lupos_scx_core_enq_yield_task_body(rq);
+}
+static bool yield_to_task_scx(struct rq *rq, struct task_struct *to)
+{
+	return lupos_scx_core_enq_yield_to_task_body(rq, to);
+}
+static void wakeup_preempt_scx(struct rq *rq, struct task_struct *p, int wake_flags)
+{
+	lupos_scx_core_enq_wakeup_preempt_body(rq, p, wake_flags);
+}
+static struct task_struct *pick_task_scx(struct rq *rq, struct rq_flags *rf)
+{
+	return lupos_scx_core_pick_task_body(rq, rf);
+}
+static void put_prev_task_scx(struct rq *rq, struct task_struct *p,
+			      struct task_struct *next)
+{
+	lupos_scx_core_pick_put_prev_body(rq, p, next);
+}
+static void set_next_task_scx(struct rq *rq, struct task_struct *p, bool first)
+{
+	lupos_scx_core_pick_set_next_body(rq, p, first);
+}
+static int select_task_rq_scx(struct task_struct *p, int prev_cpu, int wake_flags)
+{
+	return lupos_scx_core_pt_select_task_rq_body(p, prev_cpu, wake_flags);
+}
+static void task_woken_scx(struct rq *rq, struct task_struct *p)
+{
+	lupos_scx_core_pt_task_woken_body(rq, p);
+}
+static void set_cpus_allowed_scx(struct task_struct *p, struct affinity_context *ac)
+{
+	lupos_scx_core_pt_set_cpus_allowed_body(p, ac);
+}
+static void rq_online_scx(struct rq *rq)
+{
+	lupos_scx_core_pt_rq_online_body(rq);
+}
+static void rq_offline_scx(struct rq *rq)
+{
+	lupos_scx_core_pt_rq_offline_body(rq);
+}
+static void task_tick_scx(struct rq *rq, struct task_struct *curr, int queued)
+{
+	lupos_scx_core_pt_task_tick_body(rq, curr, queued);
+}
+static void switching_to_scx(struct rq *rq, struct task_struct *p)
+{
+	lupos_scx_core_task_switching_to_body(rq, p);
+}
+static void switched_from_scx(struct rq *rq, struct task_struct *p)
+{
+	lupos_scx_core_task_switched_from_body(rq, p);
+}
+static void switched_to_scx(struct rq *rq, struct task_struct *p)
+{
+	lupos_scx_core_task_switched_to_body(rq, p);
+}
+static void reweight_task_scx(struct rq *rq, struct task_struct *p,
+			      const struct load_weight *lw)
+{
+	lupos_scx_core_task_reweight_body(rq, p, lw);
+}
+static void prio_changed_scx(struct rq *rq, struct task_struct *p, u64 oldprio)
+{
+	lupos_scx_core_task_prio_changed_body(rq, p, oldprio);
+}
 static void update_curr_scx(struct rq *rq)
 {
 	lupos_scx_ri_update_curr_body(rq);
+}
+
+/* init_sched_ext_class() installs these two IRQ work functions. */
+static void deferred_irq_workfn(struct irq_work *irq_work)
+{
+	lupos_scx_core_deferred_irq_body(irq_work);
+}
+static void kick_cpus_irq_workfn(struct irq_work *irq_work)
+{
+	lupos_scx_core_deferred_kick_irq_body(irq_work);
 }
 
 /* BEGIN EXACT METADATA ext.c:4997-5038 */
@@ -264,41 +358,17 @@ void __init lupos_scx_ri_register_reset_key(void)
 { register_sysrq_key('S', &sysrq_sched_ext_reset_op); }
 void __init lupos_scx_ri_register_dump_key(void)
 { register_sysrq_key('D', &sysrq_sched_ext_dump_op); }
-void __init lupos_scx_ri_init_watchdog(void)
-{ INIT_DELAYED_WORK(&scx_watchdog_work, scx_watchdog_workfn); }
 
-/* F13 owns every referenced native set/table, its filter and CFI stubs. These
- * leaves each perform one original registration, in Rust-selected order. */
-int __init lupos_scx_ri_register_enqueue_dispatch(void)
-{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_enqueue_dispatch); }
-int __init lupos_scx_ri_register_dispatch(void)
-{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_dispatch); }
-int __init lupos_scx_ri_register_cpu_release(void)
-{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_cpu_release); }
-int __init lupos_scx_ri_register_unlocked_struct_ops(void)
-{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_unlocked); }
-int __init lupos_scx_ri_register_unlocked_syscall(void)
-{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_SYSCALL, &scx_kfunc_set_unlocked); }
-int __init lupos_scx_ri_register_any_struct_ops(void)
-{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_any); }
-int __init lupos_scx_ri_register_any_tracing(void)
-{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_TRACING, &scx_kfunc_set_any); }
-int __init lupos_scx_ri_register_any_syscall(void)
-{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_SYSCALL, &scx_kfunc_set_any); }
 int __init lupos_scx_ri_idle_init(void)
 { return scx_idle_init(); }
 int __init lupos_scx_ri_cid_kfunc_init(void)
 { return scx_cid_kfunc_init(); }
-int __init lupos_scx_ri_register_cpu_ops(void)
-{ return register_bpf_struct_ops(&bpf_sched_ext_ops, sched_ext_ops); }
-int __init lupos_scx_ri_register_cid_ops(void)
-{ return register_bpf_struct_ops(&bpf_sched_ext_ops_cid, sched_ext_ops_cid); }
 int __init lupos_scx_ri_register_pm(void)
 { return register_pm_notifier(&scx_pm_notifier); }
 struct kset *__init lupos_scx_ri_create_kset(void)
-{ return kset_create_and_add("sched_ext", &scx_uevent_ops, kernel_kobj); }
+{ return kset_create_and_add("sched_ext", lupos_scx_core_object_uevent_ops(), kernel_kobj); }
 int __init lupos_scx_ri_create_global_group(void)
-{ return sysfs_create_group(&scx_kset->kobj, &scx_global_attr_group); }
+{ return sysfs_create_group(&lupos_scx_core_kset()->kobj, lupos_scx_core_object_global_attr_group()); }
 
 /* One native printk site per original diagnostic; no format rewrite, generic
  * logging wrapper or warning waiver. Source/line metadata remains held. */

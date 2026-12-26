@@ -49,7 +49,7 @@ extern "C" {
 
     fn lupos_seq_buf_warn_on();
     fn lupos_seq_buf_warn_on_once();
-    fn lupos_seq_buf_bug();
+    fn lupos_seq_buf_bug() -> !;
 }
 
 #[cfg(CONFIG_BINARY_PRINTF)]

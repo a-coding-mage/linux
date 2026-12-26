@@ -2,6 +2,10 @@
 config RUST_X86_MM_INIT
 	bool "Rust x86-64 memory initialization owners"
 	depends on RUST && X86_64
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !KASAN
+	depends on !KSTACK_ERASE && !(CC_IS_CLANG && KCOV)
+	depends on !GCC_PLUGIN_LATENT_ENTROPY
 	default y
 	help
 	  Select Rust as the canonical init.o and init_64.o owners. Rust owns
@@ -13,4 +17,5 @@ config RUST_X86_MM_INIT
 	  registration, exports, diagnostics and architecture inline primitives.
 	  Original C, headers, assembly and tests remain available unchanged.
 	  The shared native-policy build route preserves the original stack
-	  protection and rejects unreviewed instrumentation combinations.
+	  protection. This option is unavailable with instrumentation
+	  combinations that the route has not been reviewed for.

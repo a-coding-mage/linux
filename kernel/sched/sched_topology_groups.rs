@@ -585,7 +585,7 @@ unsafe fn init_sched_groups_capacity(cpu: c_int, sd: *mut sched_domain) {
                 (*sg).group_weight = lupos_topology_mask_weight(lupos_topology_group_span(sg));
                 lupos_topology_groups_mask_copy(mask, lupos_topology_group_span(sg));
                 for cpu in topology_groups_cpus(mask) {
-                    cores += 1;
+                    cores = cores.wrapping_add(1);
                     lupos_topology_groups_mask_andnot(
                         mask, mask, lupos_topology_groups_smt_mask(cpu),
                     );
@@ -727,11 +727,11 @@ unsafe fn asym_cpu_capacity_classify(
             if lupos_topology_mask_intersects(
                 sd_span, lupos_topology_groups_capacity_span(entry),
             ) {
-                count += 1;
+                count = count.wrapping_add(1);
             } else if lupos_topology_mask_intersects(
                 cpu_map, lupos_topology_groups_capacity_span(entry),
             ) {
-                miss += 1;
+                miss = miss.wrapping_add(1);
             }
             link = (*link).next;
         }

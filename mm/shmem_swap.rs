@@ -34,9 +34,9 @@ unsafe fn shmem_unuse_swap_entries(
     fb: *mut folio_batch,
     indices: *mut Pgoff,
 ) -> c_int {
-    let mut count = 0;
+    let mut count: c_int = 0;
     for i in 0..folio_batch_count(fb) as usize {
-        let mut f = (*fb).folios[i];
+        let mut f = batch_folio(fb, i);
         let error = shmem_swapin_folio(
             inode,
             *indices.add(i),
@@ -49,7 +49,7 @@ unsafe fn shmem_unuse_swap_entries(
         if error == 0 {
             folio_unlock(f);
             folio_put(f);
-            count += 1;
+            count = count.wrapping_add(1);
         }
         if error == -(RUST_SHMEM_ENOMEM as c_int) {
             return error;
@@ -62,16 +62,17 @@ unsafe fn shmem_unuse_inode(inode: *mut inode, ty: c_uint) -> c_int {
     let mut batch = MaybeUninit::<folio_batch>::uninit();
     let fb = batch.as_mut_ptr();
     let mut indices = [0 as Pgoff; RUST_SHMEM_FOLIO_BATCH_SIZE as usize];
+    let indices = indices.as_mut_ptr();
     loop {
         folio_batch_init(fb);
-        if shmem_find_swap_entries((*inode).i_mapping, start, fb, indices.as_mut_ptr(), ty) == 0 {
+        if shmem_find_swap_entries((*inode).i_mapping, start, fb, indices, ty) == 0 {
             return 0;
         }
-        let ret = shmem_unuse_swap_entries(inode, fb, indices.as_mut_ptr());
+        let ret = shmem_unuse_swap_entries(inode, fb, indices);
         if ret < 0 {
             return ret;
         }
-        start = indices[folio_batch_count(fb) as usize - 1];
+        start = *indices.add(folio_batch_count(fb).wrapping_sub(1) as usize);
     }
 }
 #[no_mangle]
@@ -121,7 +122,7 @@ pub unsafe extern "C" fn shmem_writeout(
     folio: *mut folio,
     folio_list: *mut list_head,
 ) -> c_int {
-    let mapping = (*rust_shmem_folio_mapping_ptr(folio));
+    let mapping = *rust_shmem_folio_mapping_ptr(folio);
     let inode = (*mapping).host;
     let info = SHMEM_I(inode);
     let sb = SHMEM_SB((*inode).i_sb);
@@ -159,7 +160,7 @@ pub unsafe extern "C" fn shmem_writeout(
                 count_mthp_stat(order as _, MTHP_STAT_SWPOUT_FALLBACK);
                 folio_clear_dirty(folio);
             }
-            let index = (*rust_shmem_folio_index_ptr(folio));
+            let index = *rust_shmem_folio_index_ptr(folio);
             let nr = folio_nr_pages(folio) as c_int;
             if !folio_test_uptodate(folio) {
                 if !rust_shmem_read_private(inode).is_null() {
@@ -199,7 +200,7 @@ pub unsafe extern "C" fn shmem_writeout(
                 );
                 rust_shmem_bug(folio_mapped(folio));
                 let error = swap_writeout(ctx, folio);
-                if error != AOP_WRITEPAGE_ACTIVATE as c_int {
+                if error != RUST_SHMEM_AOP_WRITEPAGE_ACTIVATE as c_int {
                     return error;
                 }
                 let error = shmem_add_to_page_cache(
@@ -211,7 +212,7 @@ pub unsafe extern "C" fn shmem_writeout(
                         as gfp_t,
                 );
                 if error == 0 {
-                    shmem_recalc_inode(inode, 0, -(nr as c_long));
+                    shmem_recalc_inode(inode, 0, nr.wrapping_neg() as c_long);
                     folio_put_swap(folio, null_mut());
                 }
                 swap_cache_del_folio(folio);
@@ -224,7 +225,7 @@ pub unsafe extern "C" fn shmem_writeout(
         }
     }
     folio_mark_dirty(folio);
-    AOP_WRITEPAGE_ACTIVATE as c_int
+    RUST_SHMEM_AOP_WRITEPAGE_ACTIVATE as c_int
 }
 #[no_mangle]
 pub unsafe extern "C" fn shmem_write_folio(folio: *mut folio) -> c_int {

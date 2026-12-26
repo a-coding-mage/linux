@@ -9,11 +9,11 @@
  * is not admitted for compilation or execution, and includes no C algorithm
  * fallback. Shared ext ownership and protection qualification remain pending.
  */
-#![no_std]
+//! Topological CPU IDs and cmask helpers (kernel/sched/ext/cid.c).
 
 compile_error!("SOURCE ONLY HOLD: sched_ext CID is not admitted");
 
-use core::{marker::PhantomData, mem::size_of, ptr};
+use core::{marker::PhantomData, mem::size_of, num::NonZeroU32, ptr};
 use kernel::bindings::sched_ext_cid_native::*;
 use kernel::ffi::{c_int, c_uint, c_void};
 
@@ -95,20 +95,22 @@ unsafe fn calc_shard_layout(llc: *const cpumask, shard_size: c_uint) -> (c_uint,
     // counting: the builder still needs every CPU for its following walk.
     unsafe {
         let mut nr_cpus = 0u32;
-        let mut nr_cores = 0;
+        let mut nr_cores = 0u32;
         let limit = lupos_scx_cid_mask_scan_limit();
         let mut cpu = lupos_scx_cid_mask_scan(0, llc);
         while cpu < limit {
-            nr_cpus += 1;
+            nr_cpus = nr_cpus.wrapping_add(1);
             if lupos_scx_cid_mask_first(lupos_scx_cid_sibling_mask(cpu as c_int)) == cpu {
-                nr_cores += 1;
+                nr_cores = nr_cores.wrapping_add(1);
             }
-            cpu = lupos_scx_cid_mask_scan(cpu + 1, llc);
+            cpu = lupos_scx_cid_mask_scan(cpu.wrapping_add(1), llc);
         }
         // Preserve DIV_ROUND_UP's native unsigned (n + d - 1) / d expression.
-        let requested = nr_cpus.wrapping_add(shard_size).wrapping_sub(1) / shard_size;
+        // scx_cid_init() replaces a zero shard size with the default.
+        let requested = nr_cpus.wrapping_add(shard_size).wrapping_sub(1)
+            / NonZeroU32::new_unchecked(shard_size);
         let capped = nr_cpus.wrapping_add(SHARD_MAX_CPUS).wrapping_sub(1) / SHARD_MAX_CPUS;
-        let nr_shards = requested.max(1).max(capped);
+        let nr_shards = NonZeroU32::new_unchecked(requested.max(1).max(capped));
         (nr_cores / nr_shards, nr_cores % nr_shards)
     }
 }
@@ -135,8 +137,8 @@ unsafe fn scx_cid_tables_free(t: *mut scx_cid_tables) {
 /// # Safety
 /// Only the native callback may pass the embedded callback_head of a retired
 /// owner. The C spelling rcu_head is a macro alias, not a generated Rust type.
-#[export_name = "lupos_scx_cid_free_rcu"]
-pub unsafe extern "C" fn scx_cid_tables_free_rcufn(rcu: *mut callback_head) {
+#[no_mangle]
+pub unsafe extern "C" fn lupos_scx_cid_free_rcu(rcu: *mut callback_head) {
     // SAFETY: Native container_of uses the actual header's offset and type.
     unsafe { scx_cid_tables_free(lupos_scx_cid_from_rcu(rcu)) };
 }
@@ -271,7 +273,7 @@ pub unsafe extern "C" fn scx_cid_build(
                 continue;
             }
             let node_idx = next_node_idx;
-            next_node_idx += 1;
+            next_node_idx = next_node_idx.wrapping_add(1);
             lupos_scx_cid_mask_and(node_scratch, to_walk, lupos_scx_cid_node_mask(nid));
             if lupos_scx_cid_warn_node(!lupos_scx_cid_mask_test(next_cpu, node_scratch)) {
                 return -EINVAL;
@@ -282,18 +284,18 @@ pub unsafe extern "C" fn scx_cid_build(
                 let llc_mask = cpu_llc_mask(ncpu, llc_fallback);
                 let llc_cid = next_cid as c_int;
                 let llc_idx = next_llc_idx;
-                next_llc_idx += 1;
+                next_llc_idx = next_llc_idx.wrapping_add(1);
                 lupos_scx_cid_mask_and(llc_scratch, node_scratch, llc_mask);
                 if lupos_scx_cid_warn_llc(!lupos_scx_cid_mask_test(ncpu, llc_scratch)) {
                     return -EINVAL;
                 }
                 let (cores_per_shard, nr_large) = calc_shard_layout(llc_scratch, shard_size);
-                let mut shard_local = 0;
-                let mut cores_in_shard = 0;
-                let mut cids_in_shard = 0;
+                let mut shard_local = 0u32;
+                let mut cores_in_shard = 0u32;
+                let mut cids_in_shard = 0u32;
                 let mut shard_cid = next_cid as c_int;
                 let mut shard_idx = next_shard_idx;
-                next_shard_idx += 1;
+                next_shard_idx = next_shard_idx.wrapping_add(1);
                 (*t).shard_node.add(shard_idx as usize).write(nid);
 
                 while !lupos_scx_cid_mask_empty(llc_scratch) {
@@ -301,30 +303,31 @@ pub unsafe extern "C" fn scx_cid_build(
                     let siblings = lupos_scx_cid_sibling_mask(lcpu);
                     let core_cid = next_cid as c_int;
                     let core_idx = next_core_idx;
-                    next_core_idx += 1;
+                    next_core_idx = next_core_idx.wrapping_add(1);
                     lupos_scx_cid_mask_and(core_scratch, llc_scratch, siblings);
                     if lupos_scx_cid_warn_core(!lupos_scx_cid_mask_test(lcpu, core_scratch)) {
                         return -EINVAL;
                     }
                     let cids_in_core = lupos_scx_cid_mask_weight(core_scratch);
-                    let max_cores = cores_per_shard + c_uint::from(shard_local < nr_large);
+                    let max_cores = cores_per_shard.wrapping_add(c_uint::from(shard_local < nr_large));
                     if cores_in_shard != 0
-                        && (cores_in_shard >= max_cores || cids_in_shard + cids_in_core > max_cids)
+                        && (cores_in_shard >= max_cores
+                            || cids_in_shard.wrapping_add(cids_in_core) > max_cids)
                     {
-                        shard_local += 1;
+                        shard_local = shard_local.wrapping_add(1);
                         cores_in_shard = 0;
                         cids_in_shard = 0;
                         shard_cid = next_cid as c_int;
                         shard_idx = next_shard_idx;
-                        next_shard_idx += 1;
+                        next_shard_idx = next_shard_idx.wrapping_add(1);
                         (*t).shard_node.add(shard_idx as usize).write(nid);
                     }
-                    cores_in_shard += 1;
-                    cids_in_shard += cids_in_core;
+                    cores_in_shard = cores_in_shard.wrapping_add(1);
+                    cids_in_shard = cids_in_shard.wrapping_add(cids_in_core);
                     let mut ccpu = lupos_scx_cid_mask_scan(0, core_scratch);
                     while ccpu < scan_limit {
                         let cid = next_cid as usize;
-                        next_cid += 1;
+                        next_cid = next_cid.wrapping_add(1);
                         (*t).cid_to_cpu.add(cid).write(ccpu as i16);
                         (*t).cpu_to_cid.add(ccpu as usize).write(cid as i16);
                         (*t).cid_to_shard.add(cid).write(shard_idx);
@@ -335,7 +338,7 @@ pub unsafe extern "C" fn scx_cid_build(
                         lupos_scx_cid_mask_clear(ccpu as c_int, llc_scratch);
                         lupos_scx_cid_mask_clear(ccpu as c_int, node_scratch);
                         lupos_scx_cid_mask_clear(ccpu as c_int, to_walk);
-                        ccpu = lupos_scx_cid_mask_scan(ccpu + 1, core_scratch);
+                        ccpu = lupos_scx_cid_mask_scan(ccpu.wrapping_add(1), core_scratch);
                     }
                 }
             }
@@ -352,22 +355,22 @@ pub unsafe extern "C" fn scx_cid_build(
                     lupos_scx_cid_mask_set(cpu as c_int, online_no_topo);
                 }
                 let cid = next_cid as usize;
-                next_cid += 1;
+                next_cid = next_cid.wrapping_add(1);
                 (*t).cid_to_cpu.add(cid).write(cpu as i16);
                 (*t).cpu_to_cid.add(cpu as usize).write(cid as i16);
                 if notopo_in_shard >= max_cids {
                     notopo_shard_cid = cid as c_int;
                     notopo_shard_idx = next_shard_idx;
-                    next_shard_idx += 1;
+                    next_shard_idx = next_shard_idx.wrapping_add(1);
                     notopo_in_shard = 0;
                 }
-                notopo_in_shard += 1;
+                notopo_in_shard = notopo_in_shard.wrapping_add(1);
                 (*t).cid_to_shard.add(cid).write(notopo_shard_idx);
                 (*t).topo.add(cid).write(SCX_CID_TOPO_NEG);
                 (*(*t).topo.add(cid)).shard_cid = notopo_shard_cid;
                 (*(*t).topo.add(cid)).shard_idx = notopo_shard_idx;
             }
-            cpu = lupos_scx_cid_mask_scan(cpu + 1, possible);
+            cpu = lupos_scx_cid_mask_scan(cpu.wrapping_add(1), possible);
         }
         if !lupos_scx_cid_mask_empty(llc_fallback) {
             lupos_scx_cid_warn_cache(llc_fallback);
@@ -381,7 +384,7 @@ pub unsafe extern "C" fn scx_cid_build(
             if (*range).nr_cids == 0 {
                 (*range).base_cid = cid as c_int;
             }
-            (*range).nr_cids += 1;
+            (*range).nr_cids = (*range).nr_cids.wrapping_add(1);
         }
         (*t).nr_shards = next_shard_idx as c_uint;
         0
@@ -493,14 +496,19 @@ pub unsafe extern "C" fn scx_cid_override_seen(
                 lupos_scx_cid_error_bound(sch, si as c_int, start, npossible);
                 return;
             }
-            if (start - prev) as c_uint > SHARD_MAX_CPUS {
-                lupos_scx_cid_error_span(sch, si as c_int - 1, start - prev);
+            // Both are non-negative here: shard_start[0] is 0 and start > prev.
+            if start.wrapping_sub(prev) as c_uint > SHARD_MAX_CPUS {
+                lupos_scx_cid_error_span(sch, (si as c_int).wrapping_sub(1), start.wrapping_sub(prev));
                 return;
             }
         }
         let last = *shard_start.add(shard_cnt as usize - 1) as c_uint;
-        if npossible - last > SHARD_MAX_CPUS {
-            lupos_scx_cid_error_span(sch, shard_cnt as c_int - 1, (npossible - last) as c_int);
+        if npossible.wrapping_sub(last) > SHARD_MAX_CPUS {
+            lupos_scx_cid_error_span(
+                sch,
+                (shard_cnt as c_int).wrapping_sub(1),
+                npossible.wrapping_sub(last) as c_int,
+            );
             return;
         }
 
@@ -515,14 +523,14 @@ pub unsafe extern "C" fn scx_cid_override_seen(
                 lupos_scx_cid_error_duplicate(sch, cid);
                 return;
             }
-            cpu = lupos_scx_cid_possible_cpu_scan(cpu + 1);
+            cpu = lupos_scx_cid_possible_cpu_scan(cpu.wrapping_add(1));
         }
         cpu = lupos_scx_cid_possible_cpu_scan(0);
         while cpu < possible_limit {
             let cid = *cpu_to_cid.add(cpu as usize);
             (*t).cpu_to_cid.add(cpu as usize).write(cid as i16);
             (*t).cid_to_cpu.add(cid as usize).write(cpu as i16);
-            cpu = lupos_scx_cid_possible_cpu_scan(cpu + 1);
+            cpu = lupos_scx_cid_possible_cpu_scan(cpu.wrapping_add(1));
         }
 
         for si in 0..shard_cnt as usize {
@@ -536,15 +544,17 @@ pub unsafe extern "C" fn scx_cid_override_seen(
                 let raw_cpu = *(*t).cid_to_cpu.add(cid as usize) as c_int;
                 let node = lupos_scx_cid_cpu_node(raw_cpu);
                 if lupos_scx_cid_node_valid(node) {
-                    *node_counts.add(node as usize) += 1;
+                    let count = node_counts.add(node as usize);
+                    *count = (*count).wrapping_add(1);
                 }
             }
             (*t).shard_node.add(si).write(pick_max_node(node_counts, nr_node_ids));
         }
         let mut si = 0usize;
         for cid in 0..npossible as usize {
-            if si + 1 < shard_cnt as usize && cid as c_int >= *shard_start.add(si + 1) {
-                si += 1;
+            let next = si.wrapping_add(1);
+            if next < shard_cnt as usize && cid as c_int >= *shard_start.add(next) {
+                si = next;
             }
             (*t).cid_to_shard.add(cid).write(si as c_int);
             (*t).topo.add(cid).write(SCX_CID_TOPO_NEG);
@@ -561,7 +571,7 @@ pub unsafe extern "C" fn scx_cid_override_seen(
             };
             (*t).shard_ranges.add(si).write(scx_cid_shard {
                 base_cid: start,
-                nr_cids: end - start,
+                nr_cids: end.wrapping_sub(start),
             });
         }
         (*t).nr_shards = shard_cnt;
@@ -637,6 +647,11 @@ pub unsafe extern "C" fn scx_bpf_cid_topo(
     }
 }
 
+/// Number of words in bits[] that hold the non-empty range [base, base + nr_cids).
+fn nr_active_words(base: c_uint, nr_cids: c_uint) -> c_uint {
+    (base.wrapping_add(nr_cids).wrapping_sub(1) / 64).wrapping_sub(base / 64).wrapping_add(1)
+}
+
 /// Zero the active cmask words; leave additional capacity untouched.
 ///
 /// # Safety
@@ -648,8 +663,7 @@ pub unsafe extern "C" fn scx_cmask_clear(m: *mut scx_cmask) {
         if (*m).nr_cids == 0 {
             return;
         }
-        let n = ((*m).base + (*m).nr_cids - 1) / 64 - (*m).base / 64 + 1;
-        ptr::write_bytes(lupos_scx_cid_cmask_bits(m), 0, n as usize);
+        ptr::write_bytes(lupos_scx_cid_cmask_bits(m), 0, nr_active_words((*m).base, (*m).nr_cids) as usize);
     }
 }
 
@@ -664,16 +678,16 @@ pub unsafe extern "C" fn scx_cmask_fill(m: *mut scx_cmask) {
         if (*m).nr_cids == 0 {
             return;
         }
-        let n = ((*m).base + (*m).nr_cids - 1) / 64 - (*m).base / 64 + 1;
+        let n = nr_active_words((*m).base, (*m).nr_cids);
         let bits = lupos_scx_cid_cmask_bits(m);
         ptr::write_bytes(bits, 0xff, n as usize);
         let head = (*m).base & 63;
         if head != 0 {
             *bits &= !((1u64 << head) - 1);
         }
-        let tail = ((*m).base + (*m).nr_cids) & 63;
+        let tail = (*m).base.wrapping_add((*m).nr_cids) & 63;
         if tail != 0 {
-            *bits.add(n as usize - 1) &= (1u64 << tail) - 1;
+            *bits.add(n.wrapping_sub(1) as usize) &= (1u64 << tail) - 1;
         }
     }
 }
@@ -728,28 +742,38 @@ unsafe fn cmask_walk_op2(
     // word primitives. Bits outside the intersection are never changed.
     unsafe {
         let lo = ab.max(bb);
-        let hi = (ab + an).min(bb + bn);
+        let hi = ab.wrapping_add(an).min(bb.wrapping_add(bn));
         if lo >= hi {
             return false;
         }
         let aw = ab / 64;
         let bw = bb / 64;
         let lw = lo / 64;
-        let hw = (hi - 1) / 64;
+        // hi > lo >= 0
+        let last = hi.wrapping_sub(1);
+        let hw = last / 64;
         let head = !0u64 << (lo & 63);
-        let tail = !0u64 >> (63 - ((hi - 1) & 63));
+        let tail = !0u64 >> (63 - (last & 63));
+        let word = |w: c_uint, mask| {
+            cmask_word_op2(
+                a.add(w.wrapping_sub(aw) as usize),
+                b.add(w.wrapping_sub(bw) as usize),
+                mask,
+                op,
+            )
+        };
         if lw == hw {
-            return cmask_word_op2(a.add((lw - aw) as usize), b.add((lw - bw) as usize), head & tail, op);
+            return word(lw, head & tail);
         }
-        if cmask_word_op2(a.add((lw - aw) as usize), b.add((lw - bw) as usize), head, op) && op.is_pred() {
+        if word(lw, head) && op.is_pred() {
             return true;
         }
         for w in lw + 1..hw {
-            if cmask_word_op2(a.add((w - aw) as usize), b.add((w - bw) as usize), !0, op) && op.is_pred() {
+            if word(w, !0) && op.is_pred() {
                 return true;
             }
         }
-        cmask_word_op2(a.add((hw - aw) as usize), b.add((hw - bw) as usize), tail, op)
+        word(hw, tail)
     }
 }
 
@@ -758,14 +782,15 @@ unsafe fn cmask_walk_op1(bits: *const u64, base: c_uint, nr_cids: c_uint) -> boo
     // SAFETY: bits starts at the word covering base and spans the active range.
     // This implements the sole native op1 (ANY_SET) without an invented ABI enum.
     unsafe {
-        if nr_cids == 0 {
+        let hi = base.wrapping_add(nr_cids);
+        if base >= hi {
             return false;
         }
-        let hi = base + nr_cids;
         let lw = base / 64;
-        let hw = (hi - 1) / 64;
+        let last = hi.wrapping_sub(1);
+        let hw = last / 64;
         let head = !0u64 << (base & 63);
-        let tail = !0u64 >> (63 - ((hi - 1) & 63));
+        let tail = !0u64 >> (63 - (last & 63));
         if lw == hw {
             return lupos_scx_cid_read_u64(bits) & head & tail != 0;
         }
@@ -773,11 +798,11 @@ unsafe fn cmask_walk_op1(bits: *const u64, base: c_uint, nr_cids: c_uint) -> boo
             return true;
         }
         for w in lw + 1..hw {
-            if lupos_scx_cid_read_u64(bits.add((w - lw) as usize)) != 0 {
+            if lupos_scx_cid_read_u64(bits.add(w.wrapping_sub(lw) as usize)) != 0 {
                 return true;
             }
         }
-        lupos_scx_cid_read_u64(bits.add((hw - lw) as usize)) & tail != 0
+        lupos_scx_cid_read_u64(bits.add(hw.wrapping_sub(lw) as usize)) & tail != 0
     }
 }
 
@@ -787,8 +812,9 @@ unsafe fn cmask_any_set_in_range(m: *const scx_cmask, lo: c_uint, hi: c_uint) ->
         if lo >= hi {
             return false;
         }
-        let bits = lupos_scx_cid_cmask_bits_const(m).add((lo / 64 - (*m).base / 64) as usize);
-        cmask_walk_op1(bits, lo, hi - lo)
+        let bits = lupos_scx_cid_cmask_bits_const(m)
+            .add((lo / 64).wrapping_sub((*m).base / 64) as usize);
+        cmask_walk_op1(bits, lo, hi.wrapping_sub(lo))
     }
 }
 
@@ -852,8 +878,8 @@ pub unsafe extern "C" fn scx_cmask_subset(sub: *const scx_cmask, sup: *const scx
     // SAFETY: Outside-range scans stay in sub. The common-range predicate only
     // reads words, including the const-to-mut pointer used by the shared walker.
     unsafe {
-        let sup_end = (*sup).base + (*sup).nr_cids;
-        let sub_end = (*sub).base + (*sub).nr_cids;
+        let sup_end = (*sup).base.wrapping_add((*sup).nr_cids);
+        let sub_end = (*sub).base.wrapping_add((*sub).nr_cids);
         if (*sub).base < (*sup).base
             && cmask_any_set_in_range(sub, (*sub).base, (*sup).base.min(sub_end))
         {
@@ -895,7 +921,7 @@ pub unsafe extern "C" fn scx_cmask_intersects(a: *const scx_cmask, b: *const scx
 #[no_mangle]
 pub unsafe extern "C" fn scx_cmask_empty(m: *const scx_cmask) -> bool {
     // SAFETY: The scan covers exactly m's active range.
-    unsafe { !cmask_any_set_in_range(m, (*m).base, (*m).base + (*m).nr_cids) }
+    unsafe { !cmask_any_set_in_range(m, (*m).base, (*m).base.wrapping_add((*m).nr_cids)) }
 }
 
 unsafe fn cmask_ref_bind(
@@ -912,7 +938,7 @@ unsafe fn cmask_ref_bind(
         let shards = lupos_scx_cid_to_shard_dereference();
         (*out).shard_first = *shards.add(base as usize);
         (*out).shard_end = if nonempty {
-            *shards.add((base + nr_cids - 1) as usize) + 1
+            (*shards.add(base.wrapping_add(nr_cids).wrapping_sub(1) as usize)).wrapping_add(1)
         } else {
             (*out).shard_first
         };
@@ -936,7 +962,7 @@ pub unsafe extern "C" fn scx_cmask_ref_init(
         let alloc_words = lupos_scx_cid_read_u32(ptr::addr_of!((*src).alloc_words));
         let npossible = lupos_scx_cid_nr_possible();
         if lupos_scx_cid_unlikely_ref_invalid(
-            base >= npossible || nr_cids > npossible - base
+            base >= npossible || nr_cids > npossible.wrapping_sub(base)
                 || lupos_scx_cid_cmask_nr_words(nr_cids) > alloc_words,
         ) {
             return -EINVAL;
@@ -984,15 +1010,16 @@ pub unsafe extern "C" fn scx_cmask_ref_shard(
     unsafe {
         let shard = lupos_scx_cid_ranges_dereference().add(index as usize);
         let shard_base = (*shard).base_cid as c_uint;
-        let shard_end = shard_base + (*shard).nr_cids as c_uint;
+        let shard_end = shard_base.wrapping_add((*shard).nr_cids as c_uint);
         let lo = (*r).base.max(shard_base);
-        let hi = ((*r).base + (*r).nr_cids).min(shard_end);
+        let hi = (*r).base.wrapping_add((*r).nr_cids).min(shard_end);
         if lo >= hi {
             (*out).base = shard_base;
             (*out).nr_cids = 0;
             return;
         }
-        let nr_words = (hi - 1) / 64 - lo / 64 + 1;
+        let last = hi.wrapping_sub(1);
+        let nr_words = (last / 64).wrapping_sub(lo / 64).wrapping_add(1);
         if nr_words > (*out).alloc_words {
             lupos_scx_cid_error_capacity((*r).sch, (*out).alloc_words, nr_words, index);
             (*out).base = shard_base;
@@ -1000,15 +1027,17 @@ pub unsafe extern "C" fn scx_cmask_ref_shard(
             return;
         }
         (*out).base = lo;
-        (*out).nr_cids = hi - lo;
-        let src_offset = lo / 64 - (*r).base / 64;
+        (*out).nr_cids = hi.wrapping_sub(lo);
+        let src_offset = (lo / 64).wrapping_sub((*r).base / 64);
         let src_bits = lupos_scx_cid_cmask_bits_const((*r).src);
         let out_bits = lupos_scx_cid_cmask_bits(out);
-        for wi in 0..nr_words as usize {
-            out_bits.add(wi).write(lupos_scx_cid_read_u64(src_bits.add(src_offset as usize + wi)));
+        for wi in 0..nr_words {
+            out_bits.add(wi as usize).write(lupos_scx_cid_read_u64(
+                src_bits.add(src_offset.wrapping_add(wi) as usize),
+            ));
         }
         *out_bits &= !0u64 << (lo & 63);
-        *out_bits.add(nr_words as usize - 1) &= !0u64 >> (63 - ((hi - 1) & 63));
+        *out_bits.add(nr_words.wrapping_sub(1) as usize) &= !0u64 >> (63 - (last & 63));
     }
 }
 
@@ -1062,14 +1091,14 @@ pub unsafe extern "C" fn scx_cmask_ref_from_cpumask(
         if nr_cids == 0 {
             return;
         }
-        let nr_words = (base + nr_cids - 1) / 64 - base / 64 + 1;
+        let nr_words = nr_active_words(base, nr_cids);
         let bits = lupos_scx_cid_cmask_bits((*r).src);
         for wi in 0..nr_words {
-            let first_cid = (base / 64 + wi) * 64;
+            let first_cid = (base / 64).wrapping_add(wi).wrapping_mul(64);
             let mut word = 0u64;
-            for bit in 0..64 {
-                let cid = first_cid + bit;
-                if cid < base || cid >= base + nr_cids {
+            for bit in 0..64u32 {
+                let cid = first_cid.wrapping_add(bit);
+                if cid < base || cid >= base.wrapping_add(nr_cids) {
                     continue;
                 }
                 let mapping = lupos_scx_cid_to_cpu_dereference();

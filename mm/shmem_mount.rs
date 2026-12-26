@@ -37,7 +37,7 @@ unsafe extern "C" fn shmem_fh_to_dentry(
     let ino = ((*raw.add(2) as u64) << 32) | *raw.add(1) as u64;
     let inode = ilookup5(
         sb,
-        ino.wrapping_add(*raw as u64) as c_ulong,
+        ino.wrapping_add(*raw as u64) as c_ulong as u64,
         Some(shmem_match),
         raw.cast(),
     );
@@ -58,14 +58,14 @@ unsafe extern "C" fn shmem_encode_fh(
 ) -> c_int {
     if *len < 3 {
         *len = 3;
-        return FILEID_INVALID as c_int;
+        return RUST_SHMEM_FILEID_INVALID as c_int;
     }
     if rust_shmem_inode_unhashed(inode) {
         spin_lock(addr_of_mut!(rust_shmem_encode_lock));
         if rust_shmem_inode_unhashed(inode) {
             __insert_inode_hash(
                 inode,
-                ((*inode).i_ino as c_ulong).wrapping_add((*inode).i_generation as c_ulong),
+                ((*inode).i_ino as u64).wrapping_add((*inode).i_generation as u64),
             );
         }
         spin_unlock(addr_of_mut!(rust_shmem_encode_lock));

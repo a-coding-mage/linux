@@ -7,7 +7,7 @@ unsafe fn __shmem_file_setup(
     flags: vma_flags_t,
     iflags: c_uint,
 ) -> *mut file {
-    let shmem_flags = if vma_flags_test(&flags, VMA_NORESERVE_BIT) {
+    let shmem_flags = if vma_flags_test(&flags, VMA_NORESERVE_BIT as vma_flag_t) {
         RUST_SHMEM_SHMEM_F_NORESERVE as c_ulong
     } else {
         0
@@ -36,7 +36,7 @@ unsafe fn __shmem_file_setup(
     (*inode).i_flags |= iflags;
     (*inode).i_size = size;
     clear_nlink(inode);
-    let mut res = err_ptr(ramfs_nommu_expand_for_mapping(inode, size));
+    let mut res = err_ptr(ramfs_nommu_expand_for_mapping(inode, size as usize));
     if !IS_ERR(res) {
         res = alloc_file_pseudo(
             inode,

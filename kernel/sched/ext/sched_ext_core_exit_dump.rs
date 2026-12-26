@@ -560,7 +560,7 @@ pub unsafe extern "C" fn lupos_scx_exit_bpf_dump_bstr(
             let line = ptr::addr_of_mut!((*dd).buf.line).cast::<c_char>();
             let capacity = LUPOS_SCX_EXIT_MSG_LEN as usize;
             let ret = lupos_scx_exit_bstr_format(sch, ptr::addr_of_mut!((*dd).buf.data).cast(),
-                line.add((*dd).cursor as usize), capacity - (*dd).cursor as usize,
+                line.add((*dd).cursor as usize), capacity.wrapping_sub((*dd).cursor as usize),
                 fmt, data, data_sz);
             if ret < 0 {
                 lupos_scx_exit_emit_format_error((*dd).s, (*dd).prefix, fmt, data, data_sz, ret);

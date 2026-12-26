@@ -837,7 +837,7 @@ unsafe fn free_pagetable(page: *mut page) {
 unsafe fn free_vmemmap_pages(page: *mut page, order: c_uint, altmap: *mut vmem_altmap) {
     let nr_pages = 1u32.wrapping_shl(order) as c_ulong;
     if !altmap.is_null() {
-        vmem_altmap_free(altmap, nr_pages);
+        b::rust_mm_vmem_altmap_free(altmap, nr_pages);
     } else if b::rust_mm_PageReserved(page) {
         b::rust_mm_free_reserved_pages(page, order);
     } else {

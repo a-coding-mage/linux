@@ -2,6 +2,8 @@
 config RUST_EXIT
 	bool "Rust process exit, reparenting and wait"
 	depends on RUST
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !(KASAN || KCSAN)
 	default y
 	help
 	  Build all process-exit, process-reparenting, mm-owner replacement,

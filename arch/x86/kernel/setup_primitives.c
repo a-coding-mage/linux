@@ -9,7 +9,9 @@ bool rust_setup_boot_cpu_has_nx(void) { return boot_cpu_has(X86_FEATURE_NX); }
 unsigned long __init rust_setup_read_cr4(void) { return __read_cr4(); }
 unsigned int __init rust_setup_max_physmem_bits(void) { return MAX_PHYSMEM_BITS; }
 bool __init rust_setup_efi_enabled(unsigned int bit) { return efi_enabled(bit); }
+#ifdef CONFIG_EFI
 void __init rust_setup_set_efi_flag(unsigned int bit) { set_bit(bit, &efi.flags); }
+#endif
 bool __init rust_setup_xen_pv_domain(void) { return xen_pv_domain(); }
 
 extern int __init rust_setup_init_x86_sysctl(void);

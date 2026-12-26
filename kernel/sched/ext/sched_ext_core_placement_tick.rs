@@ -237,7 +237,7 @@ pub unsafe extern "C" fn lupos_scx_core_pt_watchdog_work_body(work: *mut work_st
                 break;
             }
             lupos_scx_core_pt_cond_resched();
-            cpu += 1;
+            cpu = cpu.wrapping_add(1);
         }
         let intv = lupos_scx_core_watchdog_interval_read_once();
         if intv < lupos_scx_core_pt_ulong_max() {

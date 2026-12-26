@@ -291,27 +291,6 @@ bool lupos_scx_core_enq_unlikely_wrong_ddsp_task(struct task_struct *p, struct t
 	return unlikely(p != ddsp_task); /* 1868 */
 }
 
-/* Class callback adapter identities consumed by F17's native class table. */
-static void enqueue_task_scx(struct rq *rq, struct task_struct *p, int core_enq_flags)
-{
-	lupos_scx_core_enq_enqueue_task_body(rq, p, core_enq_flags);
-}
-static bool dequeue_task_scx(struct rq *rq, struct task_struct *p, int core_deq_flags)
-{
-	return lupos_scx_core_enq_dequeue_task_body(rq, p, core_deq_flags);
-}
-static void yield_task_scx(struct rq *rq)
-{
-	lupos_scx_core_enq_yield_task_body(rq);
-}
-static bool yield_to_task_scx(struct rq *rq, struct task_struct *to)
-{
-	return lupos_scx_core_enq_yield_to_task_body(rq, to);
-}
-static void wakeup_preempt_scx(struct rq *rq, struct task_struct *p, int wake_flags)
-{
-	lupos_scx_core_enq_wakeup_preempt_body(rq, p, wake_flags);
-}
 int lupos_scx_core_enq_cpu_of(struct rq *rq)
 {
 	return cpu_of(rq);

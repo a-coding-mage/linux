@@ -267,7 +267,7 @@ unsafe fn lru_gen_seq_show_full(
     if state.is_null() {
         return;
     }
-    seq_puts(m, b"                      \0".as_ptr().cast());
+    rust_mglru_seq_puts(m, b"                      \0".as_ptr().cast());
     for i in 0..NR_MM_STATS as usize {
         let mut s = b"xxxx";
         let mut n: ULong = 0;

@@ -187,7 +187,7 @@ void lupos_kthread_percpu_ref_release(struct percpu_ref *ref);
 /* C variadic and callback envelopes: no task/worker policy here. */
 int lupos_kthread_thread_callback(void *data);
 void lupos_kthread_flush_callback(struct kthread_work *work);
-int lupos_kthread_thread(void *data);
+void __noreturn lupos_kthread_thread(void *data);
 void lupos_kthread_delayed_work_timer(struct timer_list *timer);
 void lupos_kthread_flush_work_fn(struct kthread_work *work);
 int lupos_kthread_online_cpu(unsigned int cpu);

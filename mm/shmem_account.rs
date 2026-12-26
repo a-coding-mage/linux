@@ -110,9 +110,10 @@ pub unsafe extern "C" fn vma_is_shmem(vma: *const vm_area_struct) -> bool {
 #[cfg(CONFIG_TMPFS_QUOTA)]
 #[export_name = "rust_shmem_owner_shmem_enable_quotas"]
 unsafe extern "C" fn shmem_enable_quotas(sb: *mut super_block, quota_types: u16) -> c_int {
-    (*sb_dqopt(sb)).flags |= RUST_SHMEM_DQUOT_QUOTA_SYS_FILE | RUST_SHMEM_DQUOT_NOLIST_DIRTY;
+    (*sb_dqopt(sb)).flags |=
+        (RUST_SHMEM_DQUOT_QUOTA_SYS_FILE | RUST_SHMEM_DQUOT_NOLIST_DIRTY) as c_uint;
     for ty in 0..RUST_SHMEM_SHMEM_MAXQUOTAS as c_int {
-        if quota_types & (1u16 << ty) == 0 {
+        if quota_types as c_int & (1 as c_int).wrapping_shl(ty as u32) == 0 {
             continue;
         }
         let err = dquot_load_quota_sb(

@@ -31,7 +31,7 @@ void lupos_scx_sub_timer_setup(struct rq *rq);
 void lupos_scx_sub_rescue_timer_locked(struct rq *rq);
 void lupos_scx_sub_set_slice(struct task_struct *p, u64 slice);
 void lupos_scx_sub_warn_rescue_current(struct rq *rq);
-struct task_struct *lupos_scx_sub_dsq_first(const struct scx_dispatch_q *dsq);
+struct task_struct *lupos_scx_sub_dsq_first(struct scx_dispatch_q *dsq);
 struct task_struct *lupos_scx_sub_dsq_next(const struct scx_dispatch_q *dsq, struct task_struct *p);
 struct scx_sched *lupos_scx_sub_all_next(struct scx_sched *pos);
 s32 lupos_scx_sub_exit_kind(struct scx_sched *sch);

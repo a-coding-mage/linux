@@ -2,6 +2,9 @@
 config RUST_X86_PHYSADDR
 	bool "Rust x86-64 physical-address validation owner"
 	depends on RUST && X86_64
+	depends on SPARSEMEM_EXTREME && !HAVE_ARCH_PFN_VALID
+	depends on !FUNCTION_TRACER && !GCOV_KERNEL && !KMSAN && !UBSAN && !PROPELLER_CLANG
+	depends on !KSTACK_ERASE && !GCC_PLUGIN_LATENT_ENTROPY
 	default y
 	help
 	  Use Rust for physaddr.o, including native unsigned address arithmetic,
@@ -9,12 +12,17 @@ config RUST_X86_PHYSADDR
 	  RCU-sched lifetime. Native generated headers provide all types and
 	  constants. Only compiler/preemption/lockdep/bit-access macro leaves
 	  remain in the itemized companion; no pfn_valid C body is wrapped.
-	  Non-extreme sparsemem, architecture-specific pfn_valid, and unsupported
-	  instrumentation profiles fail explicitly in the owner rules.
+	  This option is unavailable with non-extreme sparsemem, an
+	  architecture-specific pfn_valid, or unsupported instrumentation.
+	  The owner rules reject the same profiles.
 
 config RUST_X86_RESOURCE
 	bool "Rust x86-64 resource reservation owner"
 	depends on RUST && X86_64
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !KASAN
+	depends on !FUNCTION_TRACER && !GCOV_KERNEL && !KMSAN && !UBSAN && !PROPELLER_CLANG
+	depends on !KSTACK_ERASE && !GCC_PLUGIN_LATENT_ENTROPY && !PRINTK_INDEX
 	default y
 	help
 	  Use Rust for resource.o, preserving BIOS/E820 clipping, unsigned
@@ -24,6 +32,7 @@ config RUST_X86_RESOURCE
 	  Clang x86-64 SMP strong stack-protector profile, an empty native
 	  translation unit supplies the compiler's exact module/guard metadata
 	  to strong Rust bitcode before native code generation.
-	  Other stack-protector profiles, inline helpers with stack protection,
-	  Clang LTO with stack protection, PRINTK_INDEX and unsupported
-	  instrumentation fail explicitly. No selected profile falls back to C.
+	  This option is unavailable with other stack-protector profiles, inline
+	  helpers or Clang LTO with stack protection, PRINTK_INDEX and
+	  unsupported instrumentation. The owner rules reject the same
+	  profiles, so no selected profile falls back to C.

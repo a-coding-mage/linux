@@ -5,6 +5,19 @@
 // SOURCE-COMMIT: e1d84f501551943a11f4c5271e9f5c85d7e15168
 // This file is a source-phase proposal; the review inventory is authoritative
 // about coverage. Generated bindings must come from the selected kernel config.
+#![allow(
+    non_camel_case_types,
+    non_snake_case,
+    non_upper_case_globals,
+    dead_code,
+    unused_imports,
+    unused_variables,
+    unused_mut,
+    missing_docs,
+    unsafe_op_in_unsafe_fn,
+    clippy::all,
+    unreachable_pub
+)]
 use b::*;
 use core::mem::{size_of, zeroed, MaybeUninit};
 use core::ptr::{addr_of, addr_of_mut, null, null_mut};
@@ -12,14 +25,25 @@ use kernel::bindings::shmem_native as b;
 use kernel::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use kernel::str::CStrExt;
 type Pgoff = rust_shmem_pgoff_t;
+type ssize_t = rust_shmem_ssize_t;
 include!("shmem_native_aliases.rs");
 #[inline]
 fn round_up(v: c_ulong, n: c_ulong) -> c_ulong {
-    v.wrapping_add(n - 1) & !(n - 1)
+    let mask = n.wrapping_sub(1);
+    v.wrapping_add(mask) & !mask
 }
 #[inline]
 fn round_down(v: c_ulong, n: c_ulong) -> c_ulong {
-    v & !(n - 1)
+    v & !n.wrapping_sub(1)
+}
+// C's int-typed `1 << order` as it converts to unsigned long.
+#[inline]
+fn order_nr(order: c_int) -> c_ulong {
+    (1 as c_int).wrapping_shl(order as u32) as c_ulong
+}
+#[inline]
+unsafe fn batch_folio(fb: *mut folio_batch, i: usize) -> *mut folio {
+    *addr_of!((*fb).folios).cast::<*mut folio>().add(i)
 }
 #[inline]
 fn vm_acct(size: loff_t) -> loff_t {
@@ -38,12 +62,14 @@ unsafe fn err_ptr<T>(err: c_int) -> *mut T {
 unsafe fn ptr_err<T>(p: *mut T) -> c_int {
     p as isize as c_int
 }
+#[cfg(CONFIG_SHMEM)]
 macro_rules! vm_bug {
     ($e:expr) => {
         #[cfg(CONFIG_DEBUG_VM)]
         rust_shmem_vm_bug($e);
     };
 }
+#[cfg(CONFIG_SHMEM)]
 macro_rules! vm_bug_folio {
     ($e:expr, $f:expr) => {
         #[cfg(CONFIG_DEBUG_VM)]
@@ -84,9 +110,10 @@ include!("shmem_tiny.rs");
 
 #[inline]
 fn round_up_u64(v: u64, n: u64) -> u64 {
-    v.wrapping_add(n - 1) & !(n - 1)
+    let mask = n.wrapping_sub(1);
+    v.wrapping_add(mask) & !mask
 }
 #[inline]
 fn round_down_u64(v: u64, n: u64) -> u64 {
-    v & !(n - 1)
+    v & !n.wrapping_sub(1)
 }

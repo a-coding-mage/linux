@@ -58,6 +58,9 @@ mod bindings_raw {
         env!("OBJTREE"),
         "/rust/bindings/bindings_generated.rs"
     ));
+
+    // `rust/bindgen-include` keeps a union arm that `bindgen` would drop here.
+    const _: () = assert!(core::mem::size_of::<ns_common>() == NS_COMMON_SIZE);
 }
 
 // When both a directly exposed symbol and a helper exists for the same function,
@@ -114,7 +117,9 @@ pub mod vmscan_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/vmscan_native_generated.rs"));
 }
 
+// As for vmstat_native, repeated kernel prototypes differ only nominally.
 #[cfg(CONFIG_RUST_SHMEM)]
+#[allow(clashing_extern_declarations)]
 pub mod shmem_native {
     type __kernel_size_t = usize;
     type __kernel_ssize_t = isize;
@@ -122,114 +127,138 @@ pub mod shmem_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/shmem_native_generated.rs"));
 }
 
+// As for vmstat_native, repeated kernel prototypes differ only nominally.
 #[cfg(CONFIG_RUST_FILEMAP)]
+#[allow(clashing_extern_declarations)]
 pub mod filemap_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/filemap_native_generated.rs"));
 }
 
 // Keep generated scheduler declarations under the existing bindings policy.
 // Handwritten scheduler owners retain the ordinary kernel diagnostics.
+// As for vmstat_native, repeated kernel prototypes differ only nominally.
 #[cfg(CONFIG_RUST_SCHED_CORE)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_core_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_core_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_FAIR)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_fair_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_fair_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_RT)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_rt_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_rt_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_SUPPORT)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_support_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_support_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_DEADLINE)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_deadline {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_deadline_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_PSI)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_psi_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_psi_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_CPUTIME)]
+#[allow(clashing_extern_declarations)]
 pub mod cputime_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/cputime_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_WAITING)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_waiting_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_waiting_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_SYSCALLS)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_syscalls_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_syscalls_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_LOADAVG)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_loadavg_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_loadavg_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_AUTOGROUP)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_autogroup_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_autogroup_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_PELT)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_pelt_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_pelt_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_MEMBARRIER)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_membarrier_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_membarrier_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_DEBUG)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_debug_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_debug_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_CPUACCT)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_cpuacct_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_cpuacct_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_ISOLATION)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_isolation_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_isolation_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_STATS)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_stats_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_stats_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_CPUFREQ)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_cpufreq_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_cpufreq_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_CORE_COOKIE)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_core_cookie_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_core_cookie_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_STOP_TASK)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_stop_task_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_stop_task_generated.rs"));
 }
 
 #[cfg(CONFIG_RUST_SCHED_TOPOLOGY)]
+#[allow(clashing_extern_declarations)]
 pub mod sched_topology_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_topology_generated.rs"));
 }
@@ -244,6 +273,7 @@ pub mod sched_topology_native {
     CONFIG_RUST_SCHED_EXT_IDLE,
     CONFIG_RUST_SCHED_EXT_SUB
 ))]
+#[allow(clashing_extern_declarations)]
 pub mod sched_ext_native {
     include!(concat!(env!("OBJTREE"), "/rust/bindings/sched_ext_native_generated.rs"));
 }

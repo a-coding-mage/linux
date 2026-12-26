@@ -2,6 +2,10 @@
 config RUST_X86_E820
 	bool "Rust x86-64 E820 memory map owner"
 	depends on RUST && X86_64
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !KASAN
+	depends on !KSTACK_ERASE && !(CC_IS_CLANG && KCOV)
+	depends on !GCC_PLUGIN_LATENT_ENTROPY && !PRINTK_INDEX
 	default y
 	help
 	  Use the Rust implementation for the canonical e820.o archive entry.
@@ -10,10 +14,10 @@ config RUST_X86_E820
 	  Configured native headers provide types, constants and provider ABIs.
 	  Only BUG, the fixed LA57 CPU-feature compiler predicate, kmemdup's
 	  allocation compiler macros and initcall/export metadata use C glue.
-	  GCC_PLUGIN_LATENT_ENTROPY and KSTACK_ERASE currently cause explicit
-	  errors because their instrumentation parity has not been implemented.
-	  The original e820.c remains unchanged.
-	  PRINTK_INDEX and Clang KCOV also cause explicit errors until native
+	  This option is unavailable with GCC_PLUGIN_LATENT_ENTROPY and
+	  KSTACK_ERASE because their instrumentation parity has not been
+	  implemented. The original e820.c remains unchanged.
+	  It is also unavailable with PRINTK_INDEX and Clang KCOV until native
 	  per-callsite printk index records and per-init-function coverage
 	  exemptions are implemented. PRINTK=n preserves the native no-output
 	  inline semantics without referring to a nonexistent external symbol.

@@ -9,7 +9,7 @@ unsafe fn shmem_get_orders_within_size(
 ) -> c_uint {
     let mut order = highest_order(orders);
     while orders != 0 {
-        let aligned = round_up(index.wrapping_add(1), 1 << order);
+        let aligned = round_up(index.wrapping_add(1), order_nr(order));
         let page_count = vm_acct(core::cmp::max(end, i_size_read(inode)));
         let fits = if size_of::<c_ulong>() == size_of::<loff_t>() {
             page_count as u64 >= aligned as u64
@@ -174,7 +174,8 @@ unsafe fn shmem_unused_huge_shrink(
             let f = filemap_get_entry(
                 (*inode).i_mapping,
                 (size as u64 / RUST_SHMEM_PAGE_SIZE as u64) as Pgoff,
-            );
+            )
+            .cast::<folio>();
             if !f.is_null() && !xa_is_value(f.cast()) {
                 if folio_test_large(f) {
                     let next = folio_next_index(f);
@@ -318,16 +319,20 @@ unsafe fn shmem_suitable_orders(
     index: Pgoff,
     mut orders: c_ulong,
 ) -> c_ulong {
-    if !vmf.is_null() {
-        orders =
-            thp_vma_suitable_orders(rust_shmem_vmf_vma(vmf), rust_shmem_vmf_address(vmf), orders);
+    let vma = if vmf.is_null() {
+        null_mut()
+    } else {
+        rust_shmem_vmf_vma(vmf)
+    };
+    if !vma.is_null() {
+        orders = thp_vma_suitable_orders(vma, rust_shmem_vmf_address(vmf), orders);
         if orders == 0 {
             return 0;
         }
     }
     let mut order = highest_order(orders);
     while orders != 0 {
-        let pages = 1 << order;
+        let pages = (1 as c_ulong).wrapping_shl(order as u32);
         let mut aligned = round_down(index, pages);
         if xa_find(
             addr_of_mut!((*mapping).i_pages),

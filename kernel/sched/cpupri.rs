@@ -23,7 +23,7 @@
 use kernel::bindings::sched_support_native as b;
 
 use b::{
-    cpupri, cpumask, kfree, task_struct,
+    cpupri, cpupri_vec, cpumask, kfree, task_struct,
     lupos_support_pri_atomic_dec as atomic_dec,
     lupos_support_pri_atomic_inc as atomic_inc,
     lupos_support_pri_atomic_read as atomic_read,
@@ -55,6 +55,13 @@ fn convert_prio(prio: c_int) -> c_int {
     cpupri
 }
 
+// &cp->pri_to_cpu[idx], without the bounds check that C does not have.
+#[inline(always)]
+unsafe fn pri_vec(cp: *mut cpupri, idx: usize) -> *mut cpupri_vec {
+    // SAFETY: The caller supplies a live cpupri and a converted priority index.
+    unsafe { addr_of_mut!((*cp).pri_to_cpu).cast::<cpupri_vec>().add(idx) }
+}
+
 unsafe fn __cpupri_find(
     cp: *mut cpupri,
     p: *mut task_struct,
@@ -65,7 +72,7 @@ unsafe fn __cpupri_find(
     // index, and a null or writable destination mask under the native API's
     // lifetime and synchronization requirements. No exclusive borrow is made.
     unsafe {
-        let vec = addr_of_mut!((*cp).pri_to_cpu[idx as usize]);
+        let vec = pri_vec(cp, idx as usize);
         let mut skip = 0;
 
         if atomic_read(addr_of!((*vec).count)) == 0 {
@@ -181,14 +188,14 @@ pub unsafe extern "C" fn cpupri_set(cp: *mut cpupri, cpu: c_int, mut newpri: c_i
         b::lupos_support_pri_bug_set_prio(newpri);
         if newpri == oldpri { return; }
         if b::lupos_support_pri_likely_new(newpri) {
-            let vec = addr_of_mut!((*cp).pri_to_cpu[newpri as usize]);
+            let vec = pri_vec(cp, newpri as usize);
             cpumask_set_cpu(cpu, b::lupos_support_pri_mask(vec));
             b::lupos_support_pri_before_publish();
             atomic_inc(addr_of_mut!((*vec).count));
             do_mb = 1;
         }
         if b::lupos_support_pri_likely_old(oldpri) {
-            let vec = addr_of_mut!((*cp).pri_to_cpu[oldpri as usize]);
+            let vec = pri_vec(cp, oldpri as usize);
             if do_mb != 0 { b::lupos_support_pri_after_publish(); }
             atomic_dec(addr_of_mut!((*vec).count));
             b::lupos_support_pri_after_remove();
@@ -211,13 +218,13 @@ pub unsafe extern "C" fn cpupri_init(cp: *mut cpupri) -> c_int {
     unsafe {
         let mut i: usize = 0;
         while i < CPUPRI_NR_PRIORITIES as usize {
-            let vec = addr_of_mut!((*cp).pri_to_cpu[i]);
+            let vec = pri_vec(cp, i);
             atomic_set(addr_of_mut!((*vec).count), 0);
             if !b::lupos_support_pri_alloc_mask(vec) {
                 // Only entries before i completed allocation, as in C's i--.
                 while i != 0 {
                     i -= 1;
-                    b::lupos_support_pri_free_mask(addr_of_mut!((*cp).pri_to_cpu[i]));
+                    b::lupos_support_pri_free_mask(pri_vec(cp, i));
                 }
                 return -ENOMEM;
             }
@@ -227,7 +234,7 @@ pub unsafe extern "C" fn cpupri_init(cp: *mut cpupri) -> c_int {
         if (*cp).cpu_to_pri.is_null() {
             while i != 0 {
                 i -= 1;
-                b::lupos_support_pri_free_mask(addr_of_mut!((*cp).pri_to_cpu[i]));
+                b::lupos_support_pri_free_mask(pri_vec(cp, i));
             }
             return -ENOMEM;
         }
@@ -254,7 +261,7 @@ pub unsafe extern "C" fn cpupri_cleanup(cp: *mut cpupri) {
         kfree((*cp).cpu_to_pri.cast::<c_void>());
         let mut i: usize = 0;
         while i < CPUPRI_NR_PRIORITIES as usize {
-            b::lupos_support_pri_free_mask(addr_of_mut!((*cp).pri_to_cpu[i]));
+            b::lupos_support_pri_free_mask(pri_vec(cp, i));
             i += 1;
         }
     }

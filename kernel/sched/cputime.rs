@@ -96,7 +96,7 @@ unsafe fn irqtime_tick_accounted(maxtime: u64) -> u64 {
     unsafe {
         let q = lupos_cputime_this_irqtime();
         let delta = core::cmp::min((*q).tick_delta, maxtime);
-        (*q).tick_delta -= delta; delta
+        (*q).tick_delta = (*q).tick_delta.wrapping_sub(delta); delta
     }
 }
 #[cfg(all(not(CONFIG_IRQ_TIME_ACCOUNTING), CONFIG_VIRT_CPU_ACCOUNTING_GEN))]
@@ -277,7 +277,7 @@ unsafe fn account_other_time(max: u64) -> u64 {
         lupos_cputime_lockdep_assert_irqs_disabled();
         let mut accounted = steal_account_process_time(max);
         if accounted < max {
-            accounted += irqtime_tick_accounted(max - accounted);
+            accounted = accounted.wrapping_add(irqtime_tick_accounted(max.wrapping_sub(accounted)));
         }
         accounted
     }
@@ -530,7 +530,8 @@ unsafe fn vtime_delta(v: *mut vtime) -> u64 {
     // exclusive Rust references to scheduler objects shared with native code.
     unsafe {
         let c = lupos_cputime_sched_clock();
-        if c < (*v).starttime { 0 } else { c - (*v).starttime }
+        // Remote seqcount readers can see starttime change between the two loads.
+        if c < (*v).starttime { 0 } else { c.wrapping_sub((*v).starttime) }
     }
 }
 
@@ -544,7 +545,7 @@ unsafe fn get_vtime_delta(v: *mut vtime) -> u64 {
         let other = account_other_time(delta);
         lupos_cputime_warn_vtime_inactive(v);
         (*v).starttime = (*v).starttime.wrapping_add(delta);
-        delta - other
+        delta.wrapping_sub(other)
     }
 }
 
@@ -894,8 +895,8 @@ unsafe fn kcpustat_idle_stop(kc: *mut kernel_cpustat, now: u64) {
         // Subtract only previously deferred steal so concurrent readers cannot
         // move backward when the current update learns about newly stolen time.
         let steal_delta = core::cmp::min((*kc).idle_stealtime[iowait], delta);
-        delta -= steal_delta;
-        (*kc).idle_stealtime[iowait] -= steal_delta;
+        delta = delta.wrapping_sub(steal_delta);
+        (*kc).idle_stealtime[iowait] = (*kc).idle_stealtime[iowait].wrapping_sub(steal_delta);
         let index = if iowait != 0 { CPUTIME_IOWAIT } else { CPUTIME_IDLE };
         (*kc).cpustat[index.0 as usize] = (*kc).cpustat[index.0 as usize].wrapping_add(delta);
         (*kc).idle_stealtime[iowait] = (*kc).idle_stealtime[iowait].wrapping_add(steal);
@@ -1016,12 +1017,14 @@ unsafe fn kcpustat_field_dyntick(cpu: i32, index: cpu_usage_stat, compute_delta:
     unsafe {
         let kc = lupos_cputime_cpu_cpustat(cpu);
         let iowait = (index == CPUTIME_IOWAIT) as usize;
+        let cpustat = addr_of!((*kc).cpustat).cast::<u64>();
         loop {
             let seq = lupos_cputime_read_seqcount_begin(addr_of!((*kc).idle_sleeptime_seq));
-            let mut idle = (*kc).cpustat[index.0 as usize];
+            let mut idle = *cpustat.add(index.0 as usize);
             if (*kc).idle_elapse && compute_delta && now > (*kc).idle_entrytime {
-                let mut delta = now - (*kc).idle_entrytime;
-                delta -= core::cmp::min((*kc).idle_stealtime[iowait], delta);
+                // idle_entrytime can change between the two loads until the retry check.
+                let mut delta = now.wrapping_sub((*kc).idle_entrytime);
+                delta = delta.wrapping_sub(core::cmp::min((*kc).idle_stealtime[iowait], delta));
                 idle = idle.wrapping_add(delta);
             }
             if !lupos_cputime_read_seqcount_retry(addr_of!((*kc).idle_sleeptime_seq), seq) {
@@ -1037,7 +1040,7 @@ unsafe fn kcpustat_field_dyntick(cpu: i32, index: cpu_usage_stat, _compute_delta
     // object lifetime and synchronization contract; raw pointers avoid claiming
     // exclusive Rust references to scheduler objects shared with native code.
     unsafe {
-        (*lupos_cputime_cpu_cpustat(cpu)).cpustat[index.0 as usize]
+        *addr_of!((*lupos_cputime_cpu_cpustat(cpu)).cpustat).cast::<u64>().add(index.0 as usize)
     }
 }
 

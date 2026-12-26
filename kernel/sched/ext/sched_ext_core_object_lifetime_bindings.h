@@ -5,10 +5,6 @@
  * Included in the single F00 native envelope, never a separate C object.
  */
 #include "internal.h"
-#define LUPOS_SCX_CORE_OBJECT_DSQ_INVALID SCX_DSQ_INVALID
-#define LUPOS_SCX_CORE_OBJECT_DSQ_GLOBAL SCX_DSQ_GLOBAL
-#define LUPOS_SCX_CORE_OBJECT_DSQ_BYPASS SCX_DSQ_BYPASS
-#define LUPOS_SCX_CORE_OBJECT_SLICE_DFL SCX_SLICE_DFL
 void lupos_scx_core_object_zero_dsq(struct scx_dispatch_q *dsq);
 void lupos_scx_core_object_init_dsq_lock(struct scx_dispatch_q *dsq);
 void lupos_scx_core_object_init_list(struct list_head *head);

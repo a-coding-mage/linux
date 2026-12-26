@@ -606,6 +606,16 @@ void lupos_scx_core_watchdog_interval_write_once(unsigned long value)
 struct delayed_work *lupos_scx_core_watchdog_work(void)
 { return &scx_watchdog_work; }
 
+/* The operand spelling names the lockdep map and the warning text. */
+static void scx_watchdog_workfn(struct work_struct *work)
+{ lupos_scx_core_pt_watchdog_work_body(work); }
+void __init lupos_scx_ri_init_watchdog(void)
+{ INIT_DELAYED_WORK(&scx_watchdog_work, scx_watchdog_workfn); }
+void lupos_scx_root_warn_init_task_enabled(void) { WARN_ON_ONCE(scx_init_task_enabled); }
+/* Two lockdep sites, as in inc_bypass_depth() and dec_bypass_depth(). */
+void lupos_scx_core_bypass_assert_inc_lock(void) { lockdep_assert_held(&scx_bypass_lock); }
+void lupos_scx_core_bypass_assert_dec_lock(void) { lockdep_assert_held(&scx_bypass_lock); }
+
 struct sched_ext_entity *lupos_scx_core_tid_lookup(u64 tid)
 {
 	return rhashtable_lookup(&scx_tid_hash, &tid, scx_tid_hash_params);

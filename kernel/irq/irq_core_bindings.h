@@ -47,7 +47,8 @@ static const unsigned int LUPOS_IRQ_MAPLE_FLAGS = MT_FLAGS_ALLOC_RANGE | MT_FLAG
 static const size_t LUPOS_IRQ_KEY_SIZE = sizeof(struct static_key_false);
 static const size_t LUPOS_IRQ_KEY_ALIGN = __alignof__(struct static_key_false);
 static const unsigned int LUPOS_IRQ_SPIN_MAGIC = SPINLOCK_MAGIC;
-static const unsigned long LUPOS_IRQ_SPIN_OWNER = (unsigned long)SPINLOCK_OWNER_INIT;
+/* A long: bindgen cannot emit an unsigned value above S64_MAX as a constant. */
+static const long LUPOS_IRQ_SPIN_OWNER = (long)SPINLOCK_OWNER_INIT;
 static const unsigned int LUPOS_IRQ_SPIN_OWNER_CPU = -1;
 static const unsigned int LUPOS_IRQ_LD_WAIT_SPIN = LD_WAIT_SPIN;
 static const unsigned int LUPOS_IRQ_LD_WAIT_CONFIG = LD_WAIT_CONFIG;

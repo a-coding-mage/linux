@@ -6,6 +6,12 @@
 --no-doc-comments
 --no-default '.*'
 --no-prepend-enum-name
+# bindgen emits the enumerators of a named enum only when its type is selected.
+--allowlist-type 'scx_public_consts|scx_dsq_id_flags|scx_ent_flags|scx_ent_dsq_flags|scx_dsq_lnode_flags|scx_rq_flags|scx_consts|scx_cid_consts'
+--allowlist-type 'scx_exit_code|scx_exit_flags|scx_ops_flags|scx_opi|scx_sched_pcpu_flags|scx_cap_flags|scx_wake_flags|scx_enq_flags|scx_deq_flags|scx_reenq_flags|scx_pick_idle_cpu_flags|scx_kick_flags|scx_tg_flags|scx_ops_state|scx_kf_allow_flags'
+--allowlist-type 'lupos_scx_structops_native_consts'
+--allowlist-var 'EAGAIN|ENODEV|ENOENT|MAX_RT_PRIO|SCHED_EXT|SCHED_NORMAL|TASK_DEAD|WEIGHT_IDLEPRIO'
+--allowlist-function 'resched_cpu|init_dl_entity'
 --allowlist-function 'lupos_scx_ri_.*'
 --allowlist-var 'NOTIFY_OK|PM_HIBERNATION_PREPARE|PM_POST_HIBERNATION|PM_POST_RESTORE|PM_POST_SUSPEND|PM_RESTORE_PREPARE|PM_SUSPEND_PREPARE'
 --allowlist-type 'notifier_block'

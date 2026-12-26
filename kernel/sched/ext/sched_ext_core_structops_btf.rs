@@ -20,7 +20,8 @@ pub unsafe extern "C" fn lupos_scx_st_valid_access_body(
     unsafe {
         if type_ != BPF_READ { return false; }
         if off < 0 || off as usize >= LUPOS_SCX_ST_CTX_BYTES as usize { return false; }
-        if off % size != 0 { return false; }
+        // The verifier passes a size of at least one; C has no zero check.
+        if off.checked_rem(size) != Some(0) { return false; }
         lupos_scx_st_ctx_access(off, size, type_, prog, info)
     }
 }
@@ -97,7 +98,7 @@ pub unsafe extern "C" fn lupos_scx_st_init_member_body(
         let moff = lupos_scx_st_member_bit_offset(t, member) / 8;
         match moff {
             LUPOS_SCX_ST_DISPATCH_MAX_BATCH => {
-                if lupos_scx_st_udata_u32(udata, moff) > INT_MAX as u32 {
+                if lupos_scx_st_udata_u32(udata, moff) > LUPOS_SCX_ST_INT_MAX as u32 {
                     return -(E2BIG as c_int);
                 }
                 lupos_scx_st_set_dispatch_max_batch(kdata, lupos_scx_st_udata_u32(udata, moff));

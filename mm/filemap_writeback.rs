@@ -128,7 +128,7 @@ unsafe fn __filemap_fdatawait_range(
             break;
         }
         for i in 0..nr_folios as usize {
-            folio_wait_writeback((*fbatch).folios[i]);
+            folio_wait_writeback(folio_batch_entry(fbatch, i));
         }
         folio_batch_release(fbatch);
         cond_resched();

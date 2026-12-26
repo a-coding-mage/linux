@@ -64,11 +64,15 @@ unsafe extern "C" fn remove_migration_pte(
             remove_migration_pmd(&mut pvmw, folio);
             continue;
         }
+        #[cfg(CONFIG_HUGETLB_PAGE)]
         let old_pte = if folio_test_hugetlb(folio) {
             huge_ptep_get(vma_mm(vma), pvmw.address, pvmw.pte)
         } else {
             ptep_get(pvmw.pte)
         };
+        // folio_test_hugetlb() is constant false here.
+        #[cfg(not(CONFIG_HUGETLB_PAGE))]
+        let old_pte = ptep_get(pvmw.pte);
         let mut entry = softleaf_from_pte(old_pte);
         if folio_test_large(folio) && !folio_test_hugetlb(folio) {
             idx = softleaf_to_pfn(entry).wrapping_sub(pvmw.pfn);

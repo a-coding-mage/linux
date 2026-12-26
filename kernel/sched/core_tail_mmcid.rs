@@ -29,7 +29,7 @@ unsafe fn mm_update_max_cids(mm: *mut mm_struct) -> bool {
     // SAFETY: The caller owns the live MM-CID lock. Mode publication is
     // followed by the native barrier before any runqueue fixup can acquire a lock.
     unsafe {
-        let mc = addr_of_mut!((*mm).mm_cid);
+        let mc = addr_of_mut!((*mm).__bindgen_anon_1.mm_cid);
         let percpu = lupos_core_cid_on_cpu((*mc).mode);
         lupos_core_assert_raw_spin_held(addr_of!((*mc).lock));
         (*mc).update_deferred = 0;
@@ -56,10 +56,10 @@ unsafe fn mm_update_cpus_allowed(mm: *mut mm_struct, affmsk: *const cpumask) {
     // SAFETY: A non-null mm and affinity mask remain live under the caller's
     // task/rq contract; MM-CID locking protects mask growth and deferred-work state.
     unsafe {
-        if mm.is_null() || lupos_core_read_once_uint(addr_of!((*mm).mm_cid.users)) == 0 {
+        if mm.is_null() || lupos_core_read_once_uint(addr_of!((*mm).__bindgen_anon_1.mm_cid.users)) == 0 {
             return;
         }
-        let mc = addr_of_mut!((*mm).mm_cid);
+        let mc = addr_of_mut!((*mm).__bindgen_anon_1.mm_cid);
         lupos_core_raw_spin_lock(addr_of_mut!((*mc).lock));
         // Keep early exits inside this scope so every exit releases exactly once.
         (|| {
@@ -90,7 +90,7 @@ unsafe fn mm_cid_complete_transit(mm: *mut mm_struct, mode: c_uint) {
     unsafe {
         // Complete all fixups before publishing stable ownership.
         lupos_core_smp_mb();
-        lupos_core_write_once_uint(addr_of_mut!((*mm).mm_cid.mode), mode);
+        lupos_core_write_once_uint(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.mode), mode);
     }
 }
 #[cfg(CONFIG_SCHED_MM_CID)]
@@ -176,8 +176,8 @@ unsafe fn mm_cid_fixup_tasks_to_cpus() {
     unsafe {
         let current = lupos_core_current();
         let mm = (*current).mm;
-        lupos_core_assert_mutex_held(addr_of!((*mm).mm_cid.mutex));
-        let mut node = (*mm).mm_cid.user_list.first;
+        lupos_core_assert_mutex_held(addr_of!((*mm).__bindgen_anon_1.mm_cid.mutex));
+        let mut node = (*mm).__bindgen_anon_1.mm_cid.user_list.first;
         while !node.is_null() {
             let t = node
                 .cast::<u8>()
@@ -196,13 +196,13 @@ unsafe fn sched_mm_cid_add_user(t: *mut task_struct, mm: *mut mm_struct) -> bool
     // SAFETY: The caller holds the live MM-CID lock and serializes user-list
     // changes with its mutex; t remains live as its CID membership is installed.
     unsafe {
-        lupos_core_assert_raw_spin_held(addr_of!((*mm).mm_cid.lock));
+        lupos_core_assert_raw_spin_held(addr_of!((*mm).__bindgen_anon_1.mm_cid.lock));
         (*t).mm_cid.active = 1;
         lupos_core_hlist_add_head(
             addr_of_mut!((*t).mm_cid.node),
-            addr_of_mut!((*mm).mm_cid.user_list),
+            addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.user_list),
         );
-        (*mm).mm_cid.users = (*mm).mm_cid.users.wrapping_add(1);
+        (*mm).__bindgen_anon_1.mm_cid.users = (*mm).__bindgen_anon_1.mm_cid.users.wrapping_add(1);
         mm_update_max_cids(mm)
     }
 }
@@ -217,34 +217,34 @@ unsafe fn sched_mm_cid_fork(t: *mut task_struct) {
             return;
         }
         lupos_core_warn_once_site_11057((*t).mm_cid.cid != LUPOS_CORE_MM_CID_UNSET);
-        lupos_core_mutex_lock(addr_of_mut!((*mm).mm_cid.mutex));
+        lupos_core_mutex_lock(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.mutex));
         (|| {
             let mut switched = false;
             let mut percpu = false;
-            lupos_core_raw_spin_lock_irq(addr_of_mut!((*mm).mm_cid.lock));
+            lupos_core_raw_spin_lock_irq(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.lock));
             (|| {
                 let pcp = lupos_core_mm_cid_this_cpu(mm);
-                if (*mm).mm_cid.users == 0 {
+                if (*mm).__bindgen_anon_1.mm_cid.users == 0 {
                     sched_mm_cid_add_user(t, mm);
                     (*t).mm_cid.cid = lupos_core_mm_get_cid(mm);
                     (*pcp).cid = (*t).mm_cid.cid;
                     return;
                 }
                 if !sched_mm_cid_add_user(t, mm) {
-                    if !lupos_core_cid_on_cpu((*mm).mm_cid.mode) {
+                    if !lupos_core_cid_on_cpu((*mm).__bindgen_anon_1.mm_cid.mode) {
                         (*t).mm_cid.cid = lupos_core_mm_get_cid(mm);
                     }
                     return;
                 }
                 switched = true;
-                percpu = lupos_core_cid_on_cpu((*mm).mm_cid.mode);
+                percpu = lupos_core_cid_on_cpu((*mm).__bindgen_anon_1.mm_cid.mode);
                 if !percpu {
                     mm_cid_transit_to_task(lupos_core_current(), pcp);
                 } else {
                     mm_cid_transit_to_cpu(lupos_core_current(), pcp);
                 }
             })();
-            lupos_core_raw_spin_unlock_irq(addr_of_mut!((*mm).mm_cid.lock));
+            lupos_core_raw_spin_unlock_irq(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.lock));
             if !switched {
                 return;
             }
@@ -255,7 +255,7 @@ unsafe fn sched_mm_cid_fork(t: *mut task_struct) {
                 (*t).mm_cid.cid = lupos_core_mm_get_cid(mm);
             }
         })();
-        lupos_core_mutex_unlock(addr_of_mut!((*mm).mm_cid.mutex));
+        lupos_core_mutex_unlock(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.mutex));
     }
 }
 #[cfg(CONFIG_SCHED_MM_CID)]
@@ -264,12 +264,12 @@ unsafe fn sched_mm_cid_remove_user(t: *mut task_struct) -> bool {
     // t's live membership owns the CID/list reference being removed.
     unsafe {
         let mm = (*t).mm;
-        lupos_core_assert_raw_spin_held(addr_of!((*mm).mm_cid.lock));
+        lupos_core_assert_raw_spin_held(addr_of!((*mm).__bindgen_anon_1.mm_cid.lock));
         (*t).mm_cid.active = 0;
         (*t).mm_cid.cid = lupos_core_cid_from_transit_cid((*t).mm_cid.cid);
         lupos_core_mm_unset_cid_on_task(t);
         lupos_core_hlist_del_init(addr_of_mut!((*t).mm_cid.node));
-        (*mm).mm_cid.users = (*mm).mm_cid.users.wrapping_sub(1);
+        (*mm).__bindgen_anon_1.mm_cid.users = (*mm).__bindgen_anon_1.mm_cid.users.wrapping_sub(1);
         mm_update_max_cids(mm)
     }
 }
@@ -282,7 +282,7 @@ unsafe fn __sched_mm_cid_exit(t: *mut task_struct) -> bool {
         if !sched_mm_cid_remove_user(t) {
             return false;
         }
-        if lupos_core_warn_once_site_11115(lupos_core_cid_on_cpu((*mm).mm_cid.mode)) {
+        if lupos_core_warn_once_site_11115(lupos_core_cid_on_cpu((*mm).__bindgen_anon_1.mm_cid.mode)) {
             return false;
         }
         if lupos_core_warn_once_site_11122((*lupos_core_current()).mm != mm) {
@@ -302,30 +302,30 @@ pub unsafe extern "C" fn sched_mm_cid_exit(t: *mut task_struct) {
         if mm.is_null() || (*t).mm_cid.active == 0 {
             return;
         }
-        lupos_core_mutex_lock(addr_of_mut!((*mm).mm_cid.mutex));
-        if (*mm).mm_cid.users > 1 {
-            lupos_core_raw_spin_lock_irq(addr_of_mut!((*mm).mm_cid.lock));
+        lupos_core_mutex_lock(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.mutex));
+        if (*mm).__bindgen_anon_1.mm_cid.users > 1 {
+            lupos_core_raw_spin_lock_irq(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.lock));
             let switched = __sched_mm_cid_exit(t);
             if switched {
                 lupos_core_mm_drop_cid_on_cpu(mm, lupos_core_mm_cid_this_cpu(mm));
             }
-            lupos_core_raw_spin_unlock_irq(addr_of_mut!((*mm).mm_cid.lock));
+            lupos_core_raw_spin_unlock_irq(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.lock));
             if switched {
                 mm_cid_fixup_cpus_to_tasks(mm);
             }
-            lupos_core_mutex_unlock(addr_of_mut!((*mm).mm_cid.mutex));
+            lupos_core_mutex_unlock(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.mutex));
             return;
         }
-        lupos_core_raw_spin_lock_irq(addr_of_mut!((*mm).mm_cid.lock));
+        lupos_core_raw_spin_lock_irq(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.lock));
         if t == lupos_core_current() {
             mm_cid_transit_to_task(t, lupos_core_mm_cid_this_cpu(mm));
         }
         sched_mm_cid_remove_user(t);
-        lupos_core_raw_spin_unlock_irq(addr_of_mut!((*mm).mm_cid.lock));
-        lupos_core_mutex_unlock(addr_of_mut!((*mm).mm_cid.mutex));
+        lupos_core_raw_spin_unlock_irq(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.lock));
+        lupos_core_mutex_unlock(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.mutex));
         // Last-user synchronization is outside both locks; no new work can queue.
-        irq_work_sync(addr_of_mut!((*mm).mm_cid.irq_work));
-        cancel_work_sync(addr_of_mut!((*mm).mm_cid.work));
+        irq_work_sync(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.irq_work));
+        cancel_work_sync(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.work));
     }
 }
 #[cfg(CONFIG_SCHED_MM_CID)]
@@ -355,20 +355,20 @@ unsafe extern "C" fn mm_cid_work_fn(work: *mut work_struct) {
     unsafe {
         let mm = work
             .cast::<u8>()
-            .sub(offset_of!(mm_struct, mm_cid) + offset_of!(mm_mm_cid, work))
+            .sub(offset_of!(mm_struct, __bindgen_anon_1.mm_cid) + offset_of!(mm_mm_cid, work))
             .cast::<mm_struct>();
-        lupos_core_mutex_lock(addr_of_mut!((*mm).mm_cid.mutex));
-        if (*mm).mm_cid.users != 0 {
-            lupos_core_raw_spin_lock_irq(addr_of_mut!((*mm).mm_cid.lock));
-            let fixup = (*mm).mm_cid.update_deferred != 0
+        lupos_core_mutex_lock(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.mutex));
+        if (*mm).__bindgen_anon_1.mm_cid.users != 0 {
+            lupos_core_raw_spin_lock_irq(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.lock));
+            let fixup = (*mm).__bindgen_anon_1.mm_cid.update_deferred != 0
                 && mm_update_max_cids(mm)
-                && !lupos_core_warn_once_site_11203(lupos_core_cid_on_cpu((*mm).mm_cid.mode));
-            lupos_core_raw_spin_unlock_irq(addr_of_mut!((*mm).mm_cid.lock));
+                && !lupos_core_warn_once_site_11203(lupos_core_cid_on_cpu((*mm).__bindgen_anon_1.mm_cid.mode));
+            lupos_core_raw_spin_unlock_irq(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.lock));
             if fixup {
                 mm_cid_fixup_cpus_to_tasks(mm);
             }
         }
-        lupos_core_mutex_unlock(addr_of_mut!((*mm).mm_cid.mutex));
+        lupos_core_mutex_unlock(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.mutex));
     }
 }
 #[cfg(CONFIG_SCHED_MM_CID)]
@@ -378,9 +378,9 @@ unsafe extern "C" fn mm_cid_irq_work(work: *mut irq_work) {
     unsafe {
         let mm = work
             .cast::<u8>()
-            .sub(offset_of!(mm_struct, mm_cid) + offset_of!(mm_mm_cid, irq_work))
+            .sub(offset_of!(mm_struct, __bindgen_anon_1.mm_cid) + offset_of!(mm_mm_cid, irq_work))
             .cast::<mm_struct>();
-        lupos_core_schedule_work(addr_of_mut!((*mm).mm_cid.work));
+        lupos_core_schedule_work(addr_of_mut!((*mm).__bindgen_anon_1.mm_cid.work));
     }
 }
 #[cfg(CONFIG_SCHED_MM_CID)]
@@ -389,7 +389,7 @@ pub unsafe extern "C" fn mm_init_cid(mm: *mut mm_struct, p: *mut task_struct) {
     // SAFETY: The MM-creation caller exclusively owns mm and keeps p live;
     // configured native CID storage and bitmap allocation precede initialization.
     unsafe {
-        let mc = addr_of_mut!((*mm).mm_cid);
+        let mc = addr_of_mut!((*mm).__bindgen_anon_1.mm_cid);
         (*mc).max_cids = 0;
         (*mc).mode = 0;
         (*mc).nr_cpus_allowed = (*p).nr_cpus_allowed as c_uint;

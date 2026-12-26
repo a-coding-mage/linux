@@ -104,7 +104,8 @@ RF_RET(int, fatal_signal_pending, (struct task_struct *t), fatal_signal_pending(
 RF_RET(bool, in_task, (void), in_task())
 RF_RET(bool, need_resched, (void), need_resched())
 RF_VOID(cond_resched_rcu, (void), cond_resched_rcu())
-RF_VOID(init_waitqueue_head, (wait_queue_head_t *q), init_waitqueue_head(q))
+/* Only the folio wait table uses this; lockdep reports show C's name for it. */
+RF_VOID(init_waitqueue_head, (wait_queue_head_t *q), ({ static struct lock_class_key __key; __init_waitqueue_head(q, "&folio_wait_table[i]", &__key); }))
 RF_VOID(init_wait, (wait_queue_entry_t *w), init_wait(w))
 RF_RET(int, waitqueue_active, (wait_queue_head_t *q), waitqueue_active(q))
 RF_VOID(__add_wait_queue_entry_tail, (wait_queue_head_t *q, wait_queue_entry_t *w), __add_wait_queue_entry_tail(q,w))
@@ -215,12 +216,15 @@ RF_VOID(init_sync_kiocb, (struct kiocb *i, struct file *f), init_sync_kiocb(i,f)
 RF_RET(ssize_t, generic_write_sync, (struct kiocb *i, ssize_t n), generic_write_sync(i,n))
 RF_RET(bool, fault_flag_allow_retry_first, (enum fault_flag f), fault_flag_allow_retry_first(f))
 RF_VOID(release_fault_lock, (struct vm_fault *v), release_fault_lock(v))
-RF_RET(void *, sysctl_zero, (void), SYSCTL_ZERO)
+/* __init like its only caller: __register_sysctl_init() is init text. */
+#define RF_INIT_VOID(name, args, expr) \
+ void __init rust_filemap_##name args; void __init rust_filemap_##name args { expr; }
 #ifdef CONFIG_SYSCTL
-RF_VOID(register_sysctl_init, (const char *p, const struct ctl_table *t, size_t n), __register_sysctl_init(p,t,"filemap_sysctl_table",n))
+RF_INIT_VOID(register_sysctl_init, (const char *p, const struct ctl_table *t, size_t n), __register_sysctl_init(p,t,"filemap_sysctl_table",n))
 #else
-RF_VOID(register_sysctl_init, (const char *p, const struct ctl_table *t, size_t n), register_sysctl_init(p,t))
+RF_INIT_VOID(register_sysctl_init, (const char *p, const struct ctl_table *t, size_t n), register_sysctl_init(p,t))
 #endif
+#undef RF_INIT_VOID
 #ifdef CONFIG_NUMA
 RF_RET(int, numa_node_id, (void), numa_node_id())
 RF_RET(bool, cpuset_do_page_mem_spread, (void), cpuset_do_page_mem_spread())
@@ -277,6 +281,7 @@ RF_RET(struct file *, fd_file, (struct fd f), fd_file(f))
 RF_RET(unsigned long, copy_from_user, (void *d, const void __user *s, unsigned long n), copy_from_user(d,s,n))
 RF_RET(unsigned long, copy_to_user, (void __user *d, const void *s, unsigned long n), copy_to_user(d,s,n))
 RF_RET(bool, is_file_hugepages, (struct file *f), is_file_hugepages(f))
+RF_RET(int, file_permission, (struct file *f, int m), file_permission(f,m))
 RF_VOID(mem_cgroup_flush_stats_ratelimited, (struct mem_cgroup *m), mem_cgroup_flush_stats_ratelimited(m))
 #ifdef CONFIG_SWAP
 RF_RET(swp_entry_t, radix_to_swp_entry, (void *p), radix_to_swp_entry(p))
@@ -306,12 +311,6 @@ RF_RET(struct rw_semaphore *, mapping_invalidate_lock, (struct address_space *m)
 RF_RET(bool, try_to_free_buffers, (struct folio *f), try_to_free_buffers(f))
 RF_RET(bool, file_owner_or_capable, (const struct file *f), file_owner_or_capable(f))
 
-RF_VOID(sysctl_set_procname, (struct ctl_table *t, const char *p), t->procname = p)
-RF_VOID(sysctl_set_data, (struct ctl_table *t, void *p), t->data = p)
-RF_VOID(sysctl_set_maxlen, (struct ctl_table *t, int n), t->maxlen = n)
-RF_VOID(sysctl_set_mode, (struct ctl_table *t, umode_t m), t->mode = m)
-RF_VOID(sysctl_set_proc_handler, (struct ctl_table *t, proc_handler *p), t->proc_handler = p)
-RF_VOID(sysctl_set_extra1, (struct ctl_table *t, void *p), t->extra1 = p)
 #ifdef CONFIG_NUMA
 RF_RET(int, cpuset_mem_spread_node, (void), cpuset_mem_spread_node())
 #endif

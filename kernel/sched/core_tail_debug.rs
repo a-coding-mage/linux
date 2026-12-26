@@ -86,7 +86,7 @@ unsafe fn schedule_debug(prev: *mut task_struct, _preempt: bool) {
         }
         if lupos_core_in_atomic_preempt_off() {
             __schedule_bug(prev);
-            lupos_core_preempt_count_set(LUPOS_CORE_PREEMPT_DISABLED as c_int);
+            lupos_core_preempt_count_set(LUPOS_CORE_PREEMPT_DISABLED as c_ulong);
         }
         lupos_core_rcu_sleep_check();
         lupos_core_warn_once_site_6121(lupos_core_ct_state() == LUPOS_CORE_CT_STATE_USER);

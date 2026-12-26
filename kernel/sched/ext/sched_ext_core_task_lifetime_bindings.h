@@ -36,10 +36,6 @@ struct task_struct *lupos_scx_core_task_css_next_task(struct css_task_iter *iter
 void lupos_scx_core_task_css_end(struct css_task_iter *iter);
 #endif
 
-/* Native-width macro values used by Rust without copied numeric authority. */
-#define LUPOS_SCX_CORE_TASK_DSQ_INVALID SCX_DSQ_INVALID
-#define LUPOS_SCX_CORE_TASK_SLICE_DFL SCX_SLICE_DFL
-#define LUPOS_SCX_CORE_TASK_ALLOW_QUEUED_WAKEUP SCX_OPS_ALLOW_QUEUED_WAKEUP
 #ifdef CONFIG_EXT_GROUP_SCHED
 struct cgroup *lupos_scx_core_task_default_cgroup(void);
 struct task_group *lupos_scx_core_task_group(struct task_struct *p);

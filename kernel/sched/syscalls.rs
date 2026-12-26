@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
+//! Scheduler system calls and priority changes, translated from kernel/sched/syscalls.c.
 // SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
 // Continued from the existing Rust owner against baseline 126a30fa.
 // SOURCE ONLY: no ABI, native protection, configuration or runtime acceptance.
 // C types/constants are generated from sched_syscalls_bindings.h, never invented.
-#![no_std]
+#![allow(missing_docs)]
 
 use core::mem::{size_of, MaybeUninit};
 use core::ptr::{addr_of, addr_of_mut};
@@ -55,7 +56,7 @@ impl Drop for TaskRef {
 unsafe fn __normal_prio(policy: c_int, rt_prio: c_int, nice: c_int) -> c_int {
     unsafe {
         if lupos_syscalls_dl_policy(policy) { MAX_DL_PRIO - 1 }
-        else if lupos_syscalls_rt_policy(policy) { MAX_RT_PRIO - 1 - rt_prio }
+        else if lupos_syscalls_rt_policy(policy) { (MAX_RT_PRIO - 1).wrapping_sub(rt_prio) }
         else { lupos_syscalls_nice_to_prio(nice) }
     }
 }
@@ -110,7 +111,7 @@ pub unsafe extern "C" fn lupos_syscalls_sys_nice(increment: c_int) -> c_long {
     unsafe {
         let increment = core::cmp::min(core::cmp::max(increment, -NICE_WIDTH), NICE_WIDTH);
         let p = lupos_syscalls_current();
-        let nice = core::cmp::min(core::cmp::max(lupos_syscalls_task_nice(p) + increment, MIN_NICE), MAX_NICE);
+        let nice = core::cmp::min(core::cmp::max(lupos_syscalls_task_nice(p).wrapping_add(increment), MIN_NICE), MAX_NICE);
         if increment < 0 && can_nice(p, nice) == 0 { return -EPERM as c_long; }
         let ret = lupos_syscalls_security_setnice(p, nice as c_int);
         if ret != 0 { return ret as c_long; }
@@ -120,7 +121,7 @@ pub unsafe extern "C" fn lupos_syscalls_sys_nice(increment: c_int) -> c_long {
 }
 #[no_mangle]
 pub unsafe extern "C" fn task_prio(p: *const task_struct) -> c_int {
-    unsafe { (*p).prio - MAX_RT_PRIO }
+    unsafe { (*p).prio.wrapping_sub(MAX_RT_PRIO) }
 }
 #[no_mangle]
 pub unsafe extern "C" fn idle_cpu(cpu: c_int) -> c_int {

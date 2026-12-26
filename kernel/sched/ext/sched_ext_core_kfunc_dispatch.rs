@@ -28,7 +28,7 @@ unsafe fn scx_vet_enq_flags(sch: *mut scx_sched, dsq_id: u64, enq_flags: *mut u6
                 lupos_scx_core_kd_error_immed_nonlocal(sch, dsq_id);
                 return false;
             }
-        } else if (*sch).ops.flags & SCX_OPS_ALWAYS_ENQ_IMMED as u64 != 0 && is_local {
+        } else if lupos_scx_core_task_ops_flags(sch) & SCX_OPS_ALWAYS_ENQ_IMMED != 0 && is_local {
             *enq_flags |= SCX_ENQ_IMMED as u64;
         }
         if lupos_scx_core_kd_unlikely_rescue_nonlocal(*enq_flags, is_local) {

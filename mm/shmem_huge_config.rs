@@ -14,9 +14,9 @@ unsafe extern "C" fn shmem_enabled_show(
         RUST_SHMEM_SHMEM_HUGE_DENY,
         RUST_SHMEM_SHMEM_HUGE_FORCE,
     ];
-    let mut len = 0;
+    let mut len: c_int = 0;
     for (i, value) in values.into_iter().enumerate() {
-        len += sysfs_emit_at(
+        len = len.wrapping_add(sysfs_emit_at(
             buf,
             len,
             if rust_shmem_data_shmem_huge == value {
@@ -30,9 +30,9 @@ unsafe extern "C" fn shmem_enabled_show(
                 c" ".as_char_ptr()
             },
             shmem_format_huge(value),
-        );
+        ));
     }
-    len += sysfs_emit_at(buf, len, c"\n".as_char_ptr());
+    len = len.wrapping_add(sysfs_emit_at(buf, len, c"\n".as_char_ptr()));
     len as ssize_t
 }
 #[cfg(CONFIG_SYSFS)]
@@ -47,12 +47,13 @@ unsafe extern "C" fn shmem_enabled_store(
     if count.wrapping_add(1) > tmp.len() {
         return -(RUST_SHMEM_EINVAL as ssize_t);
     }
-    core::ptr::copy_nonoverlapping(buf, tmp.as_mut_ptr(), count);
-    tmp[count] = 0;
-    if count != 0 && tmp[count - 1] == b'\n' as c_char {
-        tmp[count - 1] = 0;
+    let text = tmp.as_mut_ptr();
+    core::ptr::copy_nonoverlapping(buf, text, count);
+    *text.add(count) = 0;
+    if count != 0 && *text.add(count.wrapping_sub(1)) == b'\n' as c_char {
+        *text.add(count.wrapping_sub(1)) = 0;
     }
-    let huge = shmem_parse_huge(tmp.as_ptr());
+    let huge = shmem_parse_huge(text);
     if huge == -(RUST_SHMEM_EINVAL as c_int) {
         return huge as ssize_t;
     }
@@ -76,7 +77,7 @@ unsafe extern "C" fn thpsize_shmem_enabled_show(
 ) -> ssize_t {
     let order = (*rust_shmem_to_thpsize(kobj)).order;
     let mut active = HUGE_SHMEM_ENABLED_NEVER as usize;
-    let mut len = 0;
+    let mut len: c_int = 0;
     for i in 0..rust_shmem_data_huge_mode_orders.len() {
         if rust_shmem_test_bit(order as _, rust_shmem_data_huge_mode_orders[i]) {
             active = i;
@@ -84,7 +85,7 @@ unsafe extern "C" fn thpsize_shmem_enabled_show(
         }
     }
     for i in 0..rust_shmem_data_huge_mode_strings.len() {
-        len += sysfs_emit_at(
+        len = len.wrapping_add(sysfs_emit_at(
             buf,
             len,
             if i == active {
@@ -93,9 +94,9 @@ unsafe extern "C" fn thpsize_shmem_enabled_show(
                 c"%s ".as_char_ptr()
             },
             rust_shmem_data_huge_mode_strings[i],
-        );
+        ));
     }
-    *buf.add(len as usize - 1) = b'\n' as c_char;
+    *buf.offset(len.wrapping_sub(1) as isize) = b'\n' as c_char;
     len as ssize_t
 }
 #[cfg(CONFIG_SYSFS)]
@@ -133,7 +134,7 @@ unsafe extern "C" fn thpsize_shmem_enabled_store(
     }
     if mode == HUGE_SHMEM_ENABLED_INHERIT as c_int
         && rust_shmem_data_shmem_huge == RUST_SHMEM_SHMEM_HUGE_FORCE
-        && !is_pmd_order(order)
+        && !rust_shmem_is_pmd_order(order as c_uint)
     {
         return -(RUST_SHMEM_EINVAL as ssize_t);
     }
@@ -184,7 +185,7 @@ unsafe extern "C" fn setup_thp_shmem(s: *mut c_char) -> c_int {
         let mut inherit = rust_shmem_data_huge_shmem_orders_inherit;
         let mut advise = rust_shmem_data_huge_shmem_orders_madvise;
         let mut within = rust_shmem_data_huge_shmem_orders_within_size;
-        let mut p = rust_shmem_data_str_dup.as_mut_ptr();
+        let mut p = addr_of_mut!(rust_shmem_data_str_dup).cast::<c_char>();
         loop {
             let mut token = strsep(&mut p, c";".as_char_ptr());
             if token.is_null() {
@@ -225,7 +226,7 @@ unsafe extern "C" fn setup_thp_shmem(s: *mut c_char) -> c_int {
                 if start > end {
                     break 'parse;
                 }
-                let nr = end - start + 1;
+                let nr = end.wrapping_sub(start).wrapping_add(1);
                 let selected = if strcmp(policy, c"always".as_char_ptr()) == 0 {
                     0
                 } else if strcmp(policy, c"advise".as_char_ptr()) == 0 {

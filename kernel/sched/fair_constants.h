@@ -117,9 +117,6 @@ static const __typeof__(PAGE_SIZE) RUST_FAIR_PAGE_SIZE = PAGE_SIZE;
 #ifdef PELT_MIN_DIVIDER
 static const __typeof__(PELT_MIN_DIVIDER) RUST_FAIR_PELT_MIN_DIVIDER = PELT_MIN_DIVIDER;
 #endif
-#ifdef PF_EXITING
-static const __typeof__(PF_EXITING) RUST_FAIR_PF_EXITING = PF_EXITING;
-#endif
 #ifdef RUNTIME_INF
 static const __typeof__(RUNTIME_INF) RUST_FAIR_RUNTIME_INF = RUNTIME_INF;
 #endif

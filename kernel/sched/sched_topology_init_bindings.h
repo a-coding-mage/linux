@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #ifndef LUPOS_SCHED_TOPOLOGY_INIT_BINDINGS_H
 #define LUPOS_SCHED_TOPOLOGY_INIT_BINDINGS_H
-#define LUPOS_TOPOLOGY_ALLOWED_FLAGS (SD_SHARE_CPUCAPACITY | SD_CLUSTER | SD_SHARE_LLC | SD_NUMA | SD_ASYM_PACKING)
+static const int LUPOS_TOPOLOGY_ALLOWED_FLAGS =
+	SD_SHARE_CPUCAPACITY | SD_CLUSTER | SD_SHARE_LLC | SD_NUMA | SD_ASYM_PACKING;
 extern int sched_domain_level_max;
 int __init lupos_topology_setup_relax_domain_level(char *str);
 int __init lupos_topology_relax_parse(char *str);

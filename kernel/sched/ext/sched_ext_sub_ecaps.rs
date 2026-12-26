@@ -287,8 +287,8 @@ pub unsafe extern "C" fn scx_discard_ecaps_to_sync(cpu: c_int, pcpu: *mut scx_sc
         let pending = ptr::addr_of_mut!((*rq).scx.ecaps_to_sync);
         let mut rf = core::mem::MaybeUninit::<rq_flags>::uninit();
         if lupos_scx_sub_llist_on(node) {
-            let mut head = ptr::null_mut();
-            let mut tail = ptr::null_mut();
+            let mut head: *mut llist_node = ptr::null_mut();
+            let mut tail: *mut llist_node = ptr::null_mut();
             lupos_scx_sub_rq_lock(rq, rf.as_mut_ptr());
             let mut pos = lupos_scx_sub_llist_del_all(pending);
             while !pos.is_null() {
@@ -339,7 +339,7 @@ pub unsafe extern "C" fn scx_discard_stale_ecaps_syncs() {
             lupos_scx_sub_rq_lock(rq, rf.as_mut_ptr());
             discard_queued_syncs(rq);
             lupos_scx_sub_rq_unlock(rq, rf.as_mut_ptr());
-            cpu = lupos_scx_sub_possible_scan(cpu + 1);
+            cpu = lupos_scx_sub_possible_scan(cpu.wrapping_add(1));
         }
     }
 }

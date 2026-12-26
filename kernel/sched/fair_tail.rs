@@ -1361,7 +1361,7 @@ unsafe extern "C" fn select_task_rq_fair(
     // original C caller-side synchronization required by this operation.
     unsafe {
         let sync = wake_flags & b::RUST_FAIR_WF_SYNC != 0
-            && (*b::rust_fair_current()).flags & b::RUST_FAIR_PF_EXITING == 0;
+            && (*b::rust_fair_current()).flags & b::PF_EXITING == 0;
         let mut sd = null_mut();
         let cpu = b::rust_fair_smp_processor_id();
         let mut new_cpu = prev_cpu;
@@ -1896,13 +1896,13 @@ unsafe fn can_migrate_llc_task(
         if mm.is_null() {
             return b::mig_unrestricted;
         }
-        let cpu = read_once!((*mm).sc_stat.cpu);
+        let cpu = read_once!((*mm).__bindgen_anon_1.sc_stat.cpu);
         if cpu < 0 || b::rust_fair_cpus_share_cache(src_cpu, dst_cpu) {
             return b::mig_unrestricted;
         }
         if invalid_llc_nr(mm, p, dst_cpu) || exceed_llc_capacity(mm, dst_cpu) {
-            if read_once!((*mm).sc_stat.cpu) != -1 {
-                write_once!((*mm).sc_stat.cpu, -1);
+            if read_once!((*mm).__bindgen_anon_1.sc_stat.cpu) != -1 {
+                write_once!((*mm).__bindgen_anon_1.sc_stat.cpu, -1);
             }
             return b::mig_unrestricted;
         }
@@ -2059,7 +2059,7 @@ unsafe fn detach_task(p: *mut b::task_struct, env: *mut b::lb_env) {
         b::rust_fair_warn_detach_task_1(b::rust_fair_task_current((*env).src_rq, p));
         b::rust_fair_warn_detach_task_2(b::rust_fair_task_current_donor((*env).src_rq, p));
         b::deactivate_task((*env).src_rq, p, b::RUST_FAIR_DEQUEUE_NOCLOCK);
-        b::set_task_cpu(p, (*env).dst_cpu);
+        b::rust_fair_set_task_cpu(p, (*env).dst_cpu as c_uint);
     }
 }
 unsafe fn detach_one_task(env: *mut b::lb_env) -> *mut b::task_struct {
@@ -4048,7 +4048,6 @@ unsafe fn find_new_ilb() -> c_int {
         let mut fallback = -1;
         b::rust_fair_lockdep_assert_irqs_disabled();
         let ilb_cpus = b::rust_fair_this_select_rq_mask();
-        let nohz = b::rust_fair_nohz();
         b::rust_fair_cpumask_and(
             ilb_cpus,
             b::rust_fair_nohz_idle_cpus_mask(),
@@ -4115,7 +4114,7 @@ unsafe fn nohz_balancer_kick(rq: *mut b::rq) {
         if read_once!((*nohz).has_blocked_load) != 0
             && b::rust_fair_time_after(now, read_once!((*nohz).next_blocked))
         {
-            flags = (b::RUST_FAIR_NOHZ_STATS_KICK as c_uint);
+            flags = b::RUST_FAIR_NOHZ_STATS_KICK as c_uint;
         }
         'decide: {
             if b::rust_fair_time_before(now, (*nohz).next_balance) {
@@ -4125,12 +4124,12 @@ unsafe fn nohz_balancer_kick(rq: *mut b::rq) {
                 return;
             }
             if (*rq).nr_running >= 2 {
-                flags = (b::RUST_FAIR_NOHZ_STATS_KICK as c_uint) | (b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint);
+                flags = b::RUST_FAIR_NOHZ_STATS_KICK as c_uint | b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint;
                 break 'decide;
             }
             let sd = b::rust_fair_rcu_rq_sd(rq);
             if !sd.is_null() && (*rq).cfs.h_nr_runnable >= 1 && check_cpu_capacity(rq, sd) {
-                flags |= (b::RUST_FAIR_NOHZ_STATS_KICK as c_uint) | (b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint);
+                flags |= b::RUST_FAIR_NOHZ_STATS_KICK as c_uint | b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint;
                 break 'decide;
             }
             let sd = b::rust_fair_rcu_sd_asym_packing(cpu);
@@ -4141,7 +4140,7 @@ unsafe fn nohz_balancer_kick(rq: *mut b::rq) {
                     b::rust_fair_nohz_idle_cpus_mask(),
                     {
                         if sched_asym(sd, i, cpu) {
-                            flags |= (b::RUST_FAIR_NOHZ_STATS_KICK as c_uint) | (b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint);
+                            flags |= b::RUST_FAIR_NOHZ_STATS_KICK as c_uint | b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint;
                             break 'decide;
                         }
                     }
@@ -4150,17 +4149,17 @@ unsafe fn nohz_balancer_kick(rq: *mut b::rq) {
             let sd = b::rust_fair_rcu_sd_asym_cpucapacity(cpu);
             if !sd.is_null() {
                 if check_misfit_status(rq) {
-                    flags |= (b::RUST_FAIR_NOHZ_STATS_KICK as c_uint) | (b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint);
+                    flags |= b::RUST_FAIR_NOHZ_STATS_KICK as c_uint | b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint;
                 }
                 break 'decide;
             }
             let sds = b::rust_fair_rcu_sd_balance_shared(cpu);
             if !sds.is_null() && b::rust_fair_atomic_read(addr_of!((*sds).nr_busy_cpus)) > 1 {
-                flags |= (b::RUST_FAIR_NOHZ_STATS_KICK as c_uint) | (b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint);
+                flags |= b::RUST_FAIR_NOHZ_STATS_KICK as c_uint | b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint;
             }
         }
         if read_once!((*nohz).needs_update) != 0 {
-            flags |= (b::RUST_FAIR_NOHZ_NEXT_KICK as c_uint);
+            flags |= b::RUST_FAIR_NOHZ_NEXT_KICK as c_uint;
         }
         if flags != 0 {
             kick_ilb(flags);
@@ -4267,7 +4266,7 @@ unsafe fn _nohz_idle_balance(this_rq: *mut b::rq, flags: c_uint) {
         let this_cpu = (*this_rq).cpu;
         let nohz = b::rust_fair_nohz();
         b::rust_fair_warn__nohz_idle_balance_1(
-            flags & (b::RUST_FAIR_NOHZ_KICK_MASK as c_uint) == (b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint),
+            flags & (b::RUST_FAIR_NOHZ_KICK_MASK as c_uint) == b::RUST_FAIR_NOHZ_BALANCE_KICK as c_uint,
         );
         if flags & (b::RUST_FAIR_NOHZ_STATS_KICK as c_uint) != 0 {
             write_once!((*nohz).has_blocked_load, 0);
@@ -4351,9 +4350,9 @@ pub unsafe extern "C" fn nohz_run_idle_balance(cpu: c_int) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        let flags = b::rust_fair_nohz_flags_fetch_andnot(cpu, (b::RUST_FAIR_NOHZ_NEWILB_KICK as c_uint)) as c_uint;
+        let flags = b::rust_fair_nohz_flags_fetch_andnot(cpu, b::RUST_FAIR_NOHZ_NEWILB_KICK as c_uint) as c_uint;
         if flags == (b::RUST_FAIR_NOHZ_NEWILB_KICK as c_uint) && !b::rust_fair_need_resched() {
-            _nohz_idle_balance(b::rust_fair_cpu_rq(cpu), (b::RUST_FAIR_NOHZ_STATS_KICK as c_uint));
+            _nohz_idle_balance(b::rust_fair_cpu_rq(cpu), b::RUST_FAIR_NOHZ_STATS_KICK as c_uint);
         }
     }
 }
@@ -4371,7 +4370,7 @@ unsafe fn nohz_newidle_balance(this_rq: *mut b::rq) {
         {
             return;
         }
-        b::rust_fair_nohz_flags_or((*this_rq).cpu, (b::RUST_FAIR_NOHZ_NEWILB_KICK as c_uint));
+        b::rust_fair_nohz_flags_or((*this_rq).cpu, b::RUST_FAIR_NOHZ_NEWILB_KICK as c_uint);
     }
 }
 #[cfg(not(CONFIG_NO_HZ_COMMON))]

@@ -131,6 +131,9 @@ unsafe fn release_dead_list(dead: *mut list_head) {
         node = next;
     }
 }
+// include/linux/pid_namespace.h without CONFIG_PID_NS.
+#[cfg(not(CONFIG_PID_NS))]
+unsafe fn zap_pid_ns_processes(_ns: *mut pid_namespace) { b::rust_exit_bug() }
 unsafe fn find_child_reaper(father: *mut task_struct, dead: *mut list_head) -> *mut task_struct {
     let pid_ns = b::task_active_pid_ns(father);
     let reaper = (*pid_ns).child_reaper;
@@ -143,7 +146,7 @@ unsafe fn find_child_reaper(father: *mut task_struct, dead: *mut list_head) -> *
     }
     b::rust_exit_tasklist_write_unlock_irq();
     release_dead_list(dead);
-    b::zap_pid_ns_processes(pid_ns);
+    zap_pid_ns_processes(pid_ns);
     b::rust_exit_tasklist_write_lock_irq();
     father
 }

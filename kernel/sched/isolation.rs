@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+//! CPU isolation and housekeeping masks, translated from kernel/sched/isolation.c.
 /*
  * Housekeeping management. Manage the targets for routine code that can run on
  * any CPU: unbound workqueues, timers, kthreads and any offloadable work.
@@ -7,7 +8,6 @@
  * 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Native headers own every layout
  * and enum value; native leaves retain static-key, RCU and boot storage.
  */
-#![no_std]
 
 compile_error!("SOURCE ONLY HOLD: scheduler isolation is not admitted");
 
@@ -25,7 +25,7 @@ const HK_FLAG_MANAGED_IRQ: c_ulong = LUPOS_ISOLATION_HK_FLAG_MANAGED_IRQ as c_ul
 const HK_FLAG_KERNEL_NOISE: c_ulong = LUPOS_ISOLATION_HK_FLAG_KERNEL_NOISE as c_ulong;
 
 fn housekeeping_bit(ty: hk_type) -> c_ulong {
-    (1 as c_ulong) << ty.0
+    (1 as c_ulong).wrapping_shl(ty.0)
 }
 
 /// Check the original non-RCU protections for the mutable domain mask.
@@ -448,7 +448,7 @@ pub unsafe extern "C" fn housekeeping_isolcpus_setup(
                     illegal = true;
                 }
                 str_ = str_.add(1);
-                len += 1;
+                len = len.wrapping_add(1);
             }
             if illegal {
                 lupos_isolation_warn_illegal(len, par);

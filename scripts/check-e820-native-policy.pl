@@ -60,7 +60,8 @@ if ($mode eq 'rust-debug') {
     my %body;
     while ($s =~ /^[0-9a-f]+ <([^>]+)>:\n(.*?)(?=^[0-9a-f]+ <|\z)/msg) { $body{$1}=$2; }
     for my $name (qw(e820__setup_pci_gap parse_memopt parse_memmap_one)) {
-        my @names=grep { $_ eq $name || /_4e820\d+_?\Q$name\E(?:\.\d+)?$/ } keys %body;
+        # A kCFI __cfi_<symbol> preamble holds a type hash, not a second body.
+        my @names=grep { $_ eq $name || !/^__cfi_/ && /_4e820\d+_?\Q$name\E(?:\.\d+)?$/ } keys %body;
         die "missing/duplicate $name\n" unless @names==1;
         my $b=$body{$names[0]};
         my $guards=()=$b =~ /%gs:(?:0x0)?\(%rip\)[^\n]*\n\s*[0-9a-f]+:\s+R_X86_64_PC32\s+__ref_stack_chk_guard-0x4/g;
@@ -77,7 +78,8 @@ if ($mode eq 'rust-debug') {
         $body{$fn}=$body;
     }
     for my $name (qw(e820__setup_pci_gap parse_memopt parse_memmap_one)) {
-        my @names=grep { $_ eq $name || /_4e820\d+_?\Q$name\E(?:\.\d+)?$/ } keys %body;
+        # A kCFI __cfi_<symbol> preamble holds a type hash, not a second body.
+        my @names=grep { $_ eq $name || !/^__cfi_/ && /_4e820\d+_?\Q$name\E(?:\.\d+)?$/ } keys %body;
         die "missing/duplicate $name assembly\n" unless @names==1;
         my $b=$body{$names[0]};
         my $guards=()=$b =~ /%gs:__ref_stack_chk_guard\(%rip\)/g;

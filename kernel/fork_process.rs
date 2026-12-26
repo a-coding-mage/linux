@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // kernel/fork.c:1828-2647. Publication transaction and exact reverse unwind.
+// include/linux/capability.h without CONFIG_MULTIUSER.
+#[cfg(not(CONFIG_MULTIUSER))]
+fn capable(_cap: c_int) -> bool {
+    true
+}
+#[cfg(not(CONFIG_MULTIUSER))]
+fn ns_capable(_ns: *mut user_namespace, _cap: c_int) -> bool {
+    true
+}
 #[no_mangle]
 pub unsafe extern "C" fn rust_fork_set_tid_address(tidptr: *mut c_int) -> c_long {
     let t = current_task();
@@ -28,6 +37,7 @@ unsafe fn init_task_pid(t: *mut task_struct, kind: pid_type, pid: *mut pid) {
     }
 }
 unsafe fn rcu_copy_process(p: *mut task_struct) {
+    let _ = p;
     #[cfg(CONFIG_PREEMPT_RCU)]
     {
         (*p).rcu_read_lock_nesting = 0;

@@ -24,12 +24,13 @@ unsafe fn get_recent_times(group: *mut b::psi_group, cpu: c_int, aggregator: usi
             }
             if !b::rust_psi_read_retry(cpu, seq) { break; }
         }
+        let previous = addr_of_mut!((*groupc).times_prev).cast::<[u32; STATES]>().add(aggregator).cast::<u32>();
         for s in 0..STATES {
             if mask & (1u32 << s) != 0 {
                 *times.add(s) = (*times.add(s)).wrapping_add(now.wrapping_sub(start) as u32);
             }
-            let delta = (*times.add(s)).wrapping_sub((*groupc).times_prev[aggregator][s]);
-            (*groupc).times_prev[aggregator][s] = *times.add(s);
+            let delta = (*times.add(s)).wrapping_sub(*previous.add(s));
+            *previous.add(s) = *times.add(s);
             *times.add(s) = delta;
             if delta != 0 { *changed |= 1u32 << s; }
         }
@@ -83,8 +84,9 @@ unsafe fn collect_percpu_times(group: *mut b::psi_group, aggregator: usize, chan
                 deltas[s] = deltas[s].wrapping_add((times[s] as u64).wrapping_mul(nonidle as u64));
             }
         });
+        let total = group_total(group, aggregator);
         for s in 0..STATES - 1 {
-            (*group).total[aggregator][s] = (*group).total[aggregator][s].wrapping_add(
+            *total.add(s) = (*total.add(s)).wrapping_add(
                 b::rust_psi_div_u64(deltas[s], max(nonidle_total, 1) as u32));
         }
         if !changed.is_null() { *changed = changed_states; }
@@ -128,9 +130,10 @@ unsafe fn update_triggers(group: *mut b::psi_group, now: u64, aggregator: usize)
         } else {
             (addr_of_mut!((*group).rtpoll_triggers), addr_of!((*group).rtpoll_total).cast::<u64>())
         };
+        let totals = group_total(group, aggregator);
         each_trigger(head, |trigger| {
             let state = (*trigger).state as usize;
-            let total = (*group).total[aggregator][state];
+            let total = *totals.add(state);
             let new_stall = *previous.add(state) != total;
             if !new_stall && !(*trigger).pending_event { return; }
             if new_stall {
@@ -198,8 +201,9 @@ pub unsafe extern "C" fn rust_psi_avgs_work(work: *mut b::work_struct) {
 /// Caller holds rtpoll_trigger_lock and stabilizes all triggers.
 unsafe fn init_rtpoll_triggers(group: *mut b::psi_group, now: u64) {
     unsafe {
+        let totals = group_total(group, POLL);
         each_trigger(addr_of_mut!((*group).rtpoll_triggers), |trigger| {
-            window_reset(addr_of_mut!((*trigger).win), now, (*group).total[POLL][(*trigger).state as usize], 0);
+            window_reset(addr_of_mut!((*trigger).win), now, *totals.add((*trigger).state as usize), 0);
         });
         for s in 0..STATES - 1 { (*group).rtpoll_total[s] = (*group).total[POLL][s]; }
         (*group).rtpoll_next_update = now.wrapping_add((*group).rtpoll_min_period);
@@ -240,7 +244,7 @@ unsafe fn psi_rtpoll_work(group: *mut b::psi_group) {
             (*group).rtpoll_until = now.wrapping_add((*group).rtpoll_min_period.wrapping_mul(UPDATES_PER_WINDOW as u64));
         }
         if now > (*group).rtpoll_until {
-            (*group).rtpoll_next_update = b::RUST_PSI_U64_MAX as u64;
+            (*group).rtpoll_next_update = u64::MAX;
         } else {
             if now >= (*group).rtpoll_next_update {
                 if changed & (*group).rtpoll_states != 0 {

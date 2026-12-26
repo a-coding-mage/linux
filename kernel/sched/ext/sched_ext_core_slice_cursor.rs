@@ -61,24 +61,6 @@ pub(crate) unsafe fn nldsq_next_task(
     }
 }
 
-// Rust form of ext.c:534-537. The caller declares p and supplies the unsafe
-// context and nldsq_next_task Safety obligations. Advancing at loop entry keeps
-// C for-loop continue semantics; break leaves p at its current task, and normal
-// exhaustion leaves it NULL. The root must re-export nldsq_next_task once.
-macro_rules! nldsq_for_each_task {
-    ($p:ident, $dsq:expr, $body:block) => {{
-        $p = core::ptr::null_mut();
-        loop {
-            $p = crate::nldsq_next_task($dsq, $p, false);
-            if $p.is_null() {
-                break;
-            }
-            $body
-        }
-    }};
-}
-pub(crate) use nldsq_for_each_task;
-
 /// Advance a stable cursor, excluding tasks queued after cursor initialization.
 ///
 /// # Safety

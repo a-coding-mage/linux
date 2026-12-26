@@ -6,4 +6,9 @@
 --no-doc-comments
 --flexarray-dst
 # Pointer-only dependencies retain their compiler-derived opaque layout.
---opaque-type '^(task_struct|vm_area_struct|vm_fault|vm_uffd_ops|user_namespace|file|page|folio|mempolicy|mem_cgroup|mmu_notifier_subscriptions|linux_binfmt|uprobes_state|ldt_struct|vdso_image|kioctx_table|iommu_mm_data)$'
+--opaque-type '^(task_struct|vm_area_struct|vm_fault|vm_uffd_ops|user_namespace|file|page|folio|mempolicy|mmu_notifier_subscriptions|linux_binfmt|uprobes_state|ldt_struct|vdso_image|kioctx_table|iommu_mm_data)$'
+# With MEMCG, mem_cgroup ends in a flexible array. bindgen gives an opaque
+# definition of such a type a parameter that names the blocked element type and
+# does not compile. Only pointers to it are used, so declare it without a layout.
+--blocklist-type '^mem_cgroup$'
+--raw-line '#[repr(C)] pub struct mem_cgroup { _unused: [u8; 0] }'

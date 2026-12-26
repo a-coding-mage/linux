@@ -104,7 +104,7 @@ unsafe fn __shmem_get_inode(
     rust_shmem_init_inode_lock(info);
     atomic_set(addr_of_mut!((*info).stop_eviction), 0);
     (*info).seals = RUST_SHMEM_F_SEAL_SEAL as c_uint;
-    (*info).flags = if vma_flags_test(&flags, VMA_NORESERVE_BIT) {
+    (*info).flags = if vma_flags_test(&flags, VMA_NORESERVE_BIT as vma_flag_t) {
         RUST_SHMEM_SHMEM_F_NORESERVE as c_ulong
     } else {
         0

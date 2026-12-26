@@ -61,14 +61,13 @@ pub unsafe extern "C" fn add_wait_queue_priority_exclusive(wq_head: *mut wait_qu
     unsafe {
     let head = &raw mut (*wq_head).head;
     lupos_waiting_or_wait_flags(wq_entry, LUPOS_WAITING_WQ_FLAG_EXCLUSIVE | LUPOS_WAITING_WQ_FLAG_PRIORITY);
-    let mut flags: c_ulong = 0;
-    lupos_waiting_spin_lock_irqsave(&raw mut (*wq_head).lock, &mut flags);
+    lupos_waiting_spin_lock_irq_disable(&raw mut (*wq_head).lock);
     if !lupos_waiting_list_empty(head) && lupos_waiting_read_wait_flags(lupos_waiting_first_wait(head)) & LUPOS_WAITING_WQ_FLAG_PRIORITY != 0 {
-        lupos_waiting_spin_unlock_irqrestore(&raw mut (*wq_head).lock, flags);
+        lupos_waiting_spin_unlock_irq_enable(&raw mut (*wq_head).lock);
         return -LUPOS_WAITING_EBUSY;
     }
     lupos_waiting_list_add(&raw mut (*wq_entry).entry, head);
-    lupos_waiting_spin_unlock_irqrestore(&raw mut (*wq_head).lock, flags);
+    lupos_waiting_spin_unlock_irq_enable(&raw mut (*wq_head).lock);
     0
 
     }

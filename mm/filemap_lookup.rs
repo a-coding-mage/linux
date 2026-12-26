@@ -228,8 +228,8 @@ pub unsafe extern "C" fn find_get_entries(
         }
     }
     if folio_batch_count(fbatch) != 0 {
-        let idx = folio_batch_count(fbatch) as usize - 1;
-        let folio = (*fbatch).folios[idx];
+        let idx = (folio_batch_count(fbatch) as usize).wrapping_sub(1);
+        let folio = folio_batch_entry(fbatch, idx);
         let nr = if !xa_is_value(folio.cast()) {
             folio_nr_pages(folio)
         } else {
@@ -313,22 +313,22 @@ pub unsafe extern "C" fn filemap_get_folios_contig(
     }
     rcu_read_lock();
     let mut folio = xas_load(&mut xas) as *mut folio;
-    while !folio.is_null() {
+    'walk: while !folio.is_null() {
         'entry: {
             if xas_retry(&mut xas, folio.cast()) {
                 break 'entry;
             }
             if xa_is_value(folio.cast()) || xa_is_sibling(folio.cast()) {
-                break;
+                break 'walk;
             }
             if folio_try_get(folio) {
                 if folio.cast() == xas_reload(&mut xas) {
                     if folio_batch_add(fbatch, folio) == 0 {
-                        break;
+                        break 'walk;
                     }
                     xas_advance(&mut xas, folio_next_index(folio).wrapping_sub(1));
                     if xas.xa_index >= end {
-                        break;
+                        break 'walk;
                     }
                     break 'entry;
                 }
@@ -341,7 +341,7 @@ pub unsafe extern "C" fn filemap_get_folios_contig(
     rcu_read_unlock();
     let nr = folio_batch_count(fbatch);
     if nr != 0 {
-        *start = folio_next_index((*fbatch).folios[nr as usize - 1]);
+        *start = folio_next_index(folio_batch_entry(fbatch, (nr as usize).wrapping_sub(1)));
     }
     nr
 }

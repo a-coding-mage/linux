@@ -19,7 +19,8 @@ RM_RET(pgtbl_mod_mask, arch_page_table_sync_mask, (void), ARCH_PAGE_TABLE_SYNC_M
 void rust_memory_vmf_init(struct vm_fault *p, struct vm_area_struct *v, unsigned long a, unsigned long r, enum fault_flag f, pgoff_t o, gfp_t g);
 void rust_memory_vmf_init(struct vm_fault *p, struct vm_area_struct *v, unsigned long a, unsigned long r, enum fault_flag f, pgoff_t o, gfp_t g)
 {
-    memcpy(p, &(struct vm_fault){ .vma = v, .address = a, .real_address = r, .flags = f, .pgoff = o, .gfp_mask = g }, sizeof(*p));
+    /* FORTIFY_SOURCE makes memcpy() a macro: keep the initializer one argument. */
+    memcpy(p, (&(struct vm_fault){ .vma = v, .address = a, .real_address = r, .flags = f, .pgoff = o, .gfp_mask = g }), sizeof(*p));
 }
 RM_RET(pte_t, vmf_orig_pte, (struct vm_fault *p), p->orig_pte)
 RM_VOID(vmf_set_orig_pte, (struct vm_fault *p, pte_t v), p->orig_pte = v)
@@ -288,7 +289,7 @@ RM_VOID(kref_init, (struct kref *p), kref_init(p))
 RM_RET(int, kref_put, (struct kref *p, void (*r)(struct kref *)), kref_put(p, r))
 RM_RET(bool, is_err, (const void *p), IS_ERR(p))
 #endif
-RM_VOID(arch_sync_kernel_mappings, (unsigned long a, unsigned long e), arch_sync_kernel_mappings(a, e))
+RM_VOID(arch_sync_kernel_mappings, (unsigned long a, unsigned long e), if (ARCH_PAGE_TABLE_SYNC_MASK) arch_sync_kernel_mappings(a, e))
 RM_VOID(ksm_might_unmap_zero_page, (struct mm_struct *m, pte_t p), ksm_might_unmap_zero_page(m, p))
 RM_VOID(update_hiwater_rss, (struct mm_struct *m), update_hiwater_rss(m))
 RM_VOID(uprobe_munmap, (struct vm_area_struct *v, unsigned long a, unsigned long e), uprobe_munmap(v, a, e))

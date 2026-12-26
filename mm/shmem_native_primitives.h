@@ -5,7 +5,9 @@
  * These do not contain shmem.c owner algorithms. Native header inline wrappers
  * emitted later by bindgen are separately inventoried as executable runtime. */
 #ifdef RUST_SHMEM_NATIVE_HELPERS
-#define SM_LEAF(ret, name, args, ...) ret rust_shmem_##name args { __VA_ARGS__ }
+#define SM_LEAF(ret, name, args, ...) \
+	ret rust_shmem_##name args; \
+	ret rust_shmem_##name args { __VA_ARGS__ }
 #else
 #define SM_LEAF(ret, name, args, ...) ret rust_shmem_##name args;
 #endif
@@ -126,7 +128,7 @@ SM_LEAF(struct shmem_options *, alloc_options, (void),
     .modname = CT_MODULE_NAME, \
     .function = "shmem_fill_super", \
     .filename = "mm/shmem.c", \
-    .lineno = 4962, \
+    .lineno = 4963, \
     .flags = 0, \
 }
 SM_LEAF(struct shmem_sb_info *, alloc_sbinfo, (void),
@@ -161,7 +163,12 @@ SM_LEAF(struct kmem_cache *, kmem_cache_create, (const char *name, unsigned int 
 SM_LEAF(void *, alloc_inode_sb, (struct super_block *sb, struct kmem_cache *cache, gfp_t flags), return alloc_inode_sb(sb, cache, flags);)
 #pragma pop_macro("CODE_TAG_INIT")
 SM_LEAF(void *, inode_link, (struct inode *inode), return inode->i_link;)
-SM_LEAF(bool, has_transparent_hugepage, (void), return has_transparent_hugepage();)
+SM_LEAF(bool, has_transparent_hugepage, (void),
+	/* The constant-expression spellings must match the native macros. */
+	BUILD_BUG_ON(RUST_SHMEM_MAX_PAGECACHE_ORDER != MAX_PAGECACHE_ORDER);
+	BUILD_BUG_ON(RUST_SHMEM_THP_ORDERS_ALL_FILE_DEFAULT !=
+		     THP_ORDERS_ALL_FILE_DEFAULT);
+	return has_transparent_hugepage();)
 SM_LEAF(int, split_folio, (struct folio *f), return split_folio(f);)
 /* One original C1933 tag, with native save/restore around the noprof owner.
  * Calling folio_alloc_mpol here would add an unwanted second lexical tag. */
@@ -193,6 +200,7 @@ SM_LEAF(struct mempolicy *, current_policy, (void), return get_task_policy(curre
 SM_LEAF(void, quota_warning, (int type, int err), pr_warn("tmpfs: failed to enable quota tracking (type=%d, err=%d)\n", type, err);)
 #endif
 #ifdef CONFIG_TMPFS
+SM_LEAF(const struct qstr *, dentry_name, (const struct dentry *d), return &d->d_name;)
 SM_LEAF(const char *, fc_prefix, (struct fs_context *fc), return fc->log.prefix;)
 SM_LEAF(struct fc_log *, fc_log, (struct fs_context *fc), return fc->log.log;)
 SM_LEAF(__u32 *, fid_raw, (struct fid *fid), return fid->raw;)
@@ -220,6 +228,8 @@ SM_LEAF(void, invalid_thp_policy, (const char *s), pr_err("invalid policy %s in 
 SM_LEAF(void, invalid_thp_string, (const char *s), pr_warn("thp_shmem=%s: error parsing string, ignoring setting\n", s);)
 #ifdef CONFIG_SYSFS
 SM_LEAF(struct thpsize *, to_thpsize, (struct kobject *kobj), return to_thpsize(kobj);)
+/* HPAGE_PMD_ORDER is a BUILD_BUG() without PMD leaves: no unconditional wrapper. */
+SM_LEAF(bool, is_pmd_order, (unsigned int order), return is_pmd_order(order);)
 SM_LEAF(bool, __test_and_set_bit, (unsigned long bit, unsigned long *addr), return __test_and_set_bit(bit, addr);)
 SM_LEAF(bool, __test_and_clear_bit, (unsigned long bit, unsigned long *addr), return __test_and_clear_bit(bit, addr);)
 #endif

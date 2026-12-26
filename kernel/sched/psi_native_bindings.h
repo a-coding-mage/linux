@@ -65,7 +65,6 @@ PSI_CONSTANT(IRQ_FULL, PSI_IRQ_FULL)
 #endif
 #undef PSI_CONSTANT
 static const u32 RUST_PSI_U32_MAX = U32_MAX;
-static const u64 RUST_PSI_U64_MAX = ULLONG_MAX;
 static const unsigned long RUST_PSI_FIXED_1 = FIXED_1;
 static const long RUST_PSI_NSEC_PER_USEC = NSEC_PER_USEC;
 static const __poll_t RUST_PSI_DEFAULT_POLLMASK = DEFAULT_POLLMASK;

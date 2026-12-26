@@ -19,6 +19,9 @@ const RATELIMIT_MSG_ON_RELEASE: c_uint = 1 << 0;
 /// `RATELIMIT_INITIALIZED`; `ratelimit_helpers.c` asserts the C value.
 const RATELIMIT_INITIALIZED: c_uint = 1 << 1;
 
+// arch_spinlock_t is empty without SMP and spinlock debugging; only pointers
+// cross here.
+#[allow(improper_ctypes)]
 extern "C" {
     fn lupos_ratelimit_trylock_irqsave(rs: *mut ratelimit_state, flags: *mut c_ulong) -> bool;
     fn lupos_ratelimit_unlock_irqrestore(rs: *mut ratelimit_state, flags: c_ulong);

@@ -229,7 +229,7 @@ unsafe fn build_sched_domain(tl: *mut sched_domain_topology_level, cpu_map: *con
     unsafe {
         let sd = sd_init(tl, cpu_map, child, cpu);
         if !child.is_null() {
-            (*sd).level = (*child).level + 1;
+            (*sd).level = (*child).level.wrapping_add(1);
             sched_domain_level_max = core::cmp::max(sched_domain_level_max, (*sd).level);
             (*child).parent = sd;
             if !lupos_topology_mask_subset(lupos_topology_domain_span(child), lupos_topology_domain_span(sd)) {
@@ -289,6 +289,16 @@ unsafe fn topology_span_sane(cpu_map: *const cpumask) -> bool {
     }
 }
 
+/// Divides two span weights the way the C does, without a zero check.
+///
+/// # Safety
+/// `divisor` must be nonzero: the span of a domain contains at least one CPU.
+#[inline(always)]
+unsafe fn span_ratio(dividend: c_uint, divisor: c_uint) -> c_uint {
+    // SAFETY: The caller supplies a nonzero divisor.
+    unsafe { dividend.checked_div(divisor).unwrap_unchecked() }
+}
+
 /* Calculate an allowed NUMA imbalance such that LLCs do not get imbalanced. */
 /// Propagates the native LLC-based NUMA imbalance allowance up the domain tree.
 ///
@@ -308,7 +318,7 @@ unsafe fn adjust_numa_imbalance(sd_llc: *mut sched_domain) {
          * LLCs allow imbalance until tasks would share a local LLC while
          * remote LLCs remain idle, preserving the original SMT/channel rule.
          */
-        let nr_llcs = (*(*sd_llc).parent).span_weight / (*sd_llc).span_weight;
+        let nr_llcs = span_ratio((*(*sd_llc).parent).span_weight, (*sd_llc).span_weight);
         let mut imb = if nr_llcs == 1 { (*(*sd_llc).parent).span_weight >> 3 } else { nr_llcs };
         imb = core::cmp::max(1, imb);
         (*(*sd_llc).parent).imb_numa_nr = imb;
@@ -319,7 +329,7 @@ unsafe fn adjust_numa_imbalance(sd_llc: *mut sched_domain) {
         /* Update the upper remainder of the topology. */
         parent = (*sd_llc).parent;
         while !parent.is_null() {
-            let factor = core::cmp::max(1, (*parent).span_weight / imb_span);
+            let factor = core::cmp::max(1, span_ratio((*parent).span_weight, imb_span));
             (*parent).imb_numa_nr = imb.wrapping_mul(factor);
             parent = (*parent).parent;
         }

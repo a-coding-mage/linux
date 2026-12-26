@@ -6,19 +6,6 @@
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_deferred_kick_bindings.h"
 
-static void deferred_bal_cb_workfn(struct rq *rq)
-{
-	lupos_scx_core_deferred_bal_body(rq);
-}
-static void deferred_irq_workfn(struct irq_work *irq_work)
-{
-	lupos_scx_core_deferred_irq_body(irq_work);
-}
-static void kick_cpus_irq_workfn(struct irq_work *irq_work)
-{
-	lupos_scx_core_deferred_kick_irq_body(irq_work);
-}
-
 /* These guards deliberately retain the pinned counted local_interrupt_*
  * implementation and context-analysis attributes. They are NOT lowered to
  * ordinary irqsave/restore. Owner decisions and mutations remain in Rust. */

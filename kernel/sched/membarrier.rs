@@ -8,6 +8,7 @@
 // Continued from the existing Rust at 126a30fae3bba11420ec2fcbde51a0a01bab1b5b.
 // Native headers own all constants, layouts, atomics and scheduler primitives.
 // This is a source-only proposal, not native or runtime acceptance evidence.
+//! membarrier system call; owner of kernel/sched/membarrier.c.
 #[cfg(CONFIG_RUST_SCHED_MEMBARRIER)]
 compile_error!("SOURCE ONLY HOLD: scheduler membarrier is not admitted");
 

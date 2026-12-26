@@ -5,6 +5,9 @@
 use kernel::bindings::{atomic_t, raw_spinlock_t, spinlock_t};
 use kernel::ffi::{c_int, c_ulong};
 
+// arch_spinlock_t is empty without SMP and spinlock debugging; only pointers
+// cross here.
+#[allow(improper_ctypes)]
 extern "C" {
     fn lupos_dec_and_lock_add_unless_one(atomic: *mut atomic_t) -> bool;
     fn lupos_dec_and_lock_dec_and_test(atomic: *mut atomic_t) -> bool;

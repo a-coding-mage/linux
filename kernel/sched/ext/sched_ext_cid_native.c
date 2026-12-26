@@ -7,6 +7,7 @@
 #error "SOURCE ONLY HOLD: sched_ext CID native ABI/protection admission is pending"
 
 #include "sched_ext_cid_bindings.h"
+#include "sched_ext_core_structops_btf_bindings.h"
 
 /* These seven slots belong to CID, not shared ext state. */
 u32 scx_nr_cid_shards;
@@ -52,15 +53,14 @@ struct scx_cid_tables *lupos_scx_cid_from_rcu(struct rcu_head *rcu)
 	return container_of(rcu, struct scx_cid_tables, rcu);
 }
 
-/* The callback itself keeps the configured C callback ABI/CFI type. */
-static void lupos_scx_cid_rcu_callback(struct rcu_head *rcu)
+static void scx_cid_tables_free_rcufn(struct rcu_head *rcu)
 {
 	lupos_scx_cid_free_rcu(rcu);
 }
 
 void lupos_scx_cid_call_rcu(struct rcu_head *rcu)
 {
-	call_rcu(rcu, lupos_scx_cid_rcu_callback);
+	call_rcu(rcu, scx_cid_tables_free_rcufn);
 }
 
 void lupos_scx_cid_publish(struct scx_cid_tables *tbls)
@@ -365,7 +365,7 @@ BTF_KFUNCS_START(scx_kfunc_ids_init_cids)
 BTF_ID_FLAGS(func, scx_bpf_cid_override, KF_IMPLICIT_ARGS | KF_SLEEPABLE)
 BTF_KFUNCS_END(scx_kfunc_ids_init_cids)
 
-static const struct btf_kfunc_id_set lupos_scx_cid_init_set = {
+static const struct btf_kfunc_id_set scx_kfunc_set_init_cids = {
 	.owner = THIS_MODULE,
 	.set = &scx_kfunc_ids_init_cids,
 	.filter = scx_kfunc_context_filter,
@@ -377,24 +377,34 @@ BTF_ID_FLAGS(func, scx_bpf_cpu_to_cid, KF_IMPLICIT_ARGS)
 BTF_ID_FLAGS(func, scx_bpf_cid_topo, KF_IMPLICIT_ARGS)
 BTF_KFUNCS_END(scx_kfunc_ids_cid)
 
-static const struct btf_kfunc_id_set lupos_scx_cid_set = {
+static const struct btf_kfunc_id_set scx_kfunc_set_cid = {
 	.owner = THIS_MODULE,
 	.set = &scx_kfunc_ids_cid,
 };
 
 int lupos_scx_cid_register_init(void)
 {
-	return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &lupos_scx_cid_init_set);
+	return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_init_cids);
 }
 int lupos_scx_cid_register_ops(void)
 {
-	return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &lupos_scx_cid_set);
+	return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_cid);
 }
 int lupos_scx_cid_register_tracing(void)
 {
-	return register_btf_kfunc_id_set(BPF_PROG_TYPE_TRACING, &lupos_scx_cid_set);
+	return register_btf_kfunc_id_set(BPF_PROG_TYPE_TRACING, &scx_kfunc_set_cid);
 }
 int lupos_scx_cid_register_syscall(void)
 {
-	return register_btf_kfunc_id_set(BPF_PROG_TYPE_SYSCALL, &lupos_scx_cid_set);
+	return register_btf_kfunc_id_set(BPF_PROG_TYPE_SYSCALL, &scx_kfunc_set_cid);
+}
+
+/* scx_kfunc_context_filter()'s membership tests; the sets are local symbols. */
+bool lupos_scx_st_in_init_cids(u32 kfunc_id)
+{
+	return btf_id_set8_contains(&scx_kfunc_ids_init_cids, kfunc_id);
+}
+bool lupos_scx_st_in_cid(u32 kfunc_id)
+{
+	return btf_id_set8_contains(&scx_kfunc_ids_cid, kfunc_id);
 }

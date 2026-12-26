@@ -35,7 +35,7 @@ unsafe extern "C" fn shmem_mknod(
     mode: umode_t,
     dev: dev_t,
 ) -> c_int {
-    if !generic_ci_validate_strict_name(dir, addr_of!((*dentry).d_name)) {
+    if !generic_ci_validate_strict_name(dir, rust_shmem_dentry_name(dentry)) {
         return -(RUST_SHMEM_EINVAL as c_int);
     }
     let inode = shmem_get_inode(
@@ -51,7 +51,7 @@ unsafe extern "C" fn shmem_mknod(
     }
     let mut error = simple_acl_create(dir, inode);
     if error == 0 {
-        error = shmem_security_init(inode, dir, addr_of!((*dentry).d_name));
+        error = shmem_security_init(inode, dir, rust_shmem_dentry_name(dentry));
         if error == 0 || error == -(RUST_SHMEM_EOPNOTSUPP as c_int) {
             error = simple_offset_add(shmem_get_offset_ctx(dir), dentry);
         }
@@ -170,7 +170,7 @@ unsafe extern "C" fn shmem_rmdir(dir: *mut inode, dentry: *mut dentry) -> c_int 
     shmem_unlink(dir, dentry)
 }
 unsafe fn shmem_whiteout(idmap: *mut mnt_idmap, dir: *mut inode, old: *mut dentry) -> c_int {
-    let whiteout = d_alloc((*old).d_parent, addr_of!((*old).d_name));
+    let whiteout = d_alloc((*old).d_parent, rust_shmem_dentry_name(old));
     if whiteout.is_null() {
         return -(RUST_SHMEM_ENOMEM as c_int);
     }
@@ -251,7 +251,7 @@ unsafe extern "C" fn shmem_symlink(
     name: *const c_char,
 ) -> c_int {
     let len = rust_shmem_strlen(name).wrapping_add(1) as c_int;
-    if len > RUST_SHMEM_PAGE_SIZE as c_int {
+    if len as c_ulong > RUST_SHMEM_PAGE_SIZE as c_ulong {
         return -(RUST_SHMEM_ENAMETOOLONG as c_int);
     }
     let inode = shmem_get_inode(
@@ -265,7 +265,7 @@ unsafe extern "C" fn shmem_symlink(
     if IS_ERR(inode.cast()) {
         return ptr_err(inode);
     }
-    let mut error = shmem_security_init(inode, dir, addr_of!((*dentry).d_name));
+    let mut error = shmem_security_init(inode, dir, rust_shmem_dentry_name(dentry));
     if error != 0 && error != -(RUST_SHMEM_EOPNOTSUPP as c_int) {
         iput(inode);
         return error;
@@ -275,7 +275,7 @@ unsafe extern "C" fn shmem_symlink(
         iput(inode);
         return error;
     }
-    (*inode).i_size = len as loff_t - 1;
+    (*inode).i_size = len.wrapping_sub(1) as loff_t;
     'create: {
         if len <= RUST_SHMEM_SHORT_SYMLINK_LEN as c_int {
             let link =
@@ -285,7 +285,7 @@ unsafe extern "C" fn shmem_symlink(
                 break 'create;
             }
             (*inode).i_op = addr_of!(rust_shmem_data_shmem_short_symlink_operations);
-            inode_set_cached_link(inode, link.cast(), len as usize - 1);
+            inode_set_cached_link(inode, link.cast(), len.wrapping_sub(1));
         } else {
             inode_nohighmem(inode);
             (*(*inode).i_mapping).a_ops = addr_of!(rust_shmem_data_shmem_aops);
@@ -296,7 +296,7 @@ unsafe extern "C" fn shmem_symlink(
             }
             (*inode).i_op = addr_of!(rust_shmem_data_shmem_symlink_inode_operations);
             rust_shmem_memcpy(folio_address(f), name.cast(), len as usize);
-            folio_zero_range(f, len as usize, folio_size(f) - len as usize);
+            folio_zero_range(f, len as usize, folio_size(f).wrapping_sub(len as usize));
             folio_mark_uptodate(f);
             folio_mark_dirty(f);
             folio_unlock(f);

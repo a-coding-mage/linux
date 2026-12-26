@@ -114,7 +114,7 @@ pub(crate) unsafe fn destroy_dsq(sch: *mut scx_sched, id: u64) {
             if (*dsq).nr != 0 {
                 lupos_scx_core_object_error_dsq_busy(sch, dsq);
             } else if lupos_scx_core_object_remove_dsq(sch, dsq) == 0 {
-                scx_shared_dsq_id_write(dsq, LUPOS_SCX_CORE_OBJECT_DSQ_INVALID);
+                scx_shared_dsq_id_write(dsq, SCX_DSQ_INVALID);
                 if lupos_scx_core_object_add_free_dsq(dsq) {
                     lupos_scx_core_object_queue_free_dsq();
                 }
@@ -285,8 +285,8 @@ pub unsafe extern "C" fn lupos_scx_core_object_caps_body(kobj: *mut kobject, _ka
             count = 0;
             let mut cap: c_int = 0;
             while cap < __SCX_NR_CAPS as c_int {
-                count += lupos_scx_core_object_with_caps_snap(sch, buf, agg, bitmap, cap, count, nr);
-                cap += 1;
+                count = count.wrapping_add(lupos_scx_core_object_with_caps_snap(sch, buf, agg, bitmap, cap, count, nr));
+                cap = cap.wrapping_add(1);
             }
         }
         if !bitmap.is_null() { lupos_scx_core_object_free_bitmap(bitmap); }
@@ -316,7 +316,7 @@ pub unsafe extern "C" fn lupos_scx_core_object_caps_one_body(sch: *mut scx_sched
             lupos_scx_core_object_cmask_reframe(snap, (*cm).base, (*cm).nr_cids);
             lupos_scx_core_object_cmask_copy(snap, cm);
             lupos_scx_core_object_cmask_or(agg, snap);
-            si += 1;
+            si = si.wrapping_add(1);
         }
         lupos_scx_core_object_bitmap_from_cmask(bitmap, agg, nr);
         lupos_scx_core_object_emit_cap(buf, at, cap, nr, bitmap)
@@ -621,7 +621,7 @@ pub(crate) unsafe fn alloc_pnode(sch: *mut scx_sched, node: c_int) -> *mut scx_s
     unsafe {
         let pnode = lupos_scx_core_object_alloc_pnode(node);
         if pnode.is_null() { return ptr::null_mut(); }
-        if scx_init_dsq(ptr::addr_of_mut!((*pnode).global_dsq), LUPOS_SCX_CORE_OBJECT_DSQ_GLOBAL, sch) != 0 {
+        if scx_init_dsq(ptr::addr_of_mut!((*pnode).global_dsq), SCX_DSQ_GLOBAL, sch) != 0 {
             lupos_scx_core_object_free(pnode.cast());
             return ptr::null_mut();
         }
@@ -648,7 +648,7 @@ pub unsafe extern "C" fn scx_alloc_and_add_sched(cmd: *mut scx_enable_cmd, cgrp:
         let ops = lupos_scx_core_object_cmd_ops(cmd);
         #[cfg(not(CONFIG_EXT_SUB_SCHED))]
         let _ = cgrp;
-        let level = if parent.is_null() { 0 } else { (*parent).level + 1 };
+        let level = if parent.is_null() { 0 } else { (*parent).level.wrapping_add(1) };
         let mut bypass_fail_cpu = lupos_scx_core_nr_cpu_ids() as i32;
         let sch = lupos_scx_core_object_alloc_sched(level);
         if sch.is_null() {
@@ -684,7 +684,7 @@ pub unsafe extern "C" fn scx_alloc_and_add_sched(cmd: *mut scx_enable_cmd, cgrp:
             if (*sch).pcpu.is_null() { break 'build -(ENOMEM as i32); }
             let mut cpu = lupos_scx_core_object_next_cpu(-1);
             while (cpu as u32) < lupos_scx_core_object_possible_cpu_limit() {
-                let ret = scx_init_dsq(lupos_scx_core_bypass_dsq(sch, cpu), LUPOS_SCX_CORE_OBJECT_DSQ_BYPASS, sch);
+                let ret = scx_init_dsq(lupos_scx_core_bypass_dsq(sch, cpu), SCX_DSQ_BYPASS, sch);
                 if ret != 0 {
                     bypass_fail_cpu = cpu;
                     break 'build ret;
@@ -721,7 +721,7 @@ pub unsafe extern "C" fn scx_alloc_and_add_sched(cmd: *mut scx_enable_cmd, cgrp:
             (*sch).watchdog_timeout = if (*ops).timeout_ms != 0 {
                 lupos_scx_core_object_msecs_to_jiffies((*ops).timeout_ms)
             } else { SCX_WATCHDOG_MAX_TIMEOUT as c_ulong };
-            (*sch).slice_dfl = LUPOS_SCX_CORE_OBJECT_SLICE_DFL;
+            (*sch).slice_dfl = SCX_SLICE_DFL;
             lupos_scx_core_object_init_exit_kind(sch);
             lupos_scx_core_object_init_disable_irq(sch);
             lupos_scx_core_object_init_propagate_irq(sch);

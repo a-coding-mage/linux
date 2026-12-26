@@ -315,6 +315,8 @@ fn min_vruntime(a: u64, b: u64) -> u64 {
         a
     }
 }
+// __maybe_unused in fair.c.
+#[allow(dead_code)]
 #[inline]
 fn max_vruntime(a: u64, b: u64) -> u64 {
     if vruntime_delta(b, a) > 0 {
@@ -602,7 +604,10 @@ unsafe fn __min_vruntime_update(se: *mut b::sched_entity, node: *mut b::rb_node)
     // original C caller-side synchronization required by this operation.
     unsafe {
         if !node.is_null() {
-            (*se).min_vruntime = min_vruntime((*se).min_vruntime, (*node_2_se(node)).min_vruntime);
+            let rse_min = (*node_2_se(node)).min_vruntime;
+            if vruntime_delta((*se).min_vruntime, rse_min) > 0 {
+                (*se).min_vruntime = rse_min;
+            }
         }
     }
 }
@@ -735,7 +740,7 @@ pub unsafe extern "C" fn __pick_last_entity(cfs: *mut b::cfs_rq) -> *mut b::sche
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        let root = b::rb_last(addr_of!((*cfs).tasks_timeline.rb_root));
+        let root = b::rust_fair_rb_last(addr_of!((*cfs).tasks_timeline.rb_root));
         if root.is_null() {
             null_mut()
         } else {
@@ -3452,13 +3457,13 @@ unsafe fn migrate_se_pelt_lag(se: *mut b::sched_entity) {
         if !idle {
             return;
         }
-        let mut throttled = 0;
+        #[cfg(not(CONFIG_CFS_BANDWIDTH))]
+        let throttled = 0u64;
         #[cfg(CONFIG_CFS_BANDWIDTH)]
-        {
-            throttled = b::rust_fair_load_throttled_pelt_idle(cfs);
-            if throttled == u64::MAX {
-                return;
-            }
+        let throttled = b::rust_fair_load_throttled_pelt_idle(cfs);
+        #[cfg(CONFIG_CFS_BANDWIDTH)]
+        if throttled == u64::MAX {
+            return;
         }
         let mut now = b::rust_fair_load_clock_pelt_idle(rq);
         b::rust_fair_smp_rmb();
@@ -3539,7 +3544,7 @@ unsafe fn exceed_llc_capacity(mm: *mut b::mm_struct, cpu: c_int) -> bool {
             }
             if b::rust_fair_numa_balancing_enabled() {
                 let llc = (*sd).llc_bytes;
-                let footprint = read_once!((*mm).sc_stat.footprint);
+                let footprint = read_once!((*mm).__bindgen_anon_1.sc_stat.footprint);
                 let scale = get_sched_cache_scale(256);
                 let exceeds = scale != c_int::MAX
                     && (llc as u64).wrapping_mul(scale as u64)
@@ -3566,7 +3571,7 @@ unsafe fn invalid_llc_nr(mm: *mut b::mm_struct, p: *mut b::task_struct, cpu: c_i
         }
         // The original macro's lhs is u64; do not narrow it to unsigned long on 32b.
         let lhs = (*mm)
-            .sc_stat
+            .__bindgen_anon_1.sc_stat
             .nr_running_avg
             .wrapping_mul(b::cpu_smt_num_threads as u64)
             .wrapping_mul(1280);
@@ -3636,13 +3641,13 @@ pub unsafe extern "C" fn mm_init_sched(mm: *mut b::mm_struct, pcpu: *mut b::sche
             epoch = (*rq).cpu_epoch;
             cpu = b::rust_fair_cpumask_next(cpu as c_int, mask);
         }
-        b::rust_fair_init_mm_sched_lock(addr_of_mut!((*mm).sc_stat.lock));
-        (*mm).sc_stat.epoch = epoch;
-        (*mm).sc_stat.cpu = -1;
-        (*mm).sc_stat.next_scan = b::rust_fair_jiffies();
-        (*mm).sc_stat.nr_running_avg = 0;
-        (*mm).sc_stat.footprint = 0;
-        b::rust_fair_store_release_cache_time(addr_of_mut!((*mm).sc_stat.pcpu_sched), pcpu);
+        b::rust_fair_init_mm_sched_lock(addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.lock));
+        (*mm).__bindgen_anon_1.sc_stat.epoch = epoch;
+        (*mm).__bindgen_anon_1.sc_stat.cpu = -1;
+        (*mm).__bindgen_anon_1.sc_stat.next_scan = b::rust_fair_jiffies();
+        (*mm).__bindgen_anon_1.sc_stat.nr_running_avg = 0;
+        (*mm).__bindgen_anon_1.sc_stat.footprint = 0;
+        b::rust_fair_store_release_cache_time(addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.pcpu_sched), pcpu);
     }
 }
 #[cfg(CONFIG_SCHED_CACHE)]
@@ -3698,7 +3703,7 @@ unsafe fn get_pref_llc(p: *mut b::task_struct, mm: *mut b::mm_struct) -> c_int {
         if mm.is_null() {
             return -1;
         }
-        let cpu = read_once!((*mm).sc_stat.cpu);
+        let cpu = read_once!((*mm).__bindgen_anon_1.sc_stat.cpu);
         let mut llc = -1;
         if cpu != -1 {
             llc = llc_id(cpu);
@@ -3722,24 +3727,24 @@ unsafe fn account_mm_sched(rq: *mut b::rq, p: *mut b::task_struct, delta: i64) {
         if !b::rust_fair_sched_cache_enabled()
             || (*p).sched_class != addr_of!(fair_sched_class)
             || mm.is_null()
-            || (*mm).sc_stat.pcpu_sched.is_null()
+            || (*mm).__bindgen_anon_1.sc_stat.pcpu_sched.is_null()
         {
             return;
         }
-        let pcpu = b::rust_fair_per_cpu_cache_time((*mm).sc_stat.pcpu_sched, b::rust_fair_cpu_of(rq));
+        let pcpu = b::rust_fair_per_cpu_cache_time((*mm).__bindgen_anon_1.sc_stat.pcpu_sched, b::rust_fair_cpu_of(rq));
         b::rust_fair_raw_spin_lock(addr_of_mut!((*rq).cpu_epoch_lock));
         __update_mm_sched(rq, pcpu);
         (*pcpu).runtime = (*pcpu).runtime.wrapping_add(delta as u64);
         (*rq).cpu_runtime = (*rq).cpu_runtime.wrapping_add(delta as u64);
         let epoch = (*rq).cpu_epoch;
         b::rust_fair_raw_spin_unlock(addr_of_mut!((*rq).cpu_epoch_lock));
-        if epoch.wrapping_sub(read_once!((*mm).sc_stat.epoch)) as c_long
+        if epoch.wrapping_sub(read_once!((*mm).__bindgen_anon_1.sc_stat.epoch)) as c_long
             > llc_epoch_affinity_timeout as c_long
             || invalid_llc_nr(mm, p, b::rust_fair_cpu_of(rq))
             || exceed_llc_capacity(mm, b::rust_fair_cpu_of(rq))
         {
-            if read_once!((*mm).sc_stat.cpu) != -1 {
-                write_once!((*mm).sc_stat.cpu, -1);
+            if read_once!((*mm).__bindgen_anon_1.sc_stat.cpu) != -1 {
+                write_once!((*mm).__bindgen_anon_1.sc_stat.cpu, -1);
             }
         }
         let pref = get_pref_llc(p, mm);
@@ -3760,20 +3765,20 @@ unsafe fn task_tick_cache(rq: *mut b::rq, p: *mut b::task_struct) {
         if !b::rust_fair_sched_cache_enabled()
             || mm.is_null()
             || (*p).flags & b::PF_KTHREAD != 0
-            || (*mm).sc_stat.pcpu_sched.is_null()
+            || (*mm).__bindgen_anon_1.sc_stat.pcpu_sched.is_null()
         {
             return;
         }
         let epoch = (*rq).cpu_epoch;
-        if ((*mm).sc_stat.epoch.wrapping_sub(epoch) as c_long) >= 0 {
+        if ((*mm).__bindgen_anon_1.sc_stat.epoch.wrapping_sub(epoch) as c_long) >= 0 {
             return;
         }
-        b::rust_fair_raw_spin_lock(addr_of_mut!((*mm).sc_stat.lock));
+        b::rust_fair_raw_spin_lock(addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.lock));
         if (*work).next == work {
             b::task_work_add(p, work, b::TWA_RESUME);
-            write_once!((*mm).sc_stat.epoch, epoch);
+            write_once!((*mm).__bindgen_anon_1.sc_stat.epoch, epoch);
         }
-        b::rust_fair_raw_spin_unlock(addr_of_mut!((*mm).sc_stat.lock));
+        b::rust_fair_raw_spin_unlock(addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.lock));
     }
 }
 #[cfg(CONFIG_SCHED_CACHE)]
@@ -3783,7 +3788,7 @@ unsafe fn get_scan_cpumasks(cpus: *mut b::cpumask, p: *mut b::task_struct) {
     unsafe {
         #[cfg(CONFIG_NUMA_BALANCING)]
         if b::rust_fair_numa_balancing_enabled() {
-            let cpu = read_once!((*(*p).mm).sc_stat.cpu);
+            let cpu = read_once!((*(*p).mm).__bindgen_anon_1.sc_stat.cpu);
             let current = b::rust_fair_task_cpu(p);
             let preferred = (*p).numa_preferred_nid;
             if preferred != b::NUMA_NO_NODE {
@@ -3831,12 +3836,12 @@ unsafe extern "C" fn task_cache_work(work: *mut b::callback_head) {
         if (*p).flags & b::PF_EXITING != 0 {
             return;
         }
-        let mut next = read_once!((*mm).sc_stat.next_scan);
+        let mut next = read_once!((*mm).__bindgen_anon_1.sc_stat.next_scan);
         if (now.wrapping_sub(next) as c_long) < 0 {
             return;
         }
         if !b::rust_fair_try_cmpxchg_ulong(
-            addr_of_mut!((*mm).sc_stat.next_scan),
+            addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.next_scan),
             addr_of_mut!(next),
             now.wrapping_add(max(read_once!(llc_epoch_period) as c_ulong, 1)),
         ) {
@@ -3844,8 +3849,8 @@ unsafe extern "C" fn task_cache_work(work: *mut b::callback_head) {
         }
         let current = b::rust_fair_task_cpu(p);
         if invalid_llc_nr(mm, p, current) || exceed_llc_capacity(mm, current) {
-            if read_once!((*mm).sc_stat.cpu) != -1 {
-                write_once!((*mm).sc_stat.cpu, -1);
+            if read_once!((*mm).__bindgen_anon_1.sc_stat.cpu) != -1 {
+                write_once!((*mm).__bindgen_anon_1.sc_stat.cpu, -1);
             }
             return;
         }
@@ -3874,7 +3879,7 @@ unsafe extern "C" fn task_cache_work(work: *mut b::callback_head) {
                     let rq = b::rust_fair_cpu_rq(i as c_int);
                     let occ = fraction_mm_sched(
                         rq,
-                        b::rust_fair_per_cpu_cache_time((*mm).sc_stat.pcpu_sched, i as c_int),
+                        b::rust_fair_per_cpu_cache_time((*mm).__bindgen_anon_1.sc_stat.pcpu_sched, i as c_int),
                     );
                     sum = sum.wrapping_add(occ);
                     if occ > local_max {
@@ -3894,7 +3899,7 @@ unsafe extern "C" fn task_cache_work(work: *mut b::callback_head) {
                     max_occ = sum;
                     max_cpu = local_cpu;
                 }
-                if llc_id(cpu as c_int) == llc_id(read_once!((*mm).sc_stat.cpu)) {
+                if llc_id(cpu as c_int) == llc_id(read_once!((*mm).__bindgen_anon_1.sc_stat.cpu)) {
                     curr_occ = sum;
                 }
                 b::rust_fair_cpumask_andnot(mask, mask, span);
@@ -3904,9 +3909,9 @@ unsafe extern "C" fn task_cache_work(work: *mut b::callback_head) {
         b::rust_fair_rcu_read_unlock();
         b::rust_fair_cpus_read_unlock();
         if max_occ > curr_occ.wrapping_mul(2) {
-            write_once!((*mm).sc_stat.cpu, max_cpu);
+            write_once!((*mm).__bindgen_anon_1.sc_stat.cpu, max_cpu);
         }
-        update_avg_scale(addr_of_mut!((*mm).sc_stat.nr_running_avg), running as u64);
+        update_avg_scale(addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.nr_running_avg), running as u64);
         b::rust_fair_free_cpumask_var(addr_of_mut!(cpus));
     }
 }
@@ -4079,12 +4084,10 @@ pub unsafe extern "C" fn task_numa_group_id(p: *mut b::task_struct) -> b::pid_t 
 }
 #[cfg(CONFIG_NUMA_BALANCING)]
 unsafe fn task_faults_idx(s: b::numa_faults_stats, nid: c_int, private: c_int) -> c_int {
-    2i32.wrapping_mul(
-        (s as c_int)
-            .wrapping_mul(b::nr_node_ids as c_int)
-            .wrapping_add(nid),
-    )
-    .wrapping_add(private)
+    // SAFETY: nr_node_ids is a plain scalar that boot code finalizes.
+    let nodes = unsafe { b::nr_node_ids };
+    2i32.wrapping_mul((s as c_int).wrapping_mul(nodes as c_int).wrapping_add(nid))
+        .wrapping_add(private)
 }
 #[cfg(CONFIG_NUMA_BALANCING)]
 unsafe fn task_faults(p: *mut b::task_struct, nid: c_int) -> c_ulong {
@@ -4389,7 +4392,7 @@ pub unsafe extern "C" fn should_numa_migrate_memory(
         }
         let this = b::rust_fair_cpu_pid_to_cpupid(cpu, (*b::rust_fair_current()).pid);
         let last = b::rust_fair_folio_xchg_last_cpupid(folio, this);
-        if b::sysctl_numa_balancing_mode & b::NUMA_BALANCING_MEMORY_TIERING == 0
+        if b::sysctl_numa_balancing_mode & b::NUMA_BALANCING_MEMORY_TIERING as c_int == 0
             && !b::rust_fair_node_is_toptier(src)
             && !cpupid_valid(last)
         {
@@ -4879,7 +4882,7 @@ unsafe fn update_task_scan_period(p: *mut b::task_struct, shared: c_ulong, priva
                 (*p).numa_scan_period_max,
                 (*p).numa_scan_period.wrapping_shl(1),
             );
-            (*(*p).mm).numa_next_scan = b::rust_fair_jiffies()
+            (*(*p).mm).__bindgen_anon_1.numa_next_scan = b::rust_fair_jiffies()
                 .wrapping_add(b::rust_fair_msecs_to_jiffies((*p).numa_scan_period));
             return;
         }
@@ -4994,7 +4997,7 @@ unsafe fn task_numa_placement(p: *mut b::task_struct) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        let seq = read_once!((*(*p).mm).numa_scan_seq);
+        let seq = read_once!((*(*p).mm).__bindgen_anon_1.numa_scan_seq);
         if (*p).numa_scan_seq == seq {
             return;
         }
@@ -5043,8 +5046,8 @@ unsafe fn task_numa_placement(p: *mut b::task_struct) {
                 #[cfg(CONFIG_SCHED_CACHE)]
                 {
                     let footprint =
-                        (read_once!((*(*p).mm).sc_stat.footprint) as c_long).wrapping_add(diff);
-                    write_once!((*(*p).mm).sc_stat.footprint, max(footprint, 0) as c_ulong);
+                        (read_once!((*(*p).mm).__bindgen_anon_1.sc_stat.footprint) as c_long).wrapping_add(diff);
+                    write_once!((*(*p).mm).__bindgen_anon_1.sc_stat.footprint, max(footprint, 0) as c_ulong);
                 }
             }
             let count = if ng.is_null() { faults } else { group_sum };
@@ -5213,7 +5216,7 @@ pub unsafe extern "C" fn task_numa_fault(last: c_int, mem: c_int, pages: c_int, 
             return;
         }
         if !b::rust_fair_node_is_toptier(mem)
-            && (b::sysctl_numa_balancing_mode & b::NUMA_BALANCING_MEMORY_TIERING != 0
+            && (b::sysctl_numa_balancing_mode & b::NUMA_BALANCING_MEMORY_TIERING as c_int != 0
                 || !cpupid_valid(last))
         {
             return;
@@ -5276,10 +5279,10 @@ unsafe fn reset_ptenuma_scan(p: *mut b::task_struct) {
     // original C caller-side synchronization required by this operation.
     unsafe {
         write_once!(
-            (*(*p).mm).numa_scan_seq,
-            read_once!((*(*p).mm).numa_scan_seq).wrapping_add(1)
+            (*(*p).mm).__bindgen_anon_1.numa_scan_seq,
+            read_once!((*(*p).mm).__bindgen_anon_1.numa_scan_seq).wrapping_add(1)
         );
-        (*(*p).mm).numa_scan_offset = 0;
+        (*(*p).mm).__bindgen_anon_1.numa_scan_offset = 0;
     }
 }
 #[cfg(CONFIG_NUMA_BALANCING)]
@@ -5289,21 +5292,21 @@ unsafe fn vma_is_accessed(mm: *mut b::mm_struct, vma: *mut b::vm_area_struct) ->
     unsafe {
         let current = b::rust_fair_current();
         let state = (*vma).numab_state;
-        if read_once!((*(*current).mm).numa_scan_seq).wrapping_sub((*state).start_scan_seq) < 2 {
+        if read_once!((*(*current).mm).__bindgen_anon_1.numa_scan_seq).wrapping_sub((*state).start_scan_seq) < 2 {
             return true;
         }
         let pids = (*state).pids_active[0] | (*state).pids_active[1];
         if b::rust_fair_test_bit(b::rust_fair_hash_pid((*current).pid), addr_of!(pids)) {
             return true;
         }
-        if (*mm).numa_scan_offset > (*vma).vm_start {
+        if (*mm).__bindgen_anon_1.numa_scan_offset > (*vma).__bindgen_anon_1.__bindgen_anon_1.vm_start {
             b::rust_fair_trace_skip_vma_numa(mm, vma, b::NUMAB_SKIP_IGNORE_PID);
             return true;
         }
-        read_once!((*mm).numa_scan_seq)
+        read_once!((*mm).__bindgen_anon_1.numa_scan_seq)
             > (*state)
                 .prev_scan_seq
-                .wrapping_add(b::rust_fair_get_nr_threads(current) as c_uint)
+                .wrapping_add(b::rust_fair_get_nr_threads(current))
     }
 }
 #[cfg(CONFIG_NUMA_BALANCING)]
@@ -5328,12 +5331,12 @@ unsafe extern "C" fn task_numa_work(work: *mut b::callback_head) {
             b::rust_fair_trace_skip_current_cpuset_numa(p);
             return;
         }
-        if (*mm).numa_next_scan == 0 {
-            (*mm).numa_next_scan = now.wrapping_add(b::rust_fair_msecs_to_jiffies(
+        if (*mm).__bindgen_anon_1.numa_next_scan == 0 {
+            (*mm).__bindgen_anon_1.numa_next_scan = now.wrapping_add(b::rust_fair_msecs_to_jiffies(
                 sysctl_numa_balancing_scan_delay,
             ));
         }
-        let mut migrate = (*mm).numa_next_scan;
+        let mut migrate = (*mm).__bindgen_anon_1.numa_next_scan;
         if (now.wrapping_sub(migrate) as c_long) < 0 {
             return;
         }
@@ -5343,7 +5346,7 @@ unsafe extern "C" fn task_numa_work(work: *mut b::callback_head) {
         }
         let next_scan = now.wrapping_add(b::rust_fair_msecs_to_jiffies((*p).numa_scan_period));
         if !b::rust_fair_try_cmpxchg_ulong(
-            addr_of_mut!((*mm).numa_next_scan),
+            addr_of_mut!((*mm).__bindgen_anon_1.numa_next_scan),
             addr_of_mut!(migrate),
             next_scan,
         ) {
@@ -5360,7 +5363,7 @@ unsafe extern "C" fn task_numa_work(work: *mut b::callback_head) {
         let mut start: c_ulong;
         let mut vma: *mut b::vm_area_struct;
         'retry: loop {
-            start = (*mm).numa_scan_offset;
+            start = (*mm).__bindgen_anon_1.numa_scan_offset;
             let mut iterator: b::vma_iterator = core::mem::zeroed();
             b::rust_fair_vma_iter_init(addr_of_mut!(iterator), mm, start);
             vma = b::rust_fair_vma_next(addr_of_mut!(iterator));
@@ -5370,19 +5373,19 @@ unsafe extern "C" fn task_numa_work(work: *mut b::callback_head) {
                 b::rust_fair_vma_iter_set(addr_of_mut!(iterator), start);
                 vma = b::rust_fair_vma_next(addr_of_mut!(iterator));
             }
-            while !vma.is_null() {
+            'scan: while !vma.is_null() {
                 'next_vma: {
                     if !b::rust_fair_vma_migratable(vma)
                         || !b::rust_fair_vma_policy_mof(vma)
                         || b::rust_fair_is_vm_hugetlb_page(vma)
-                        || (*vma).vm_flags & b::RUST_FAIR_VM_MIXEDMAP != 0
+                        || (*vma).__bindgen_anon_2.vm_flags & b::RUST_FAIR_VM_MIXEDMAP != 0
                     {
                         b::rust_fair_trace_skip_vma_numa(mm, vma, b::NUMAB_SKIP_UNSUITABLE);
                         break 'next_vma;
                     }
                     if (*vma).vm_mm.is_null()
                         || (!(*vma).vm_file.is_null()
-                            && (*vma).vm_flags & (b::RUST_FAIR_VM_READ | b::RUST_FAIR_VM_WRITE)
+                            && (*vma).__bindgen_anon_2.vm_flags & (b::RUST_FAIR_VM_READ | b::RUST_FAIR_VM_WRITE)
                                 == b::RUST_FAIR_VM_READ)
                     {
                         b::rust_fair_trace_skip_vma_numa(mm, vma, b::NUMAB_SKIP_SHARED_RO);
@@ -5402,7 +5405,7 @@ unsafe extern "C" fn task_numa_work(work: *mut b::callback_head) {
                             break 'next_vma;
                         }
                         let state = (*vma).numab_state;
-                        (*state).start_scan_seq = (*mm).numa_scan_seq;
+                        (*state).start_scan_seq = (*mm).__bindgen_anon_1.numa_scan_seq;
                         (*state).next_scan = now.wrapping_add(b::rust_fair_msecs_to_jiffies(
                             sysctl_numa_balancing_scan_delay,
                         ));
@@ -5412,16 +5415,16 @@ unsafe extern "C" fn task_numa_work(work: *mut b::callback_head) {
                                 .wrapping_add(b::rust_fair_msecs_to_jiffies(
                                     sysctl_numa_balancing_scan_delay.wrapping_mul(4),
                                 ));
-                        (*state).prev_scan_seq = (*mm).numa_scan_seq.wrapping_sub(1);
+                        (*state).prev_scan_seq = (*mm).__bindgen_anon_1.numa_scan_seq.wrapping_sub(1);
                     }
                     let state = (*vma).numab_state;
-                    if (*mm).numa_scan_seq != 0
+                    if (*mm).__bindgen_anon_1.numa_scan_seq != 0
                         && (b::rust_fair_jiffies().wrapping_sub((*state).next_scan) as c_long) < 0
                     {
                         b::rust_fair_trace_skip_vma_numa(mm, vma, b::NUMAB_SKIP_SCAN_DELAY);
                         break 'next_vma;
                     }
-                    if (*mm).numa_scan_seq != 0
+                    if (*mm).__bindgen_anon_1.numa_scan_seq != 0
                         && b::rust_fair_jiffies().wrapping_sub((*state).pids_active_reset) as c_long > 0
                     {
                         (*state).pids_active_reset =
@@ -5433,8 +5436,8 @@ unsafe extern "C" fn task_numa_work(work: *mut b::callback_head) {
                         (*state).pids_active[0] = read_once!((*state).pids_active[1]);
                         (*state).pids_active[1] = 0;
                     }
-                    if (*state).prev_scan_seq == (*mm).numa_scan_seq {
-                        (*mm).numa_scan_offset = (*vma).vm_end;
+                    if (*state).prev_scan_seq == (*mm).__bindgen_anon_1.numa_scan_seq {
+                        (*mm).__bindgen_anon_1.numa_scan_offset = (*vma).__bindgen_anon_1.__bindgen_anon_1.vm_end;
                         b::rust_fair_trace_skip_vma_numa(mm, vma, b::NUMAB_SKIP_SEQ_COMPLETED);
                         break 'next_vma;
                     }
@@ -5444,13 +5447,13 @@ unsafe extern "C" fn task_numa_work(work: *mut b::callback_head) {
                         break 'next_vma;
                     }
                     loop {
-                        start = max(start, (*vma).vm_start);
+                        start = max(start, (*vma).__bindgen_anon_1.__bindgen_anon_1.vm_start);
                         let candidate =
                             start.wrapping_add(pages.wrapping_shl(b::PAGE_SHIFT) as c_ulong);
                         let huge_mask = b::RUST_FAIR_HPAGE_SIZE - 1;
                         let end = min(
                             candidate.wrapping_add(huge_mask) & !huge_mask,
-                            (*vma).vm_end,
+                            (*vma).__bindgen_anon_1.__bindgen_anon_1.vm_end,
                         );
                         let updates = b::change_prot_numa(vma, start, end);
                         let scanned = end.wrapping_sub(start) >> b::PAGE_SHIFT;
@@ -5463,13 +5466,13 @@ unsafe extern "C" fn task_numa_work(work: *mut b::callback_head) {
                             break 'retry;
                         }
                         b::rust_fair_cond_resched();
-                        if end == (*vma).vm_end {
+                        if end == (*vma).__bindgen_anon_1.__bindgen_anon_1.vm_end {
                             break;
                         }
                     }
-                    (*state).prev_scan_seq = (*mm).numa_scan_seq;
+                    (*state).prev_scan_seq = (*mm).__bindgen_anon_1.numa_scan_seq;
                     if forced {
-                        break;
+                        break 'scan;
                     }
                 }
                 vma = b::rust_fair_vma_next(addr_of_mut!(iterator));
@@ -5481,7 +5484,7 @@ unsafe extern "C" fn task_numa_work(work: *mut b::callback_head) {
             break;
         }
         if !vma.is_null() {
-            (*mm).numa_scan_offset = start;
+            (*mm).__bindgen_anon_1.numa_scan_offset = start;
         } else {
             reset_ptenuma_scan(p);
         }
@@ -5501,16 +5504,16 @@ pub unsafe extern "C" fn init_numa_balancing(clone_flags: u64, p: *mut b::task_s
         let mm = (*p).mm;
         let mut users: c_int = 0;
         if !mm.is_null() {
-            users = b::rust_fair_atomic_read(addr_of!((*mm).mm_users));
+            users = b::rust_fair_atomic_read(addr_of!((*mm).__bindgen_anon_1.mm_users));
             if users == 1 {
-                (*mm).numa_next_scan = b::rust_fair_jiffies().wrapping_add(
+                (*mm).__bindgen_anon_1.numa_next_scan = b::rust_fair_jiffies().wrapping_add(
                     b::rust_fair_msecs_to_jiffies(sysctl_numa_balancing_scan_delay),
                 );
-                (*mm).numa_scan_seq = 0;
+                (*mm).__bindgen_anon_1.numa_scan_seq = 0;
             }
         }
         (*p).node_stamp = 0;
-        (*p).numa_scan_seq = if mm.is_null() { 0 } else { (*mm).numa_scan_seq };
+        (*p).numa_scan_seq = if mm.is_null() { 0 } else { (*mm).__bindgen_anon_1.numa_scan_seq };
         (*p).numa_scan_period = sysctl_numa_balancing_scan_delay;
         (*p).numa_migrate_retry = 0;
         (*p).numa_work.next = addr_of_mut!((*p).numa_work);
@@ -5558,7 +5561,7 @@ unsafe fn task_tick_numa(_rq: *mut b::rq, current: *mut b::task_struct) {
                 (*current).numa_scan_period = task_scan_start(current);
             }
             (*current).node_stamp = (*current).node_stamp.wrapping_add(period);
-            if b::rust_fair_jiffies().wrapping_sub((*(*current).mm).numa_next_scan) as c_long >= 0 {
+            if b::rust_fair_jiffies().wrapping_sub((*(*current).mm).__bindgen_anon_1.numa_next_scan) as c_long >= 0 {
                 b::task_work_add(current, work, b::TWA_RESUME);
             }
         }

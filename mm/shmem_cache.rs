@@ -69,7 +69,7 @@ pub unsafe extern "C" fn shmem_add_to_page_cache(
     folio_ref_add(folio, nr as _);
     (*rust_shmem_folio_mapping_ptr(folio)) = mapping;
     (*rust_shmem_folio_index_ptr(folio)) = index;
-    gfp &= GFP_RECLAIM_MASK as gfp_t;
+    gfp &= RUST_SHMEM_GFP_RECLAIM_MASK as gfp_t;
     folio_throttle_swaprate(folio, gfp);
     let swap = radix_to_swp_entry(expected);
     loop {
@@ -82,13 +82,13 @@ pub unsafe extern "C" fn shmem_add_to_page_cache(
                     break;
                 }
                 if expected.is_null() || entry != swp_to_radix_entry(iter) {
-                    xas_set_err(xas, -(RUST_SHMEM_EEXIST as c_int));
+                    xas_set_err(xas, -(RUST_SHMEM_EEXIST as c_long));
                     break 'insert;
                 }
-                iter.val = iter.val.wrapping_add(1 << xas_get_order(xas));
+                iter.val = iter.val.wrapping_add(order_nr(xas_get_order(xas)));
             }
             if !expected.is_null() && iter.val.wrapping_sub(nr) != swap.val {
-                xas_set_err(xas, -(RUST_SHMEM_EEXIST as c_int));
+                xas_set_err(xas, -(RUST_SHMEM_EEXIST as c_long));
                 break 'insert;
             }
             xas_store(xas, folio.cast());
@@ -111,12 +111,12 @@ pub unsafe extern "C" fn shmem_add_to_page_cache(
     err
 }
 unsafe fn shmem_delete_from_page_cache(folio: *mut folio, radswap: *mut c_void) {
-    let mapping = (*rust_shmem_folio_mapping_ptr(folio));
+    let mapping = *rust_shmem_folio_mapping_ptr(folio);
     let nr = folio_nr_pages(folio) as c_long;
     rust_shmem_xa_lock_irq(addr_of_mut!((*mapping).i_pages));
     let error = shmem_replace_entry(
         mapping,
-        (*rust_shmem_folio_index_ptr(folio)),
+        *rust_shmem_folio_index_ptr(folio),
         folio.cast(),
         radswap,
     );
@@ -139,7 +139,7 @@ unsafe fn shmem_free_swap(
     let mut nr: c_uint = 0;
     rust_shmem_xas_lock_irq(xas);
     if xas_load(xas) == radswap {
-        nr = 1 << xas_get_order(xas);
+        nr = order_nr(xas_get_order(xas)) as c_uint;
         let base = round_down((*xas).xa_index, nr as c_ulong);
         if base < index || base.wrapping_add(nr as c_ulong).wrapping_sub(1) > end {
             nr = 0;
@@ -149,7 +149,7 @@ unsafe fn shmem_free_swap(
     }
     rust_shmem_xas_unlock_irq(xas);
     if nr != 0 {
-        swap_put_entries_direct(radix_to_swp_entry(radswap), nr);
+        swap_put_entries_direct(radix_to_swp_entry(radswap), nr as c_int);
     }
     nr as c_long
 }
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn shmem_partial_swap_usage(
     while !entry.is_null() {
         if !xas_retry(xas, entry) {
             if xa_is_value(entry) {
-                swapped = swapped.wrapping_add(1 << xas_get_order(xas));
+                swapped = swapped.wrapping_add(order_nr(xas_get_order(xas)));
             }
             if (*xas).xa_index == max {
                 break;
@@ -216,7 +216,7 @@ pub unsafe extern "C" fn shmem_unlock_mapping(mapping: *mut address_space) {
     }
 }
 unsafe fn shmem_get_partial_folio(inode: *mut inode, index: Pgoff) -> *mut folio {
-    let mut folio = filemap_get_entry((*inode).i_mapping, index);
+    let mut folio = filemap_get_entry((*inode).i_mapping, index).cast::<folio>();
     if folio.is_null() {
         return folio;
     }

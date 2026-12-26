@@ -255,7 +255,7 @@ unsafe fn kthread_affine_node() {
 
 // C callback adapter preserves kernel_thread's native function-pointer ABI/CFI.
 #[no_mangle]
-pub unsafe extern "C" fn lupos_kthread_thread(arg: *mut c_void) -> c_int {
+pub unsafe extern "C" fn lupos_kthread_thread(arg: *mut c_void) -> ! {
     let create: *mut kthread_create_info = arg.cast();
     let threadfn = (*create).threadfn;
     let data = (*create).data;

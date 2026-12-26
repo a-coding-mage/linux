@@ -119,7 +119,7 @@ pub static mut init_pid_ns: pid_namespace = {
         init_pid_ns
             .ns
             .__bindgen_anon_2
-            .tree
+            .rust_ns_tree
             .ns_unified_node
             .ns_list_entry
     );
@@ -127,7 +127,7 @@ pub static mut init_pid_ns: pid_namespace = {
         init_pid_ns
             .ns
             .__bindgen_anon_2
-            .tree
+            .rust_ns_tree
             .ns_tree_node
             .ns_list_entry
     );
@@ -135,7 +135,7 @@ pub static mut init_pid_ns: pid_namespace = {
         init_pid_ns
             .ns
             .__bindgen_anon_2
-            .tree
+            .rust_ns_tree
             .ns_owner_node
             .ns_list_entry
     );
@@ -143,11 +143,11 @@ pub static mut init_pid_ns: pid_namespace = {
         init_pid_ns
             .ns
             .__bindgen_anon_2
-            .tree
+            .rust_ns_tree
             .ns_owner_root
             .ns_list_head
     );
-    ns.ns.__bindgen_anon_2.tree = tree;
+    ns.ns.__bindgen_anon_2.rust_ns_tree = tree;
     // IDR_INIT(init_pid_ns.idr) -> XARRAY_INIT uses this exact name, without
     // inserting idr_rt into the stringified lockdep name.
     ns.idr.idr_rt.xa_lock = pid_spin_lock!("init_pid_ns.idr.xa_lock");

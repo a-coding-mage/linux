@@ -27,7 +27,8 @@ static const size_t RUST_EXIT_SPIN_LOCK_ALIGN = __alignof__(spinlock_t);
 #ifndef CONFIG_PREEMPT_RT
 static const size_t RUST_EXIT_SPIN_RAW_OFFSET = offsetof(spinlock_t, rlock);
 #endif
-static const unsigned long RUST_EXIT_SPIN_OWNER = (unsigned long)SPINLOCK_OWNER_INIT;
+/* A long: bindgen cannot emit an unsigned value above S64_MAX as a constant. */
+static const long RUST_EXIT_SPIN_OWNER = (long)SPINLOCK_OWNER_INIT;
 static const unsigned int RUST_EXIT_SPIN_OWNER_CPU = -1;
 static const unsigned int RUST_EXIT_LD_WAIT_SPIN = LD_WAIT_SPIN;
 static const unsigned int RUST_EXIT_LD_WAIT_CONFIG = LD_WAIT_CONFIG;

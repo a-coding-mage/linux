@@ -6,7 +6,7 @@
 //!
 //! Source-only continuation against the pinned native scheduler implementation;
 //! native headers remain authoritative and admission is deliberately blocked.
-#![no_std]
+#![allow(unreachable_pub)]
 compile_error!("SOURCE ONLY HOLD: scheduler topology is not admitted");
 use kernel::bindings::sched_topology_native::*;
 use kernel::ffi::{c_char, c_int, c_uint, c_ulong};
@@ -24,6 +24,7 @@ const SD_ASYM_CPUCAPACITY_FULL: c_int = kernel::bindings::sched_topology_native:
 const SD_SHARE_CPUCAPACITY: c_int = kernel::bindings::sched_topology_native::SD_SHARE_CPUCAPACITY as c_int;
 const SD_CLUSTER: c_int = kernel::bindings::sched_topology_native::SD_CLUSTER as c_int;
 const SD_SHARE_LLC: c_int = kernel::bindings::sched_topology_native::SD_SHARE_LLC as c_int;
+#[cfg(CONFIG_NUMA)]
 const SD_SERIALIZE: c_int = kernel::bindings::sched_topology_native::SD_SERIALIZE as c_int;
 const SD_ASYM_PACKING: c_int = kernel::bindings::sched_topology_native::SD_ASYM_PACKING as c_int;
 const SD_PREFER_SIBLING: c_int = kernel::bindings::sched_topology_native::SD_PREFER_SIBLING as c_int;

@@ -175,9 +175,9 @@ const _: () = {
     assert!(core::mem::align_of::<ns_tree>() == RUST_EXIT_ALIGN_ns_tree as usize);
     assert!(size_of::<ns_common>() == RUST_EXIT_SIZE_ns_common as usize);
     assert!(core::mem::align_of::<ns_common>() == RUST_EXIT_ALIGN_ns_common as usize);
-    assert!(offset_of!(ns_common, __bindgen_anon_2.tree.ns_id) == RUST_EXIT_OFFSET_ns_common_ns_id as usize);
-    assert!(offset_of!(ns_common, __bindgen_anon_2.tree.__ns_ref_active) == RUST_EXIT_OFFSET_ns_common_active as usize);
-    assert!(offset_of!(ns_common, __bindgen_anon_2.tree.ns_owner_root) == RUST_EXIT_OFFSET_ns_common_owner_root as usize);
+    assert!(offset_of!(ns_common, __bindgen_anon_2.rust_ns_tree.ns_id) == RUST_EXIT_OFFSET_ns_common_ns_id as usize);
+    assert!(offset_of!(ns_common, __bindgen_anon_2.rust_ns_tree.__ns_ref_active) == RUST_EXIT_OFFSET_ns_common_active as usize);
+    assert!(offset_of!(ns_common, __bindgen_anon_2.rust_ns_tree.ns_owner_root) == RUST_EXIT_OFFSET_ns_common_owner_root as usize);
     // Dropping flexible-DST generation must not change the native opaque view.
     assert!(size_of::<mm_struct>() == RUST_EXIT_SIZE_mm_struct as usize);
     assert!(core::mem::align_of::<mm_struct>() == RUST_EXIT_ALIGN_mm_struct as usize);

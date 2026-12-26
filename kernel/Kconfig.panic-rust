@@ -4,6 +4,8 @@ config RUST_PANIC
 	depends on RUST && X86_64 && PRINTK
 	depends on RUSTC_VERSION = 108501
 	depends on !CFI && !PRINTK_INDEX
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !(KASAN || KCSAN)
 	default y
 	help
 	  Build the panic/warning/oops/taint bodies and owned state from Rust

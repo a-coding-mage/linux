@@ -14,7 +14,9 @@
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr::addr_of;
-use kernel::bindings::{exception_table_entry, module};
+use kernel::bindings::exception_table_entry;
+#[cfg(CONFIG_MODULES)]
+use kernel::bindings::module;
 use kernel::ffi::{c_int, c_ulong};
 
 type CmpFn = unsafe extern "C" fn(*const c_void, *const c_void) -> c_int;
@@ -25,6 +27,7 @@ type SwapFn = unsafe extern "C" fn(*mut c_void, *mut c_void, c_int);
 extern "C" {
     fn sort(base: *mut c_void, num: usize, size: usize, cmp_func: Option<CmpFn>, swap_func: Option<SwapFn>);
     fn bsearch(key: *const c_void, base: *const c_void, num: usize, size: usize, cmp: Option<CmpFn>) -> *mut c_void;
+    #[cfg(CONFIG_MODULES)]
     fn lupos_extable_within_module_init(addr: c_ulong, m: *const module) -> bool;
 }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+//! stop-task scheduling class callbacks, translated from kernel/sched/stop_task.c.
 /*
  * stop-task scheduling class.
  *
@@ -9,7 +10,6 @@
  */
 // Continued from 126a30fae3bba11420ec2fcbde51a0a01bab1b5b; source-only.
 // Native DEFINE_SCHED_CLASS(stop) owns the class layout, const storage and section.
-#![no_std]
 
 #[cfg(CONFIG_RUST_SCHED_STOP_TASK)]
 compile_error!("SOURCE ONLY HOLD: scheduler stop-task owner is not admitted");
@@ -22,7 +22,7 @@ use kernel::ffi::c_int;
 #[export_name = "lupos_stop_task_select_task_rq"]
 unsafe extern "C" fn select_task_rq_stop(p: *mut task_struct, _cpu: c_int, _flags: c_int) -> c_int {
     // SAFETY: The stop task is live and pinned to its native CPU.
-    unsafe { lupos_stop_task_cpu(p) } /* stop tasks never migrate */
+    unsafe { lupos_stop_task_task_cpu(p) } /* stop tasks never migrate */
 }
 
 #[export_name = "lupos_stop_task_balance"]

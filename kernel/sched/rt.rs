@@ -8,7 +8,6 @@
 //! Caller contracts below describe the required native lifetime and locking
 //! conditions. They do not qualify generated layouts, instrumentation, unlocked
 //! accesses or cross-language memory-model behavior. Build admission stays closed.
-#![no_std]
 #[cfg(any(CONFIG_RT_GROUP_SCHED, CONFIG_UCLAMP_TASK, CONFIG_POSIX_TIMERS))]
 use core::cmp::min;
 #[cfg(CONFIG_RT_GROUP_SCHED)]
@@ -34,14 +33,23 @@ macro_rules! container_of {
 /// The mask must remain readable for native cpumask operations throughout the
 /// iteration. The caller must satisfy the supplied callback's lifetime and locking
 /// requirements for every visited CPU.
-unsafe fn each_cpu(mask: *const b::cpumask, mut f: impl FnMut(c_int)) {
+unsafe fn each_cpu(mask: *const b::cpumask, f: impl FnMut(c_int)) {
+    // SAFETY: The caller must supply the native object lifetimes and
+    // synchronization described in this function's safety contract.
+    unsafe { each_cpu_of(|| mask, f) }
+}
+/// Visits CPUs like for_each_cpu(), which evaluates its mask argument on every step.
+///
+/// # Safety
+/// As for each_cpu(), for every mask the expression yields.
+unsafe fn each_cpu_of(mask: impl Fn() -> *const b::cpumask, mut f: impl FnMut(c_int)) {
     // SAFETY: The caller must supply the native object lifetimes and
     // synchronization described in this function's safety contract.
     unsafe {
-        let mut cpu = b::rust_rt_cpumask_first(mask) as c_int;
-        while (cpu as c_uint) < b::rust_rt_nr_cpu_ids() {
+        let mut cpu = b::rust_rt_cpumask_first(mask()) as c_int;
+        while (cpu as c_uint) < b::rust_rt_cpumask_iteration_limit() {
             f(cpu);
-            cpu = b::rust_rt_cpumask_next(cpu, mask) as c_int;
+            cpu = b::rust_rt_cpumask_next(cpu, mask()) as c_int;
         }
     }
 }

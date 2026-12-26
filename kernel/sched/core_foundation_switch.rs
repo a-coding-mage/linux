@@ -177,7 +177,7 @@ unsafe fn finish_task_switch(prev: *mut task_struct) -> *mut rq {
         let mm = (*rq).prev_mm;
         let count = lupos_core_preempt_count();
         if lupos_core_warn_switch_preempt(count != 2 * LUPOS_CORE_PREEMPT_DISABLE_OFFSET, count) {
-            lupos_core_preempt_count_set(LUPOS_CORE_FORK_PREEMPT_COUNT);
+            lupos_core_preempt_count_set(LUPOS_CORE_FORK_PREEMPT_COUNT as c_ulong);
         }
         (*rq).prev_mm = null_mut();
         let prev_state = lupos_core_read_once_uint(addr_of!((*prev).__state));

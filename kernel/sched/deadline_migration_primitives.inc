@@ -42,6 +42,9 @@ DL_LEAF(bool, is_migration_disabled, (struct task_struct *p), { return is_migrat
 DL_LEAF(void, move_queued_task_locked, (struct rq *src, struct rq *dst, struct task_struct *p), { move_queued_task_locked(src, dst, p); })
 DL_LEAF(struct task_struct *, get_push_task, (struct rq *r), { return get_push_task(r); })
 DL_LEAF(u64, long_max, (void), { return LONG_MAX; })
+/* Inline functions without CONFIG_SMP. */
+DL_LEAF(void, set_task_cpu, (struct task_struct *p, unsigned int cpu), { set_task_cpu(p, cpu); })
+DL_LEAF(void, stop_one_cpu_nowait, (unsigned int cpu, cpu_stop_fn_t fn, void *arg, struct cpu_stop_work *work), { stop_one_cpu_nowait(cpu, fn, arg, work); })
 DL_LEAF(void, preempt_disable, (void), { preempt_disable(); })
 DL_LEAF(void, preempt_enable, (void), { preempt_enable(); })
 DL_LEAF(void, raw_spin_rq_unlock, (struct rq *r), { raw_spin_rq_unlock(r); })

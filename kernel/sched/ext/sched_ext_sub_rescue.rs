@@ -7,6 +7,16 @@ static mut scx_rescue_sat_delta_ns: i64 = 0;
 static mut scx_rescue_decay_halflife: c_ulong = 0;
 static mut scx_rescue_overload_after: c_ulong = 0;
 
+/// div_s64() without Rust's zero and overflow checks; C has no such paths.
+///
+/// # Safety
+/// divisor is not zero, and not -1 for i64::MIN. scx_rescue_bw_1024 is at least
+/// one while the root has rescue enabled.
+unsafe fn div_s64(dividend: i64, divisor: i32) -> i64 {
+    // SAFETY: None is returned only for a zero divisor or for i64::MIN / -1.
+    unsafe { dividend.checked_div(divisor as i64).unwrap_unchecked() }
+}
+
 unsafe fn scx_rescue_slice_remaining(rq: *mut rq) -> i64 {
     // SAFETY: Caller holds rq lock with a live admitted rescuee. Runtime counters
     // use native u64 wrap semantics before interpreting the elapsed signed delta.
@@ -22,7 +32,9 @@ unsafe fn scx_rescue_decay_avg(pcpu: *mut scx_sched_pcpu) -> u64 {
     // latched halflife. Whole-halflife timestamp advancement matches sub.c.
     unsafe {
         let half = scx_rescue_decay_halflife;
-        let n = lupos_scx_sub_jiffies64().wrapping_sub((*pcpu).rescue_avg_at) / half as u64;
+        // div_u64() takes a u32 divisor.
+        let n = lupos_scx_sub_jiffies64().wrapping_sub((*pcpu).rescue_avg_at)
+            / core::num::NonZeroU64::new_unchecked(half as u32 as u64);
         if n != 0 {
             (*pcpu).rescue_avg = if n < 64 { (*pcpu).rescue_avg >> n } else { 0 };
             (*pcpu).rescue_avg_at = (*pcpu).rescue_avg_at.wrapping_add(n.wrapping_mul(half as u64));
@@ -41,9 +53,9 @@ pub unsafe extern "C" fn scx_rescue_charge(rq: *mut rq, delta_exec: i64) {
     // SAFETY: Rq protection pins its current task, scheduler and per-CPU state.
     unsafe {
         lupos_scx_sub_assert_rescue_charge_rq(rq);
-        let delta = delta_exec.min(scx_rescue_quantum_ns + LUPOS_SCX_SUB_TICK_NSEC as i64);
+        let delta = delta_exec.min(scx_rescue_quantum_ns.wrapping_add(LUPOS_SCX_SUB_TICK_NSEC as i64));
         (*rq).scx.rescue.budget = (*rq).scx.rescue.budget.wrapping_sub(delta);
-        let sch = lupos_scx_sub_task_sched((*rq).curr);
+        let sch = lupos_scx_sub_task_sched(lupos_scx_core_rq_curr(rq));
         let pcpu = lupos_scx_sub_pcpu(sch, lupos_scx_sub_cpu(rq));
         (*pcpu).rescue_avg = scx_rescue_decay_avg(pcpu).wrapping_add(delta as u64);
         if scx_rescue_slice_remaining(rq) == 0 {
@@ -94,7 +106,7 @@ unsafe fn scx_rescue_accrue(rq: *mut rq) {
     unsafe {
         let active = !(*rq).scx.rescue.curr.is_null()
             || !lupos_scx_sub_list_empty(ptr::addr_of!((*rq).scx.rescue.dsq.list));
-        let cap = if active { 3 * scx_rescue_quantum_ns } else { scx_rescue_quantum_ns };
+        let cap = if active { scx_rescue_quantum_ns.wrapping_mul(3) } else { scx_rescue_quantum_ns };
         lupos_scx_sub_assert_rescue_accrue_rq(rq);
         let now = __scx_bpf_now(rq);
         let delta = now.wrapping_sub((*rq).scx.rescue.clock) as i64;
@@ -114,7 +126,7 @@ unsafe fn scx_rescue_next_slice(rq: *mut rq) -> i64 {
         let minimum = (SCX_RESCUE_MIN_SLICE_US as i64 * LUPOS_SCX_SUB_NSEC_PER_USEC as i64)
             .max(LUPOS_SCX_SUB_TICK_NSEC as i64);
         let depth = (*rq).scx.rescue.dsq.nr.max(1);
-        (scx_rescue_quantum_ns / depth as i64).max(minimum).min(scx_rescue_quantum_ns)
+        div_s64(scx_rescue_quantum_ns, depth as i32).max(minimum).min(scx_rescue_quantum_ns)
     }
 }
 
@@ -129,7 +141,7 @@ unsafe fn scx_rescue_timer_arm(rq: *mut rq) {
         }
         if (*rq).scx.rescue.curr.is_null() && (*rq).scx.rescue.budget < scx_rescue_quantum_ns {
             let deficit = scx_rescue_quantum_ns.wrapping_sub((*rq).scx.rescue.budget);
-            delay = delay.max((deficit << LUPOS_SCX_SUB_CAPACITY_SHIFT) / scx_rescue_bw_1024 as i64);
+            delay = delay.max(div_s64(deficit << LUPOS_SCX_SUB_CAPACITY_SHIFT, scx_rescue_bw_1024));
         }
         (*timer).expires = lupos_scx_sub_jiffies()
             .wrapping_add(lupos_scx_sub_nsecs_jiffies(delay as u64)).wrapping_add(1);
@@ -172,7 +184,7 @@ unsafe fn scx_rescue_check_overload(rq: *mut rq) {
     // scheduler list entries; per-CPU averages are owned by this rq's CPU.
     unsafe {
         lupos_scx_sub_assert_rescue_overload_rq(rq);
-        let p = lupos_scx_sub_dsq_first(ptr::addr_of!((*rq).scx.rescue.dsq));
+        let p = lupos_scx_sub_dsq_first(ptr::addr_of_mut!((*rq).scx.rescue.dsq));
         if p.is_null() || lupos_scx_sub_time_before(lupos_scx_sub_jiffies(),
             (*p).scx.rescue_at.wrapping_add(scx_rescue_overload_after))
         {
@@ -232,7 +244,7 @@ pub unsafe extern "C" fn scx_rescue_timerfn(rq: *mut rq) {
                     lupos_scx_sub_resched(rq);
                 }
             }
-        } else if !(*p).scx.dsq.is_null() && (*rq).scx.rescue.budget > 2 * scx_rescue_quantum_ns {
+        } else if !(*p).scx.dsq.is_null() && (*rq).scx.rescue.budget > scx_rescue_quantum_ns.wrapping_mul(2) {
             lupos_scx_sub_set_slice(p, scx_rescue_slice_remaining(rq) as u64);
             scx_shared_flags_or(ptr::addr_of_mut!((*p).scx), SCX_TASK_PROTECTED);
             let dsq = ptr::addr_of_mut!((*rq).scx.local_dsq);
@@ -311,13 +323,19 @@ pub unsafe extern "C" fn scx_rescue_set_knobs(sch: *mut scx_sched) {
             scx_rescue_bw_1024 = 0;
             return;
         }
-        scx_rescue_bw_1024 = (bw as i32 * LUPOS_SCX_SUB_CAPACITY_SCALE as i32) / 1000;
-        scx_rescue_quantum_ns = (quantum as i64 * LUPOS_SCX_SUB_NSEC_PER_USEC as i64)
+        // SCHED_CAPACITY_SCALE is a long, so the product is taken in 64 bits.
+        scx_rescue_bw_1024 =
+            ((bw as i32 as i64).wrapping_mul(LUPOS_SCX_SUB_CAPACITY_SCALE as i64) / 1000) as i32;
+        scx_rescue_quantum_ns = (quantum as i64).wrapping_mul(LUPOS_SCX_SUB_NSEC_PER_USEC as i64)
             .max(LUPOS_SCX_SUB_TICK_NSEC as i64);
-        scx_rescue_sat_delta_ns = ((4 * scx_rescue_quantum_ns + LUPOS_SCX_SUB_TICK_NSEC as i64)
-            << LUPOS_SCX_SUB_CAPACITY_SHIFT) / scx_rescue_bw_1024 as i64;
-        let period = (scx_rescue_quantum_ns << LUPOS_SCX_SUB_CAPACITY_SHIFT) / scx_rescue_bw_1024 as i64;
-        scx_rescue_overload_after = lupos_scx_sub_nsecs_jiffies(SCX_RESCUE_OVERLOAD_MULT as u64 * period as u64)
+        scx_rescue_sat_delta_ns = div_s64(
+            scx_rescue_quantum_ns.wrapping_mul(4).wrapping_add(LUPOS_SCX_SUB_TICK_NSEC as i64)
+                << LUPOS_SCX_SUB_CAPACITY_SHIFT,
+            scx_rescue_bw_1024,
+        );
+        let period = div_s64(scx_rescue_quantum_ns << LUPOS_SCX_SUB_CAPACITY_SHIFT, scx_rescue_bw_1024);
+        scx_rescue_overload_after = lupos_scx_sub_nsecs_jiffies(
+            (SCX_RESCUE_OVERLOAD_MULT as i64).wrapping_mul(period) as u64)
             .max(lupos_scx_sub_msecs_jiffies(SCX_RESCUE_MIN_OVERLOAD_MS))
             .min(lupos_scx_sub_msecs_jiffies(SCX_RESCUE_MAX_OVERLOAD_MS));
         scx_rescue_decay_halflife = scx_rescue_overload_after / 4;

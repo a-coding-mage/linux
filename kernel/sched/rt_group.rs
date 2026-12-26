@@ -182,7 +182,7 @@ pub unsafe extern "C" fn alloc_rt_sched_group(_tg: *mut b::task_group, _parent: 
         init_rt_bandwidth(addr_of_mut!((*_tg).rt_bandwidth), b::rust_rt_ktime_to_ns(b::rust_rt_global_period() as b::ktime_t) as u64, 0);
         let mask = b::rust_rt_cpu_possible_mask();
         let mut i = b::rust_rt_cpumask_first(mask) as c_int;
-        while (i as c_uint) < b::rust_rt_nr_cpu_ids() {
+        while (i as c_uint) < b::rust_rt_cpumask_iteration_limit() {
             let rt_rq = b::rust_rt_alloc_rq_node(b::rust_rt_cpu_to_node(i));
             if rt_rq.is_null() { return 0; }
             let rt_se = b::rust_rt_alloc_se_node(b::rust_rt_cpu_to_node(i));
@@ -370,7 +370,7 @@ unsafe fn do_balance_runtime(rt_rq: *mut b::rt_rq) {
         b::rust_rt_raw_spin_lock(addr_of_mut!((*rt_b).rt_runtime_lock));
         let rt_period = b::rust_rt_ktime_to_ns((*rt_b).rt_period) as u64;
         let mut i = b::rust_rt_cpumask_first(span) as c_int;
-        while (i as c_uint) < b::rust_rt_nr_cpu_ids() {
+        while (i as c_uint) < b::rust_rt_cpumask_iteration_limit() {
             let iter = sched_rt_period_rt_rq(rt_b, i);
             if iter == rt_rq {
                 i = b::rust_rt_cpumask_next(i, span) as c_int;
@@ -420,7 +420,7 @@ unsafe fn __disable_runtime(_rq: *mut b::rq) {
                 let mut want = (*rt_b).rt_runtime.wrapping_sub((*rr).rt_runtime) as i64;
                 let span = b::rust_rt_rd_span(rd);
                 let mut i = b::rust_rt_cpumask_first(span) as c_int;
-                while (i as c_uint) < b::rust_rt_nr_cpu_ids() {
+                while (i as c_uint) < b::rust_rt_cpumask_iteration_limit() {
                     let iter = sched_rt_period_rt_rq(rt_b, i);
                     if iter == rr || (*iter).rt_runtime == b::RUST_RT_RUNTIME_INF as u64 {
                         i = b::rust_rt_cpumask_next(i, span) as c_int;

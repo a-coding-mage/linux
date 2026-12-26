@@ -522,23 +522,25 @@ pub unsafe extern "C" fn filemap_page_mkwrite(vmf: *mut vm_fault) -> vm_fault_t 
     sb_end_pagefault(inode_superblock(mapping_host(mapping)));
     ret
 }
+#[repr(transparent)]
+pub struct GenericFileVmOps(vm_operations_struct);
 // Immutable callbacks and zero native fields: safe to share read-only.
-unsafe impl Sync for vm_operations_struct {}
+unsafe impl Sync for GenericFileVmOps {}
 #[no_mangle]
-pub static generic_file_vm_ops: vm_operations_struct = unsafe {
-    let mut ops: vm_operations_struct = zeroed();
+pub static generic_file_vm_ops: GenericFileVmOps = GenericFileVmOps({
+    let mut ops: vm_operations_struct = unsafe { zeroed() };
     ops.fault = Some(filemap_fault);
     ops.map_pages = Some(filemap_map_pages);
     ops.page_mkwrite = Some(filemap_page_mkwrite);
     ops
-};
+});
 #[no_mangle]
 pub unsafe extern "C" fn generic_file_mmap(file: *mut file, vma: *mut vm_area_struct) -> c_int {
     if (*mapping_aops(file_mapping(file))).read_folio.is_none() {
         return -(ENOEXEC as c_int);
     }
     file_accessed(file);
-    vma_set_vm_ops(vma, addr_of!(generic_file_vm_ops));
+    vma_set_vm_ops(vma, addr_of!(generic_file_vm_ops.0));
     0
 }
 #[no_mangle]
@@ -548,7 +550,7 @@ pub unsafe extern "C" fn generic_file_mmap_prepare(desc: *mut vm_area_desc) -> c
         return -(ENOEXEC as c_int);
     }
     file_accessed(file);
-    (*desc).vm_ops = addr_of!(generic_file_vm_ops);
+    (*desc).vm_ops = addr_of!(generic_file_vm_ops.0);
     0
 }
 #[no_mangle]

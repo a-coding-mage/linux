@@ -175,7 +175,11 @@ PA_LATE(void, vm_events_fold_cpu, (int cpu), { vm_events_fold_cpu(cpu); })
 PA_LATE(void, cpu_vm_stats_fold, (int cpu), { cpu_vm_stats_fold(cpu); })
 PA_LATE(int __init, cpuhp_setup, (int (*online)(unsigned int), int (*dead)(unsigned int)), { return cpuhp_setup_state_nocalls(CPUHP_PAGE_ALLOC, "mm/page_alloc:pcp", online, dead); })
 PA_LATE(void, khugepaged_min_free_kbytes_update, (void), { khugepaged_min_free_kbytes_update(); })
+#ifdef CONFIG_SYSCTL
 PA_LATE(void __init, register_sysctl, (const struct ctl_table *table, size_t count), { __register_sysctl_init("vm", table, "page_alloc_sysctl_table", count); })
+#else
+PA_LATE(void __init, register_sysctl, (const struct ctl_table *table, size_t count), { })
+#endif
 PA_LATE(struct list_head *, page_lru, (struct page *p), { return &p->lru; })
 PA_LATE(struct page *, lru_page, (struct list_head *p), { return list_entry(p, struct page, lru); })
 PA_LATE(void, list_del, (struct list_head *list), { list_del(list); })
@@ -184,6 +188,7 @@ PA_LATE(int, get_pageblock_migratetype, (struct page *p), { return get_pageblock
 PA_LATE(int, get_pfnblock_migratetype, (struct page *p, unsigned long pfn), { return get_pfnblock_migratetype(p, pfn); })
 #ifdef CONFIG_CONTIG_ALLOC
 PA_LATE(int, migrate_pages, (struct list_head *list, struct migration_target_control *mtc, enum migrate_mode mode), { return migrate_pages(list, alloc_migration_target, NULL, (unsigned long)mtc, mode, MR_CONTIG_RANGE, NULL); })
+PA_LATE(void, lru_cache_enable, (void), { lru_cache_enable(); })
 PA_LATE(int, replace_free_hugepage_folios, (unsigned long start, unsigned long end), { return replace_free_hugepage_folios(start, end); })
 #endif
 #ifdef CONFIG_MEMORY_FAILURE

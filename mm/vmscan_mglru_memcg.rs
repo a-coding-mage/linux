@@ -198,7 +198,7 @@ pub unsafe extern "C" fn lru_gen_reparent_memcg(
     let p = get_lruvec(parent, nid);
     let pgdat = node_data(nid);
     for zone in 0..MAX_NR_ZONES as usize {
-        if !managed_zone((*pgdat).node_zones.as_ptr().add(zone)) {
+        if !managed_zone((*pgdat).node_zones.as_mut_ptr().add(zone)) {
             continue;
         }
         for typ in 0..ANON_AND_FILE as usize {
@@ -207,7 +207,7 @@ pub unsafe extern "C" fn lru_gen_reparent_memcg(
     }
     for lru in 0..NR_LRU_LISTS as u32 {
         for zone in 0..MAX_NR_ZONES as usize {
-            if !managed_zone((*pgdat).node_zones.as_ptr().add(zone)) {
+            if !managed_zone((*pgdat).node_zones.as_mut_ptr().add(zone)) {
                 continue;
             }
             let size = mem_cgroup_get_zone_lru_size(c, lru as _, zone as _);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+//! Core-scheduling cookies and forced-idle accounting, translated from kernel/sched/core_sched.c.
 // Continued from 126a30fae3bba11420ec2fcbde51a0a01bab1b5b; source-only.
 // Native headers own every ABI layout, constant and synchronization primitive.
-#![no_std]
 #![cfg(CONFIG_SCHED_CORE)]
 
 #[cfg(CONFIG_RUST_SCHED_CORE_COOKIE)]

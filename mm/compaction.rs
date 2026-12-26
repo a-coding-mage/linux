@@ -41,6 +41,7 @@ macro_rules! count_compact_event {
     };
 }
 #[cfg(not(CONFIG_COMPACTION))]
+#[allow(unused_macros)]
 macro_rules! count_compact_event {
     ($item:expr) => {{}};
 }
@@ -51,6 +52,7 @@ macro_rules! count_compact_events {
     };
 }
 #[cfg(not(CONFIG_COMPACTION))]
+#[allow(unused_macros)]
 macro_rules! count_compact_events {
     ($item:expr, $delta:expr) => {{}};
 }

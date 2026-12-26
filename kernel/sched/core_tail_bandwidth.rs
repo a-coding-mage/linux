@@ -12,8 +12,8 @@ unsafe fn tg_set_cfs_bandwidth(
     // and are released on every return path.
     unsafe {
         let period = period_us.wrapping_mul(LUPOS_CORE_NSEC_PER_USEC as u64);
-        let quota = if quota_us == LUPOS_CORE_RUNTIME_INF {
-            LUPOS_CORE_RUNTIME_INF
+        let quota = if quota_us == RUNTIME_INF {
+            RUNTIME_INF
         } else {
             quota_us.wrapping_mul(LUPOS_CORE_NSEC_PER_USEC as u64)
         };
@@ -26,8 +26,8 @@ unsafe fn tg_set_cfs_bandwidth(
             if ret != 0 {
                 return ret;
             }
-            let enabled = quota != LUPOS_CORE_RUNTIME_INF;
-            let was_enabled = (*cfs_b).quota != LUPOS_CORE_RUNTIME_INF;
+            let enabled = quota != RUNTIME_INF;
+            let was_enabled = (*cfs_b).quota != RUNTIME_INF;
             if enabled && !was_enabled {
                 cfs_bandwidth_usage_inc();
             }
@@ -80,7 +80,7 @@ unsafe fn tg_get_cfs_quota(tg: *mut task_group) -> u64 {
     // quota conversion preserves the native unlimited sentinel.
     unsafe {
         let quota = (*tg).cfs_bandwidth.quota;
-        if quota == LUPOS_CORE_RUNTIME_INF {
+        if quota == RUNTIME_INF {
             quota
         } else {
             quota / LUPOS_CORE_NSEC_PER_USEC as u64
@@ -105,8 +105,8 @@ unsafe fn normalize_cfs_quota(tg: *mut task_group, d: *mut cfs_schedulable_data)
         } else {
             (tg_get_cfs_period(tg), tg_get_cfs_quota(tg))
         };
-        if quota == LUPOS_CORE_RUNTIME_INF || quota == u64::MAX {
-            return LUPOS_CORE_RUNTIME_INF;
+        if quota == RUNTIME_INF || quota == u64::MAX {
+            return RUNTIME_INF;
         }
         to_ratio(period, quota)
     }
@@ -120,19 +120,19 @@ unsafe extern "C" fn tg_cfs_schedulable_down(tg: *mut task_group, data: *mut c_v
         let cfs_b = addr_of_mut!((*tg).cfs_bandwidth);
         let mut quota: i64;
         if (*tg).parent.is_null() {
-            quota = LUPOS_CORE_RUNTIME_INF as i64;
+            quota = RUNTIME_INF as i64;
         } else {
             quota = normalize_cfs_quota(tg, d) as i64;
             let parent = (*(*tg).parent).cfs_bandwidth.hierarchical_quota as i64;
             if lupos_core_cpu_cgroup_on_dfl() {
-                if quota as u64 == LUPOS_CORE_RUNTIME_INF {
+                if quota as u64 == RUNTIME_INF {
                     quota = parent;
-                } else if parent as u64 != LUPOS_CORE_RUNTIME_INF {
+                } else if parent as u64 != RUNTIME_INF {
                     quota = quota.min(parent);
                 }
-            } else if quota as u64 == LUPOS_CORE_RUNTIME_INF {
+            } else if quota as u64 == RUNTIME_INF {
                 quota = parent;
-            } else if parent as u64 != LUPOS_CORE_RUNTIME_INF && quota > parent {
+            } else if parent as u64 != RUNTIME_INF && quota > parent {
                 return -(LUPOS_CORE_EINVAL as c_int);
             }
         }
@@ -150,7 +150,7 @@ unsafe fn __cfs_schedulable(tg: *mut task_group, period: u64, quota: u64) -> c_i
         (*data).tg = tg;
         (*data).period = period;
         (*data).quota = quota;
-        if quota != LUPOS_CORE_RUNTIME_INF {
+        if quota != RUNTIME_INF {
             (*data).period /= LUPOS_CORE_NSEC_PER_USEC as u64;
             (*data).quota /= LUPOS_CORE_NSEC_PER_USEC as u64;
         }
@@ -269,7 +269,7 @@ unsafe fn tg_set_bandwidth(tg: *mut task_group, period: u64, quota: u64, burst: 
             return -(LUPOS_CORE_EINVAL as c_int);
         }
         if period > max_usec
-            || (quota != LUPOS_CORE_RUNTIME_INF && quota > max_usec)
+            || (quota != RUNTIME_INF && quota > max_usec)
             || burst > max_usec
         {
             return -(LUPOS_CORE_EINVAL as c_int);
@@ -280,10 +280,10 @@ unsafe fn tg_set_bandwidth(tg: *mut task_group, period: u64, quota: u64, burst: 
         if period > max_bw_quota_period_us {
             return -(LUPOS_CORE_EINVAL as c_int);
         }
-        if quota != LUPOS_CORE_RUNTIME_INF && quota > LUPOS_CORE_MAX_BW_RUNTIME_US {
+        if quota != RUNTIME_INF && quota > LUPOS_CORE_MAX_BW_RUNTIME_US {
             return -(LUPOS_CORE_EINVAL as c_int);
         }
-        if quota != LUPOS_CORE_RUNTIME_INF
+        if quota != RUNTIME_INF
             && (burst > quota || burst.wrapping_add(quota) > LUPOS_CORE_MAX_BW_RUNTIME_US)
         {
             return -(LUPOS_CORE_EINVAL as c_int);
@@ -369,7 +369,7 @@ pub unsafe extern "C" fn cpu_quota_write_s64(
         let tg = lupos_core_css_tg(css);
         let (mut period, mut burst) = (0, 0);
         let quota = if quota < 0 {
-            LUPOS_CORE_RUNTIME_INF
+            RUNTIME_INF
         } else {
             quota as u64
         };
@@ -669,7 +669,7 @@ unsafe fn cpu_period_quota_parse(buf: *mut c_char, period: *mut u64, quota: *mut
         }
         if sscanf(tok.as_ptr(), b"%llu\0".as_ptr().cast(), quota) < 1 {
             if strcmp(tok.as_ptr(), b"max\0".as_ptr().cast()) == 0 {
-                *quota = LUPOS_CORE_RUNTIME_INF;
+                *quota = RUNTIME_INF;
             } else {
                 return -(LUPOS_CORE_EINVAL as c_int);
             }

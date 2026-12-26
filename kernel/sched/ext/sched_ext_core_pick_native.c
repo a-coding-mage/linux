@@ -6,24 +6,10 @@
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_pick_bindings.h"
 
-/* Exact C callback signatures; each forwards to its one Rust owner. F17 must
- * reference these static identities in the same native translation unit. */
-static void set_next_task_scx(struct rq *rq, struct task_struct *p, bool first)
-{
-	lupos_scx_core_pick_set_next_body(rq, p, first);
-}
-static void put_prev_task_scx(struct rq *rq, struct task_struct *p,
-			      struct task_struct *next)
-{
-	lupos_scx_core_pick_put_prev_body(rq, p, next);
-}
+/* Exact C callback signatures; each forwards to its one Rust owner. */
 static void kick_sync_wait_bal_cb(struct rq *rq)
 {
 	lupos_scx_core_pick_kick_sync_wait_body(rq);
-}
-static struct task_struct *pick_task_scx(struct rq *rq, struct rq_flags *rf)
-{
-	return lupos_scx_core_pick_task_body(rq, rf);
 }
 static struct task_struct *
 ext_server_pick_task(struct sched_dl_entity *dl_se, struct rq_flags *rf)

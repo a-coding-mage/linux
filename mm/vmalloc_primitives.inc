@@ -9,7 +9,8 @@ RVM_LEAF(void, might_sleep, (void), might_sleep())
 RVM_LEAF(int, cond_resched, (void), cond_resched())
 RVM_LEAF(void, lazy_mmu_mode_enable, (void), lazy_mmu_mode_enable())
 RVM_LEAF(void, lazy_mmu_mode_disable, (void), lazy_mmu_mode_disable())
-RVM_LEAF(void, arch_sync_kernel_mappings, (unsigned long a, unsigned long e), arch_sync_kernel_mappings(a,e))
+/* Architectures that sync no level leave this undefined: the constant drops the call. */
+RVM_LEAF(void, arch_sync_kernel_mappings, (unsigned long a, unsigned long e), ARCH_PAGE_TABLE_SYNC_MASK ? arch_sync_kernel_mappings(a,e) : (void)0)
 RVM_LEAF(void, flush_cache_vmap, (unsigned long a, unsigned long e), flush_cache_vmap(a,e))
 RVM_LEAF(void, flush_cache_vunmap, (unsigned long a, unsigned long e), flush_cache_vunmap(a,e))
 RVM_LEAF(void, flush_tlb_kernel_range, (unsigned long a, unsigned long e), flush_tlb_kernel_range(a,e))
@@ -64,7 +65,8 @@ RVM_LEAF(unsigned long, p4d_shift, (void), P4D_SHIFT)
 RVM_LEAF(bool, p4d_present, (p4d_t p), p4d_present(p))
 RVM_LEAF(struct page *, p4d_page, (p4d_t p), p4d_page(p))
 RVM_LEAF(bool, arch_vmap_p4d_supported, (pgprot_t p), arch_vmap_p4d_supported(p))
-RVM_LEAF(int, p4d_set_huge, (p4d_t *p, phys_addr_t a, pgprot_t v), p4d_set_huge(p,a,v))
+/* Undefined where the architecture has no P4D mappings; the caller checks the same condition. */
+RVM_LEAF(int, p4d_set_huge, (p4d_t *p, phys_addr_t a, pgprot_t v), arch_vmap_p4d_supported(v) ? p4d_set_huge(p,a,v) : 0)
 RVM_LEAF(void, p4d_clear_huge, (p4d_t *p), p4d_clear_huge(p))
 /* Keep the original caller's native capability guard at this ABI boundary too.
  * A declaration need not have an architecture definition when support is false. */

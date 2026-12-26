@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Rust owner of the zoned buddy allocator. Layouts and constants come from the
 //! configured native kernel headers; header/compiler primitives are ABI leaves.
-#![cfg_attr(CONFIG_KMSAN, feature(no_sanitize))]
 #![allow(
     non_camel_case_types,
     non_snake_case,
@@ -30,6 +29,15 @@ use core::cmp::{max, min};
 use core::mem::{align_of, offset_of, size_of, zeroed};
 use core::ptr::{addr_of, addr_of_mut, null, null_mut};
 use kernel::ffi::{c_char as CChar, c_long as Long, c_ulong as ULong, c_void as Void};
+// Header fallbacks for features that are configured out.
+#[cfg(not(CONFIG_MODULES))]
+fn print_modules() {}
+#[cfg(not(CONFIG_NUMA))]
+fn node_reclaim(_pgdat: *mut pglist_data, _gfp_mask: gfp_t, _order: u32) -> ULong {
+    0
+}
+#[cfg(not(CONFIG_SMP))]
+fn drain_zonestat(_zone: *mut zone, _pzstats: *mut per_cpu_zonestat) {}
 type fpi_t = i32;
 const FPI_NONE: fpi_t = 0;
 const FPI_SKIP_REPORT_NOTIFY: fpi_t = 1;

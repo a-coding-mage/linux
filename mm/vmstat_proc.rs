@@ -306,6 +306,7 @@ unsafe fn zoneinfo_show_print(m: *mut seq_file, p: *mut pglist_data, z: *mut zon
             );
             for i in 0..NR_VM_NODE_STAT_ITEMS as usize {
                 let mut pages = node_state_pages(p, i);
+                #[cfg(CONFIG_TRANSPARENT_HUGEPAGE)]
                 if rust_vmstat_item_print_in_thp(i as _) {
                     pages /= RUST_VMSTAT_HPAGE_PMD_NR;
                 }
@@ -422,6 +423,7 @@ unsafe extern "C" fn vmstat_start(m: *mut seq_file, pos: *mut loff_t) -> *mut c_
         }
         for i in 0..NR_VM_NODE_STAT_ITEMS as usize {
             *v.add(i) = clamped_read(addr_of!(vm_node_stat[i]));
+            #[cfg(CONFIG_TRANSPARENT_HUGEPAGE)]
             if rust_vmstat_item_print_in_thp(i as _) {
                 *v.add(i) /= RUST_VMSTAT_HPAGE_PMD_NR;
             }

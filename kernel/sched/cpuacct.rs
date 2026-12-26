@@ -8,6 +8,7 @@
  */
 // Continued against native oracle 126a30fae3bba11420ec2fcbde51a0a01bab1b5b.
 // Native headers own C layouts/constants; this remains a source-only owner.
+//! CPU accounting cgroup controller; owner of kernel/sched/cpuacct.c.
 #[cfg(CONFIG_RUST_SCHED_CPUACCT)]
 compile_error!("SOURCE ONLY HOLD: scheduler cpuacct is not admitted");
 

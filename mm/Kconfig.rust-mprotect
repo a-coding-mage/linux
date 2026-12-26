@@ -3,6 +3,9 @@ config RUST_MPROTECT
 	bool "Use Rust memory protection and protection-key operations"
 	depends on RUST && MMU
 	depends on !RANDSTRUCT && !GCC_PLUGIN_LATENT_ENTROPY && !CFI
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !(KASAN || KCSAN)
+	depends on !KSTACK_ERASE && !(CC_IS_CLANG && KCOV)
 	default y
 	help
 	  Build mprotect.o from Rust with configured native layouts and ABI.

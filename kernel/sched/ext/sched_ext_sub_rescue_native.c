@@ -26,7 +26,7 @@ bool lupos_scx_sub_time_before64(u64 a, u64 b) { return time_before64(a, b); }
 bool lupos_scx_sub_timer_pending(struct timer_list *timer) { return timer_pending(timer); }
 void lupos_scx_sub_add_timer(struct timer_list *timer, s32 cpu) { add_timer_on(timer, cpu); }
 void lupos_scx_sub_timer_delete(struct timer_list *timer) { timer_delete(timer); }
-static void lupos_scx_sub_rescue_timer(struct timer_list *timer)
+static void scx_rescue_timerfn(struct timer_list *timer)
 {
 	struct rq *rq = timer_container_of(rq, timer, scx.rescue.timer);
 	guard(rq_lock_irqsave)(rq);
@@ -34,11 +34,11 @@ static void lupos_scx_sub_rescue_timer(struct timer_list *timer)
 }
 void lupos_scx_sub_timer_setup(struct rq *rq)
 {
-	timer_setup(&rq->scx.rescue.timer, lupos_scx_sub_rescue_timer, TIMER_PINNED);
+	timer_setup(&rq->scx.rescue.timer, scx_rescue_timerfn, TIMER_PINNED);
 }
 void lupos_scx_sub_set_slice(struct task_struct *p, u64 slice) { scx_set_task_slice(p, slice); }
 void lupos_scx_sub_warn_rescue_current(struct rq *rq) { WARN_ON_ONCE(rq->scx.rescue.curr); }
-struct task_struct *lupos_scx_sub_dsq_first(const struct scx_dispatch_q *dsq)
+struct task_struct *lupos_scx_sub_dsq_first(struct scx_dispatch_q *dsq)
 {
 	return list_first_entry_or_null(&dsq->list, struct task_struct, scx.dsq_list.node);
 }

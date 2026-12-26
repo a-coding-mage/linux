@@ -300,34 +300,6 @@ bool lupos_scx_core_task_unlikely_disabling(bool condition) { return unlikely(co
 bool lupos_scx_core_task_unlikely_no_sched(bool condition) { return unlikely(condition); }
 bool lupos_scx_core_task_unlikely_non_ext(bool condition) { return unlikely(condition); }
 
-/* Native class callback identities remain in the original shared envelope;
- * these adapters do not execute the old C scheduling algorithms. */
-static void reweight_task_scx(struct rq *rq, struct task_struct *p,
-                              const struct load_weight *lw)
-{
-	lupos_scx_core_task_reweight_body(rq, p, lw);
-}
-
-static void prio_changed_scx(struct rq *rq, struct task_struct *p, u64 oldprio)
-{
-	lupos_scx_core_task_prio_changed_body(rq, p, oldprio);
-}
-
-static void switching_to_scx(struct rq *rq, struct task_struct *p)
-{
-	lupos_scx_core_task_switching_to_body(rq, p);
-}
-
-static void switched_from_scx(struct rq *rq, struct task_struct *p)
-{
-	lupos_scx_core_task_switched_from_body(rq, p);
-}
-
-static void switched_to_scx(struct rq *rq, struct task_struct *p)
-{
-	lupos_scx_core_task_switched_to_body(rq, p);
-}
-
 u64 lupos_scx_core_task_ops_flags(const struct scx_sched *sch)
 {
 	return sch->ops.flags;

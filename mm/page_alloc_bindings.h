@@ -157,7 +157,9 @@ unsigned long rust_pa_page_private(const struct page *p);
 struct list_head *rust_pa_page_buddy_list(struct page *p);
 struct list_head *rust_pa_page_pcp_list(struct page *p);
 struct page *rust_pa_page_from_pcp(struct list_head *p);
+#ifdef CONFIG_TRANSPARENT_HUGEPAGE
 bool rust_pa_is_pmd_order(unsigned int order);
+#endif
 int rust_pa_buddy_order(const struct page *p);
 bool rust_pa_page_lru(const struct page *p);
 bool rust_pa_page_has_movable_ops(struct page *p);
@@ -175,7 +177,9 @@ void rust_pa_cpumask_clear_cpu(unsigned int cpu, struct cpumask *mask);
 bool rust_pa_cpumask_test_cpu(unsigned int cpu, const struct cpumask *mask);
 void rust_pa_count_vm_events(enum vm_event_item item, long count);
 void rust_pa_count_zid_vm_events(enum vm_event_item item, int zid, long count);
+#ifdef CONFIG_NUMA
 void rust_pa_count_numa_events(struct zone *z, enum numa_stat_item item, long count);
+#endif
 bool rust_pa_numa_stat_enabled(void);
 int rust_pa_numa_node_id(void);
 bool rust_pa_kswapd_test_hopeless(struct pglist_data *pgdat);

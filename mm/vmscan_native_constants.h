@@ -76,13 +76,15 @@ enum { RUST_VS_LRU_GEN_WIDTH = LRU_GEN_WIDTH };
 enum { RUST_VS_LRU_INACTIVE_ANON = LRU_INACTIVE_ANON };
 enum { RUST_VS_LRU_INACTIVE_FILE = LRU_INACTIVE_FILE };
 #ifdef CONFIG_LRU_GEN
+/* LRU_REFS_WIDTH uses min(), a statement expression that is invalid at file
+ * scope. MIN() is the constant-expression form of the same comparison. */
+#pragma push_macro("min")
+#undef min
+#define min(x, y) MIN(x, y)
 static const unsigned long RUST_VS_LRU_REFS_FLAGS = LRU_REFS_FLAGS;
-#endif
-#ifdef CONFIG_LRU_GEN
 static const unsigned long RUST_VS_LRU_REFS_MASK = LRU_REFS_MASK;
-#endif
-#ifdef CONFIG_LRU_GEN
 enum { RUST_VS_LRU_REFS_WIDTH = LRU_REFS_WIDTH };
+#pragma pop_macro("min")
 #endif
 #ifdef CONFIG_LRU_GEN
 enum { RUST_VS_LRU_UNEVICTABLE = LRU_UNEVICTABLE };
@@ -174,7 +176,9 @@ enum { RUST_VS_NUMA_BALANCING_MEMORY_TIERING = NUMA_BALANCING_MEMORY_TIERING };
 enum { RUST_VS_NUMA_NO_NODE = NUMA_NO_NODE };
 enum { RUST_VS_N_CPU = N_CPU };
 #ifdef CONFIG_LRU_GEN
-static const unsigned long RUST_VS_P4D_MASK = P4D_MASK;
+/* bindgen emits an unsigned value above S64_MAX as an extern static, which has
+ * no definition to link against. The same bits as a long become a constant. */
+static const long RUST_VS_P4D_MASK = (long)P4D_MASK;
 #endif
 #ifdef CONFIG_LRU_GEN
 static const unsigned long RUST_VS_P4D_SIZE = P4D_SIZE;
@@ -230,7 +234,7 @@ enum { RUST_VS_PG_referenced = PG_referenced };
 enum { RUST_VS_PG_workingset = PG_workingset };
 #endif
 #ifdef CONFIG_LRU_GEN
-static const unsigned long RUST_VS_PMD_MASK = PMD_MASK;
+static const long RUST_VS_PMD_MASK = (long)PMD_MASK;
 #endif
 #ifdef CONFIG_LRU_GEN
 static const unsigned long RUST_VS_PMD_SIZE = PMD_SIZE;
@@ -245,7 +249,7 @@ enum { RUST_VS_PTRS_PER_PTE = PTRS_PER_PTE };
 enum { RUST_VS_PTRS_PER_PUD = PTRS_PER_PUD };
 #endif
 #ifdef CONFIG_LRU_GEN
-static const unsigned long RUST_VS_PUD_MASK = PUD_MASK;
+static const long RUST_VS_PUD_MASK = (long)PUD_MASK;
 #endif
 #ifdef CONFIG_LRU_GEN
 static const unsigned long RUST_VS_PUD_SIZE = PUD_SIZE;

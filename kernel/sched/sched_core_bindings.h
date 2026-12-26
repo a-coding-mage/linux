@@ -119,7 +119,7 @@ extern int sysctl_numa_balancing_mode;
 #endif
 union lupos_core_cpumask_rcuhead { cpumask_t cpumask; struct rcu_head rcu; };
 /* Same three-state local enum from select_fallback_rq; no guessed values. */
-enum lupos_core_fallback_state { LUPOS_CORE_FALLBACK_CPUSET, LUPOS_CORE_FALLBACK_POSSIBLE, LUPOS_CORE_FALLBACK_FAIL };
+enum { LUPOS_CORE_FALLBACK_CPUSET, LUPOS_CORE_FALLBACK_POSSIBLE, LUPOS_CORE_FALLBACK_FAIL };
 #ifdef CONFIG_SCHED_HRTICK
 /* Exact private hrtick enum from core.c, with uniquely scoped binding names. */
 enum { LUPOS_CORE_HRTICK_SCHED_NONE = 0,

@@ -22,6 +22,7 @@ DL_LEAF(const struct cpumask *, active_mask, (void), { return cpu_active_mask; }
 DL_LEAF(const struct cpumask *, online_mask, (void), { return cpu_online_mask; })
 DL_LEAF(const struct cpumask *, possible_mask, (void), { return cpu_possible_mask; })
 DL_LEAF(unsigned int, cpumask_iteration_limit, (void), { return small_cpumask_bits; })
+DL_LEAF(unsigned int, nr_cpu_ids, (void), { return nr_cpu_ids; })
 DL_LEAF(unsigned int, cpumask_first, (const struct cpumask *m), { return cpumask_first(m); })
 DL_LEAF(unsigned int, cpumask_next, (int cpu, const struct cpumask *m), { return cpumask_next(cpu, m); })
 DL_LEAF(unsigned int, cpumask_first_and, (const struct cpumask *a, const struct cpumask *b), { return cpumask_first_and(a, b); })

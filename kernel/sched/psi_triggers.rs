@@ -34,8 +34,9 @@ pub unsafe extern "C" fn psi_show(m: *mut b::seq_file, group: *mut b::psi_group,
             let mut total = 0;
             if !(group == addr_of_mut!(b::psi_system) && res == b::RUST_PSI_CPU as b::psi_res && full != 0) {
                 let state = res as usize * 2 + full;
-                for w in 0..3 { avg[w] = (*group).avg[state][w]; }
-                total = b::rust_psi_div_u64((*group).total[AVGS][state], b::RUST_PSI_NSEC_PER_USEC as u32);
+                let averages = addr_of!((*group).avg).cast::<[c_ulong; 3]>().add(state).cast::<c_ulong>();
+                for w in 0..3 { avg[w] = *averages.add(w); }
+                total = b::rust_psi_div_u64(*group_total(group, AVGS).add(state), b::RUST_PSI_NSEC_PER_USEC as u32);
             }
             b::rust_psi_seq_report(m, full != 0 || only_full, avg.as_ptr(), total);
         }
@@ -79,9 +80,9 @@ pub unsafe extern "C" fn psi_trigger_create(group: *mut b::psi_group, buf: *mut 
         let mut threshold_us = 0;
         let mut window_us = 0;
         let state = if b::rust_psi_scan_some(buf, &mut threshold_us, &mut window_us) == 2 {
-            b::RUST_PSI_IO_SOME as b::psi_states + res * 2
+            (b::RUST_PSI_IO_SOME as b::psi_states).wrapping_add(res.wrapping_mul(2))
         } else if b::rust_psi_scan_full(buf, &mut threshold_us, &mut window_us) == 2 {
-            b::RUST_PSI_IO_FULL as b::psi_states + res * 2
+            (b::RUST_PSI_IO_FULL as b::psi_states).wrapping_add(res.wrapping_mul(2))
         } else {
             return b::rust_psi_err_ptr(-(b::RUST_PSI_EINVAL as kernel::ffi::c_long)).cast();
         };
@@ -145,17 +146,19 @@ pub unsafe extern "C" fn psi_trigger_destroy(trigger: *mut b::psi_trigger) {
             b::rust_psi_mutex_lock(addr_of_mut!((*group).avgs_lock));
             if !b::rust_psi_list_empty(addr_of!((*trigger).node)) {
                 b::rust_psi_list_del(addr_of_mut!((*trigger).node));
-                (*group).avg_nr_triggers[state] = (*group).avg_nr_triggers[state].wrapping_sub(1);
+                let count = addr_of_mut!((*group).avg_nr_triggers).cast::<u32>().add(state);
+                *count = (*count).wrapping_sub(1);
             }
             b::rust_psi_mutex_unlock(addr_of_mut!((*group).avgs_lock));
         } else {
             b::rust_psi_mutex_lock(addr_of_mut!((*group).rtpoll_trigger_lock));
             if !b::rust_psi_list_empty(addr_of!((*trigger).node)) {
                 b::rust_psi_list_del(addr_of_mut!((*trigger).node));
-                (*group).rtpoll_nr_triggers[state] = (*group).rtpoll_nr_triggers[state].wrapping_sub(1);
-                if (*group).rtpoll_nr_triggers[state] == 0 { (*group).rtpoll_states &= !(1u32 << state); }
+                let count = addr_of_mut!((*group).rtpoll_nr_triggers).cast::<u32>().add(state);
+                *count = (*count).wrapping_sub(1);
+                if *count == 0 { (*group).rtpoll_states &= !1u32.wrapping_shl(state as u32); }
                 if (*group).rtpoll_min_period == b::rust_psi_div_u64((*trigger).win.size, UPDATES_PER_WINDOW) {
-                    let mut period = b::RUST_PSI_U64_MAX as u64;
+                    let mut period = u64::MAX;
                     each_trigger(addr_of_mut!((*group).rtpoll_triggers), |other| {
                         period = min(period, b::rust_psi_div_u64((*other).win.size, UPDATES_PER_WINDOW));
                     });

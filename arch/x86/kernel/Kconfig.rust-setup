@@ -2,6 +2,8 @@
 config RUST_X86_SETUP
 	bool "Rust x86-64 architecture setup owner"
 	depends on RUST && X86_64
+	depends on RUST_NATIVE_POLICY_SUPPORTED
+	depends on !STACKPROTECTOR || !KASAN
 	default y
 	help
 	  Build the configured Rust owner of arch/x86/kernel/setup.o. The

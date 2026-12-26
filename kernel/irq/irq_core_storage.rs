@@ -24,6 +24,8 @@ macro_rules! irq_raw_spin_initializer {
         lock
     }};
 }
+// Only the maple tree's internal lock needs it; lockdep builds use an external one.
+#[cfg(not(CONFIG_LOCKDEP))]
 macro_rules! irq_spin_initializer {
     ($name:expr) => {{
         let mut lock: spinlock_t = unsafe { zeroed() };

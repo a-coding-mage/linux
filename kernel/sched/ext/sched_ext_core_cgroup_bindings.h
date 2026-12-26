@@ -10,7 +10,7 @@
 
 #ifdef CONFIG_EXT_GROUP_SCHED
 #define LUPOS_SCX_CORE_CGROUP_WEIGHT_DFL CGROUP_WEIGHT_DFL
-#define LUPOS_SCX_CORE_CGROUP_RUNTIME_INF RUNTIME_INF
+enum { LUPOS_SCX_CORE_CGROUP_RUNTIME_INF = RUNTIME_INF };
 
 u64 lupos_scx_core_cgroup_default_bw_period_us(void);
 struct task_group *lupos_scx_core_cgroup_root_task_group(void);

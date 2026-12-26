@@ -56,16 +56,15 @@ void lupos_scx_arena_pool_free(struct gen_pool *pool, unsigned long addr,
 	gen_pool_free(pool, addr, size);
 }
 
-/* Native C callback type; end-to-end CFI/KCFI admission remains pending. */
-static void lupos_scx_arena_chunk_callback(struct gen_pool *pool,
-					 struct gen_pool_chunk *chunk, void *data)
+static void scx_arena_clear_chunk(struct gen_pool *pool, struct gen_pool_chunk *chunk,
+				  void *data)
 {
 	lupos_scx_arena_clear_chunk(pool, chunk, data);
 }
 
 void lupos_scx_arena_for_each_chunk(struct gen_pool *pool)
 {
-	gen_pool_for_each_chunk(pool, lupos_scx_arena_chunk_callback, NULL);
+	gen_pool_for_each_chunk(pool, scx_arena_clear_chunk, NULL);
 }
 
 int lupos_scx_arena_pool_order(const struct gen_pool *pool)

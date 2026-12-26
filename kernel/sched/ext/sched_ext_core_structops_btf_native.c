@@ -9,8 +9,6 @@
 #include "sched_ext_core_structops_btf_bindings.h"
 
 static const struct btf_type *task_struct_type;
-/* Existing same-TU F12 definition, not an external linkage workaround. */
-static s32 scx_enable(struct scx_enable_cmd *cmd, struct bpf_link *link);
 
 static bool bpf_scx_is_valid_access(int off, int size,
 				    enum bpf_access_type type,
@@ -326,8 +324,6 @@ void lupos_scx_st_map_put(struct bpf_map *arena) { bpf_map_put(arena); }
 void lupos_scx_st_cmd_set_arena(struct scx_enable_cmd *cmd, struct bpf_map *arena)
 { cmd->arena_map = arena; }
 struct bpf_map *lupos_scx_st_cmd_arena(struct scx_enable_cmd *cmd) { return cmd->arena_map; }
-int lupos_scx_st_enable(struct scx_enable_cmd *cmd, struct bpf_link *link)
-{ return scx_enable(cmd, link); }
 struct scx_sched *lupos_scx_st_ops_priv_protected(void *kdata)
 {
 	struct sched_ext_ops *ops = kdata;
@@ -546,29 +542,20 @@ static const u32 scx_kf_allow_flags[] = {
 
 /* END EXACT METADATA */
 
-/* All leaves below access the ORIGINAL native sets. cid.h and idle.h already
- * declare their owners' set identities; this file defines no duplicate set and
- * adds no extern workaround for the local BTF assembler symbols. */
+/* BTF ID sets are assembler-local symbols: the leaves for the cid.c and idle.c
+ * sets live beside those sets. */
 bool lupos_scx_st_in_unlocked(u32 kfunc_id)
 { return btf_id_set8_contains(&scx_kfunc_ids_unlocked, kfunc_id); }
-bool lupos_scx_st_in_init_cids(u32 kfunc_id)
-{ return btf_id_set8_contains(&scx_kfunc_ids_init_cids, kfunc_id); }
-bool lupos_scx_st_in_select_cpu(u32 kfunc_id)
-{ return btf_id_set8_contains(&scx_kfunc_ids_select_cpu, kfunc_id); }
 bool lupos_scx_st_in_enqueue(u32 kfunc_id)
 { return btf_id_set8_contains(&scx_kfunc_ids_enqueue_dispatch, kfunc_id); }
 bool lupos_scx_st_in_dispatch(u32 kfunc_id)
 { return btf_id_set8_contains(&scx_kfunc_ids_dispatch, kfunc_id); }
 bool lupos_scx_st_in_cpu_release(u32 kfunc_id)
 { return btf_id_set8_contains(&scx_kfunc_ids_cpu_release, kfunc_id); }
-bool lupos_scx_st_in_idle(u32 kfunc_id)
-{ return btf_id_set8_contains(&scx_kfunc_ids_idle, kfunc_id); }
 bool lupos_scx_st_in_any(u32 kfunc_id)
 { return btf_id_set8_contains(&scx_kfunc_ids_any, kfunc_id); }
 bool lupos_scx_st_in_cpu_only(u32 kfunc_id)
 { return btf_id_set8_contains(&scx_kfunc_ids_cpu_only, kfunc_id); }
-bool lupos_scx_st_in_cid(u32 kfunc_id)
-{ return btf_id_set8_contains(&scx_kfunc_ids_cid, kfunc_id); }
 enum bpf_prog_type lupos_scx_st_prog_type(const struct bpf_prog *prog) { return prog->type; }
 const struct bpf_struct_ops *lupos_scx_st_prog_ops(const struct bpf_prog *prog) { return prog->aux->st_ops; }
 const struct bpf_struct_ops *lupos_scx_st_cpu_ops(void) { return &bpf_sched_ext_ops; }
@@ -580,3 +567,25 @@ u32 lupos_scx_st_allow_flags(u32 moff) { return scx_kf_allow_flags[SCX_MOFF_IDX(
  * deduplicates by this callback address. Decisions reside in the Rust body. */
 int scx_kfunc_context_filter(const struct bpf_prog *prog, u32 kfunc_id)
 { return lupos_scx_st_context_filter_body(prog, kfunc_id); }
+
+/* scx_init()'s registrations, one call each, in Rust-selected order. */
+int __init lupos_scx_ri_register_enqueue_dispatch(void)
+{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_enqueue_dispatch); }
+int __init lupos_scx_ri_register_dispatch(void)
+{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_dispatch); }
+int __init lupos_scx_ri_register_cpu_release(void)
+{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_cpu_release); }
+int __init lupos_scx_ri_register_unlocked_struct_ops(void)
+{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_unlocked); }
+int __init lupos_scx_ri_register_unlocked_syscall(void)
+{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_SYSCALL, &scx_kfunc_set_unlocked); }
+int __init lupos_scx_ri_register_any_struct_ops(void)
+{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &scx_kfunc_set_any); }
+int __init lupos_scx_ri_register_any_tracing(void)
+{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_TRACING, &scx_kfunc_set_any); }
+int __init lupos_scx_ri_register_any_syscall(void)
+{ return register_btf_kfunc_id_set(BPF_PROG_TYPE_SYSCALL, &scx_kfunc_set_any); }
+int __init lupos_scx_ri_register_cpu_ops(void)
+{ return register_bpf_struct_ops(&bpf_sched_ext_ops, sched_ext_ops); }
+int __init lupos_scx_ri_register_cid_ops(void)
+{ return register_bpf_struct_ops(&bpf_sched_ext_ops_cid, sched_ext_ops_cid); }

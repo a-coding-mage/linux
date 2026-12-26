@@ -56,13 +56,19 @@ unsafe fn __dl_update(dl_b: *mut b::dl_bw, bw: i64) {
         }
     }
 }
+// (s32)tsk_bw / cpus; like C, without a check for an empty domain.
+#[inline]
+unsafe fn bw_per_cpu(tsk_bw: u64, cpus: c_int) -> i32 {
+    // SAFETY: The caller supplies the nonzero CPU count of a live root domain.
+    unsafe { core::hint::assert_unchecked(cpus != 0) };
+    (tsk_bw as i32).wrapping_div(cpus)
+}
 #[inline]
 unsafe fn __dl_sub(dl_b: *mut b::dl_bw, tsk_bw: u64, cpus: c_int) {
     // SAFETY: The bandwidth lock and scheduler RCU are held; cpus is the nonzero admission count.
     unsafe {
         (*dl_b).total_bw = (*dl_b).total_bw.wrapping_sub(tsk_bw);
-        // The signed 32-bit truncation precedes division in the C authority.
-        __dl_update(dl_b, ((tsk_bw as i32) / cpus) as i64);
+        __dl_update(dl_b, bw_per_cpu(tsk_bw, cpus) as i64);
     }
 }
 #[inline]
@@ -70,7 +76,7 @@ unsafe fn __dl_add(dl_b: *mut b::dl_bw, tsk_bw: u64, cpus: c_int) {
     // SAFETY: The bandwidth lock and scheduler RCU are held; cpus is the nonzero admission count.
     unsafe {
         (*dl_b).total_bw = (*dl_b).total_bw.wrapping_add(tsk_bw);
-        __dl_update(dl_b, ((tsk_bw as i32) / cpus).wrapping_neg() as i64);
+        __dl_update(dl_b, bw_per_cpu(tsk_bw, cpus).wrapping_neg() as i64);
     }
 }
 #[inline]
@@ -204,7 +210,7 @@ unsafe fn dl_change_utilization(p: *mut b::task_struct, new_bw: u64) {
 unsafe fn init_dl_rq_bw_ratio(rq: *mut b::dl_rq) {
     // SAFETY: The caller exclusively initializes rq or holds global bandwidth-update exclusion.
     unsafe {
-        if b::rust_dl_global_rt_runtime() == b::RUNTIME_INF as u64 {
+        if b::rust_dl_global_rt_runtime() == b::RUST_DL_RUNTIME_INF as u64 {
             (*rq).bw_ratio = 1 << b::RATIO_SHIFT;
             (*rq).max_bw = 1 << b::BW_SHIFT;
             (*rq).extra_bw = (*rq).max_bw;
@@ -221,7 +227,7 @@ pub unsafe extern "C" fn init_dl_bw(bw: *mut b::dl_bw) {
     // SAFETY: The bandwidth object is writable and unpublished during initialization.
     unsafe {
         b::rust_dl_init_bw_lock(addr_of_mut!((*bw).lock));
-        (*bw).bw = if b::rust_dl_global_rt_runtime() == b::RUNTIME_INF as u64 { u64::MAX }
+        (*bw).bw = if b::rust_dl_global_rt_runtime() == b::RUST_DL_RUNTIME_INF as u64 { u64::MAX }
             else { b::to_ratio(b::rust_dl_global_rt_period(), b::rust_dl_global_rt_runtime()) };
         (*bw).total_bw = 0;
     }
@@ -270,7 +276,7 @@ pub unsafe extern "C" fn sched_dl_global_validate() -> c_int {
 pub unsafe extern "C" fn sched_dl_do_global() {
     // SAFETY: The caller holds the RT-handler mutex and sched_domains_mutex while replacing global limits.
     unsafe {
-        let new_bw = if b::rust_dl_global_rt_runtime() == b::RUNTIME_INF as u64 { u64::MAX }
+        let new_bw = if b::rust_dl_global_rt_runtime() == b::RUST_DL_RUNTIME_INF as u64 { u64::MAX }
             else { b::to_ratio(b::rust_dl_global_rt_period(), b::rust_dl_global_rt_runtime()) };
         dl_cookie = dl_cookie.wrapping_add(1);
         let cookie = dl_cookie;
@@ -427,7 +433,7 @@ unsafe fn dl_bw_manage(req: DlBwRequest, cpu: c_int, task_bw: u64) -> c_int {
                 cap = cap.wrapping_sub(b::rust_dl_arch_scale_cpu_capacity(cpu));
                 let server_bw = dl_server_read_bw(cpu);
                 if (*bw).total_bw.wrapping_sub(server_bw) > 0 {
-                    overflow = if dl_bw_cpus(cpu) - 1 != 0 { __dl_overflow(bw, cap, server_bw, 0) }
+                    overflow = if dl_bw_cpus(cpu).wrapping_sub(1) != 0 { __dl_overflow(bw, cap, server_bw, 0) }
                         else { true };
                 }
             }

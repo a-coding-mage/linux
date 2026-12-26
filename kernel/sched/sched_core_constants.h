@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Type each constant at its C use-site conversion, from configured macros. */
+/*
+ * Type each constant at its C use-site conversion, from configured macros.
+ * Enumerators are typed as the integer bindgen aliases their enum to: it leaves
+ * an enum-typed static const as an extern that nothing defines.
+ */
 #define LC(type, name, value) static const type LUPOS_CORE_##name = (value)
 LC(unsigned int, RQCF_ACT_SKIP, RQCF_ACT_SKIP);
 LC(unsigned int, RQCF_UPDATED, RQCF_UPDATED);
@@ -62,32 +66,37 @@ LC(unsigned int, SCHED_NORMAL, SCHED_NORMAL);
 LC(unsigned int, SCHED_FIFO, SCHED_FIFO);
 LC(unsigned long, WEIGHT_IDLEPRIO, WEIGHT_IDLEPRIO);
 LC(u32, WMULT_IDLEPRIO, WMULT_IDLEPRIO);
-LC(u64, RUNTIME_INF, RUNTIME_INF);
+/* ~0ULL as signed long, see FORK_PREEMPT_COUNT below; Rust casts it back to u64. */
+LC(long, RUNTIME_INF, (long)RUNTIME_INF);
 LC(u64, BW_UNIT, BW_UNIT);
 LC(unsigned int, BW_SHIFT, BW_SHIFT);
 LC(unsigned int, CSD_TYPE_TTWU, CSD_TYPE_TTWU);
 LC(int, PREEMPT_DISABLE_OFFSET, PREEMPT_DISABLE_OFFSET);
-LC(int, FORK_PREEMPT_COUNT, FORK_PREEMPT_COUNT);
+/*
+ * The inverted need-resched bit makes these exceed int on x86-64. Signed long,
+ * because bindgen only evaluates constants that fit in 64 signed bits.
+ */
+LC(long, FORK_PREEMPT_COUNT, (long)(FORK_PREEMPT_COUNT));
 LC(gfp_t, GFP_KERNEL, GFP_KERNEL);
 LC(int, CAP_SYS_ADMIN, CAP_SYS_ADMIN);
-LC(enum hrtimer_mode, HRTIMER_MODE_REL_HARD, HRTIMER_MODE_REL_HARD);
+LC(unsigned int, HRTIMER_MODE_REL_HARD, HRTIMER_MODE_REL_HARD);
 #ifdef CONFIG_SCHED_HRTICK
-LC(enum hrtimer_mode, HRTIMER_MODE_ABS_PINNED_HARD, HRTIMER_MODE_ABS_PINNED_HARD);
-LC(enum hrtimer_mode, HRTIMER_MODE_LAZY_REARM, HRTIMER_MODE_LAZY_REARM);
-LC(enum hrtimer_restart, HRTIMER_NORESTART, HRTIMER_NORESTART);
+LC(unsigned int, HRTIMER_MODE_ABS_PINNED_HARD, HRTIMER_MODE_ABS_PINNED_HARD);
+LC(unsigned int, HRTIMER_MODE_LAZY_REARM, HRTIMER_MODE_LAZY_REARM);
+LC(unsigned int, HRTIMER_NORESTART, HRTIMER_NORESTART);
 LC(clockid_t, CLOCK_MONOTONIC, CLOCK_MONOTONIC);
 #endif
 /* sched_tick() uses this housekeeping type in every configuration. */
-LC(enum hk_type, HK_TYPE_KERNEL_NOISE, HK_TYPE_KERNEL_NOISE);
+LC(unsigned int, HK_TYPE_KERNEL_NOISE, HK_TYPE_KERNEL_NOISE);
 #ifdef CONFIG_NO_HZ_COMMON
 LC(int, NOHZ_KICK_MASK, NOHZ_KICK_MASK);
 LC(int, NOHZ_NEWILB_KICK, NOHZ_NEWILB_KICK);
 LC(unsigned int, SCHED_SOFTIRQ, SCHED_SOFTIRQ);
 #endif
 #ifdef CONFIG_UCLAMP_TASK
-LC(enum uclamp_id, UCLAMP_MIN, UCLAMP_MIN);
-LC(enum uclamp_id, UCLAMP_MAX, UCLAMP_MAX);
-LC(enum uclamp_id, UCLAMP_CNT, UCLAMP_CNT);
+LC(unsigned int, UCLAMP_MIN, UCLAMP_MIN);
+LC(unsigned int, UCLAMP_MAX, UCLAMP_MAX);
+LC(unsigned int, UCLAMP_CNT, UCLAMP_CNT);
 LC(unsigned int, UCLAMP_BUCKETS, UCLAMP_BUCKETS);
 LC(unsigned int, UCLAMP_FLAG_IDLE, UCLAMP_FLAG_IDLE);
 #endif
@@ -98,7 +107,7 @@ LC(int, CPU_CGRP_ID, cpu_cgrp_id);
 LC(int, NUMA_BALANCING_NORMAL, NUMA_BALANCING_NORMAL);
 LC(int, NUMA_BALANCING_DISABLED, NUMA_BALANCING_DISABLED);
 LC(int, NUMA_BALANCING_MEMORY_TIERING, NUMA_BALANCING_MEMORY_TIERING);
-LC(enum node_stat_item, PGPROMOTE_CANDIDATE, PGPROMOTE_CANDIDATE);
+LC(unsigned int, PGPROMOTE_CANDIDATE, PGPROMOTE_CANDIDATE);
 #endif
 
 /* Tail constants evaluated solely by configured native headers. */
@@ -120,14 +129,14 @@ LC(int, SM_NONE, SM_NONE);
 LC(int, SM_PREEMPT, SM_PREEMPT);
 LC(int, SM_RTLOCK_WAIT, SM_RTLOCK_WAIT);
 LC(int, PREEMPT_MASK, PREEMPT_MASK);
-LC(int, PREEMPT_DISABLED, PREEMPT_DISABLED);
+LC(long, PREEMPT_DISABLED, (long)(PREEMPT_DISABLED));
 LC(int, PREEMPT_LOCK_OFFSET, PREEMPT_LOCK_OFFSET);
-LC(enum system_states, SYSTEM_BOOTING, SYSTEM_BOOTING);
-LC(enum system_states, SYSTEM_RUNNING, SYSTEM_RUNNING);
-LC(enum ctx_state, CT_STATE_USER, CT_STATE_USER);
-LC(enum hk_type, HK_TYPE_DOMAIN, HK_TYPE_DOMAIN);
+LC(unsigned int, SYSTEM_BOOTING, SYSTEM_BOOTING);
+LC(unsigned int, SYSTEM_RUNNING, SYSTEM_RUNNING);
+LC(int, CT_STATE_USER, CT_STATE_USER);
+LC(unsigned int, HK_TYPE_DOMAIN, HK_TYPE_DOMAIN);
 LC(unsigned int, TAINT_WARN, TAINT_WARN);
-LC(enum lockdep_ok, LOCKDEP_STILL_OK, LOCKDEP_STILL_OK);
+LC(unsigned int, LOCKDEP_STILL_OK, LOCKDEP_STILL_OK);
 LC(int, NUMA_NO_NODE, NUMA_NO_NODE);
 LC(int, ERANGE, ERANGE);
 LC(int, MIN_NICE, MIN_NICE);

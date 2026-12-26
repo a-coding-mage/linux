@@ -5,7 +5,7 @@
 /* The configured scheduler header owns the layout and callback types. */
 #include "sched.h"
 
-int lupos_stop_task_cpu(struct task_struct *p);
+int lupos_stop_task_task_cpu(struct task_struct *p);
 bool lupos_stop_task_runnable(struct rq *rq);
 u64 lupos_stop_task_rq_clock_task(struct rq *rq);
 void lupos_stop_task_add_nr_running(struct rq *rq, unsigned int count);

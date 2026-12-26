@@ -17,7 +17,6 @@
     clippy::all,
     unreachable_pub
 )]
-#![cfg_attr(CONFIG_KMSAN, feature(no_sanitize))]
 #[allow(improper_ctypes)]
 mod bindings {
     use kernel::ffi;
@@ -35,6 +34,13 @@ const _: () = {
     assert!(size_of::<slab_sheaf>() == RSL_SIZEOF_SHEAF as usize);
     assert!(size_of::<track>() == RSL_SIZEOF_TRACK as usize);
 };
+// Header fallbacks for features that are configured out.
+#[cfg(not(CONFIG_HOTPLUG_CPU))]
+fn cpus_read_lock() {}
+#[cfg(not(CONFIG_HOTPLUG_CPU))]
+fn cpus_read_unlock() {}
+#[cfg(not(CONFIG_SLUB_DEBUG))]
+fn print_tracking(_s: *mut kmem_cache, _object: *mut Void) {}
 include!("slub_foundation.rs");
 include!("slub_debug.rs");
 include!("slub_debug_tail.rs");

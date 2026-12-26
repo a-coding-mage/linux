@@ -83,6 +83,9 @@ void lupos_waiting_spin_lockdep_class(spinlock_t *lock,
 				    struct lock_class_key *key, const char *name);
 void lupos_waiting_spin_lock_irqsave(spinlock_t *lock, unsigned long *flags);
 void lupos_waiting_spin_unlock_irqrestore(spinlock_t *lock, unsigned long flags);
+/* guard(spinlock_irqsave) in linux/spinlock.h. */
+void lupos_waiting_spin_lock_irq_disable(spinlock_t *lock);
+void lupos_waiting_spin_unlock_irq_enable(spinlock_t *lock);
 void lupos_waiting_spin_lock_irq(spinlock_t *lock);
 void lupos_waiting_spin_unlock_irq(spinlock_t *lock);
 void lupos_waiting_spin_lock(spinlock_t *lock);
@@ -123,6 +126,6 @@ bool lupos_waiting_test_and_set_bit(int bit, unsigned long *word);
 bool lupos_waiting_waitqueue_active(struct wait_queue_head *head);
 unsigned long lupos_waiting_read_jiffies(void);
 bool lupos_waiting_time_after_eq(unsigned long now, unsigned long timeout);
-void lupos_waiting_init_bit_waitqueue_head(struct wait_queue_head *head);
+void lupos_waiting_init_bit_waitqueue_head(int i);
 
 #endif /* LUPOS_SCHED_WAITING_BINDINGS_H */

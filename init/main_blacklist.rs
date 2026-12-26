@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Original initcall blacklist allocation, registration and symbol matching.
 
-use super::{bindings, main_initcall_types::InitcallFn};
+use super::main_initcall_types::InitcallFn;
 #[cfg(not(CONFIG_KALLSYMS))]
 use super::main_printk::main_printk;
 #[cfg(CONFIG_KALLSYMS)]
-use super::{main_debug::main_debug, main_globals};
+use super::{bindings, main_debug::main_debug, main_globals};
 use kernel::ffi::{c_char, c_int};
 
 #[cfg(CONFIG_KALLSYMS)]

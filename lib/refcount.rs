@@ -9,6 +9,9 @@ use core::ptr::{addr_of_mut, read_volatile, write_volatile};
 use kernel::bindings::{atomic_t, mutex, mutex_unlock, refcount_t, spinlock_t};
 use kernel::ffi::{c_int, c_uint, c_ulong};
 
+// Locks cross only by pointer. PREEMPT_RT mutexes reach struct lock_class_key,
+// which is empty without lockdep.
+#[allow(improper_ctypes)]
 extern "C" {
     fn lupos_refcount_try_cmpxchg_release(v: *mut atomic_t, old: *mut c_int, new: c_int) -> bool;
     fn lupos_refcount_dec_and_test(r: *mut refcount_t) -> bool;

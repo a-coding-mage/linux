@@ -14,9 +14,10 @@
 
 use core::ffi::VaList;
 use core::ptr::{addr_of, addr_of_mut};
+#[cfg(CONFIG_SMP)]
+use kernel::bindings::{__printk_cpu_sync_put, __printk_cpu_sync_try_get, __printk_cpu_sync_wait};
 use kernel::bindings::{
-    __printk_cpu_sync_put, __printk_cpu_sync_try_get, __printk_cpu_sync_wait, _printk, get_current,
-    get_taint, panic_on_this_cpu, preempt_model_str, print_tainted, print_tainted_verbose,
+    _printk, get_current, get_taint, panic_on_this_cpu, preempt_model_str, print_tainted, print_tainted_verbose,
     print_worker_info, strcspn, task_struct,
 };
 use kernel::ffi::{c_char, c_int, c_uint, c_ulong};
@@ -38,6 +39,16 @@ extern "C" {
     fn lupos_dump_stack_irq_save() -> c_ulong;
     fn lupos_dump_stack_irq_restore(flags: c_ulong);
 }
+
+// include/linux/printk.h without CONFIG_SMP.
+#[cfg(not(CONFIG_SMP))]
+fn __printk_cpu_sync_try_get() -> c_int {
+    1
+}
+#[cfg(not(CONFIG_SMP))]
+fn __printk_cpu_sync_wait() {}
+#[cfg(not(CONFIG_SMP))]
+fn __printk_cpu_sync_put() {}
 
 #[cfg(CONFIG_STACKTRACE_BUILD_ID)]
 extern "C" {

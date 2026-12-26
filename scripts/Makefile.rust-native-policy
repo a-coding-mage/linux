@@ -1,5 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Included only by owners whose original effective C policy was audited.
+# CONFIG_RUST_NATIVE_POLICY_SUPPORTED in init/Kconfig mirrors these errors. Keep
+# both in step, and make every owner that includes this file depend on it.
+# KASAN and KCSAN add a constructor to each C object they instrument, which the
+# "empty" check rejects. Owners that Kbuild does not exempt from them depend on
+# their absence instead, because the exemptions are per object.
 ifndef rust-native-policy-included
 rust-native-policy-included := y
 
@@ -12,6 +17,12 @@ $(error Rust core native stack policy requires separate review for inline helper
 endif
 ifeq ($(CONFIG_KCOV),y)
 $(error Rust core native stack policy requires per-init-function KCOV exemption review)
+endif
+ifneq ($(filter y,$(CONFIG_KMSAN) $(CONFIG_GCOV_PROFILE_ALL)),)
+$(error Rust core native stack policy requires separate review for KMSAN or GCOV instrumentation)
+endif
+ifneq ($(CONFIG_CLANG_READS_RUSTC_LLVM_IR),y)
+$(error Rust core native stack policy merges rustc LLVM IR, which needs Clang with the same or a newer LLVM major version than rustc)
 endif
 
 rust-native-policy := y

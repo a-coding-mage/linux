@@ -15,13 +15,13 @@ unsafe fn filemap_get_read_batch(
     }
     rcu_read_lock();
     let mut folio = xas_load(&mut xas) as *mut folio;
-    while !folio.is_null() {
+    'walk: while !folio.is_null() {
         'entry: {
             if xas_retry(&mut xas, folio.cast()) {
                 break 'entry;
             }
             if xa_is_value(folio.cast()) || xa_is_sibling(folio.cast()) {
-                break;
+                break 'walk;
             }
             if folio_try_get(folio) {
                 if folio.cast() == xas_reload(&mut xas) {
@@ -29,11 +29,11 @@ unsafe fn filemap_get_read_batch(
                         || !folio_test_uptodate(folio)
                         || folio_test_readahead(folio)
                     {
-                        break;
+                        break 'walk;
                     }
                     xas_advance(&mut xas, folio_next_index(folio).wrapping_sub(1));
                     if xas.xa_index >= max {
-                        break;
+                        break 'walk;
                     }
                     break 'entry;
                 }
@@ -47,7 +47,7 @@ unsafe fn filemap_get_read_batch(
 }
 unsafe fn filemap_read_folio(file: *mut file, filler: Filler, folio: *mut folio) -> c_int {
     let workingset = folio_test_workingset(folio);
-    let mut pflags = MaybeUninit::<c_ulong>::uninit();
+    let mut pflags = MaybeUninit::<c_ulong>::zeroed();
     if workingset {
         psi_memstall_enter(pflags.as_mut_ptr());
     }
@@ -168,7 +168,10 @@ unsafe fn filemap_create_folio(iocb: *mut kiocb, fbatch: *mut folio_batch) -> c_
         __folio_set_dropbehind(folio);
     }
     filemap_invalidate_lock_shared(mapping);
-    let index = (((*iocb).ki_pos >> (PAGE_SHIFT + min_order)) << min_order) as Pgoff;
+    let index = (*iocb)
+        .ki_pos
+        .wrapping_shr(PAGE_SHIFT.wrapping_add(min_order))
+        .wrapping_shl(min_order) as Pgoff;
     let mut error = filemap_add_folio(
         mapping,
         folio,
@@ -256,7 +259,7 @@ unsafe fn filemap_get_pages(
             }
             return err;
         }
-        let folio = (*fbatch).folios[folio_batch_count(fbatch) as usize - 1];
+        let folio = folio_batch_entry(fbatch, (folio_batch_count(fbatch) as usize).wrapping_sub(1));
         let mut err = 0;
         if folio_test_readahead(folio) {
             err = filemap_readahead(iocb, filp, mapping, folio, last_index);
@@ -286,7 +289,7 @@ unsafe fn filemap_get_pages(
 }
 unsafe fn pos_same_folio(pos1: loff_t, pos2: loff_t, folio: *mut folio) -> bool {
     let shift = folio_shift(folio);
-    pos1 >> shift == pos2 >> shift
+    pos1.wrapping_shr(shift) == pos2.wrapping_shr(shift)
 }
 unsafe fn filemap_end_dropbehind_read(folio: *mut folio) {
     if !folio_test_dropbehind(folio) || folio_test_writeback(folio) || folio_test_dirty(folio) {
@@ -345,7 +348,7 @@ pub unsafe extern "C" fn filemap_read(
                 folio_mark_accessed((*batch).folios[0]);
             }
             for i in 0..folio_batch_count(batch) as usize {
-                let folio = (*batch).folios[i];
+                let folio = folio_batch_entry(batch, i);
                 let fsize = folio_size(folio);
                 let offset = (*iocb).ki_pos as usize & fsize.wrapping_sub(1);
                 let bytes = core::cmp::min(
@@ -372,7 +375,7 @@ pub unsafe extern "C" fn filemap_read(
             }
         }
         for i in 0..folio_batch_count(batch) as usize {
-            let folio = (*batch).folios[i];
+            let folio = folio_batch_entry(batch, i);
             filemap_end_dropbehind_read(folio);
             folio_put(folio);
         }
@@ -539,7 +542,7 @@ pub unsafe extern "C" fn filemap_splice_read(
         let end_offset = core::cmp::min(isize, (*ppos).wrapping_add(len as loff_t));
         let writably_mapped = mapping_writably_mapped(file_mapping(input)) != 0;
         for i in 0..folio_batch_count(batch) as usize {
-            let folio = (*batch).folios[i];
+            let folio = folio_batch_entry(batch, i);
             if folio_pos(folio) >= end_offset {
                 break 'out;
             }

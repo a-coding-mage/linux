@@ -87,15 +87,15 @@ unsafe fn page_cache_delete_batch(mapping: *mut address_space, fbatch: *mut foli
             break;
         }
         if !xa_is_value(folio.cast()) {
-            if folio != (*fbatch).folios[i] {
+            if folio != folio_batch_entry(fbatch, i) {
                 vm_bug_folio!(
-                    (folio_index(folio) > folio_index((*fbatch).folios[i])) as c_int,
+                    (folio_index(folio) > folio_index(folio_batch_entry(fbatch, i))) as c_int,
                     folio
                 );
             } else {
                 rust_filemap_warn_delete_unlocked(!folio_test_locked(folio));
                 folio_set_mapping(folio, null_mut());
-                i += 1;
+                i = i.wrapping_add(1);
                 xas_store(&mut xas, null_mut());
                 total_pages = total_pages.wrapping_add(folio_nr_pages(folio));
             }
@@ -115,7 +115,7 @@ pub unsafe extern "C" fn delete_from_page_cache_batch(
     spin_lock(inode_lock_ptr(mapping_host(mapping)));
     xa_lock_irq(mapping_i_pages(mapping));
     for i in 0..folio_batch_count(fbatch) as usize {
-        let folio = (*fbatch).folios[i];
+        let folio = folio_batch_entry(fbatch, i);
         trace_mm_filemap_delete_from_page_cache(folio);
         filemap_unaccount_folio(mapping, folio);
     }
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn delete_from_page_cache_batch(
     }
     spin_unlock(inode_lock_ptr(mapping_host(mapping)));
     for i in 0..folio_batch_count(fbatch) as usize {
-        filemap_free_folio(mapping, (*fbatch).folios[i]);
+        filemap_free_folio(mapping, folio_batch_entry(fbatch, i));
     }
 }
 #[no_mangle]

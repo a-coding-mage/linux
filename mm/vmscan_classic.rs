@@ -267,11 +267,15 @@ unsafe fn pageout(
         return Pageout::Clean;
     }
     folio_set_reclaim(f);
+    // shmem_mapping() is constant false without CONFIG_SHMEM.
+    #[cfg(CONFIG_SHMEM)]
     let res = if shmem_mapping(mapping) {
         shmem_writeout(ctx, f, list)
     } else {
         swap_writeout(ctx, f)
     };
+    #[cfg(not(CONFIG_SHMEM))]
+    let res = swap_writeout(ctx, f);
     if res < 0 {
         handle_write_error(mapping, f, res);
     }

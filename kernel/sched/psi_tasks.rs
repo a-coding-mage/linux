@@ -66,27 +66,32 @@ unsafe fn psi_group_change(group: *mut b::psi_group, cpu: c_int, mut clear: c_ui
         } else {
             mask = (*groupc).state_mask & ONCPU;
         }
+        let tasks = addr_of_mut!((*groupc).tasks).cast::<c_uint>();
         let mut remaining = clear;
-        let mut t = 0usize;
+        let mut t: c_uint = 0;
         while remaining != 0 {
-            if remaining & (1u32 << t) != 0 {
-                if (*groupc).tasks[t] != 0 {
-                    (*groupc).tasks[t] -= 1;
+            let bit = 1u32.wrapping_shl(t);
+            if remaining & bit != 0 {
+                let count = tasks.add(t as usize);
+                if *count != 0 {
+                    *count = (*count).wrapping_sub(1);
                 } else if b::rust_psi_bug == 0 {
-                    b::rust_psi_report_underflow(cpu, t as c_uint, groupc, clear, set);
+                    b::rust_psi_report_underflow(cpu, t, groupc, clear, set);
                     b::rust_psi_bug = 1;
                 }
             }
-            remaining &= !(1u32 << t);
-            t += 1;
+            remaining &= !bit;
+            t = t.wrapping_add(1);
         }
         t = 0;
         while set != 0 {
-            if set & (1u32 << t) != 0 {
-                (*groupc).tasks[t] = (*groupc).tasks[t].wrapping_add(1);
+            let bit = 1u32.wrapping_shl(t);
+            if set & bit != 0 {
+                let count = tasks.add(t as usize);
+                *count = (*count).wrapping_add(1);
             }
-            set &= !(1u32 << t);
-            t += 1;
+            set &= !bit;
+            t = t.wrapping_add(1);
         }
         if !(*group).enabled {
             if (*groupc).state_mask & (1u32 << NONIDLE) != 0 { record_times(groupc, now); }
