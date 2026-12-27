@@ -288,6 +288,25 @@ config RUST_SLEEP_TIMEOUT
 	  msleep() and others. Inline functions of timers stay native in
 	  kernel/time/sleep_timeout_helpers.c.
 
+config RUST_CLOCKEVENTS
+	bool "Rust implementation of clock event devices and the periodic tick"
+	depends on RUST && 64BIT && GENERIC_CLOCKEVENTS && TICK_ONESHOT
+	default y
+	help
+	  Build kernel/time/clockevents.rs, tick-common.rs and tick-oneshot.rs,
+	  which program the timer hardware and run the periodic tick. Locks,
+	  per CPU data, inline functions and the sysfs files stay native in
+	  the _helpers.c file of each.
+
+config RUST_JIFFIES
+	bool "Rust implementation of the jiffies conversions for sysctls"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/time/jiffies.rs, with the sysctl handlers for values
+	  kept in jiffies. The clocksource itself stays native in
+	  kernel/time/jiffies_helpers.c.
+
 config RUST_NSCOMMON
 	bool "Rust implementation of the common part of namespaces"
 	depends on RUST && 64BIT

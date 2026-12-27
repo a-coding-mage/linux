@@ -351,6 +351,21 @@ Hotplug stress passes on the Rust and debug kernels, and the distribution checks
 ``panic_force_cpu``. Only compiled, not run: ``ip6gre_header()``, io_uring zero-copy receive, the
 user-space sound timer and the changed SELinux code.
 
+The next batch moves clock event devices (``kernel/time/clockevents.c``), the
+periodic and one-shot tick (``tick-common.c``, ``tick-oneshot.c``) and the sysctl
+handlers for values kept in jiffies (``jiffies.c``) to Rust. Locks, per-CPU data,
+sysfs files and the jiffies clocksource stay in the ``_helpers.c`` file of each. A test
+module compares conversions, state changes, event programming and sysctl values,
+puts its own device in front of the timer of a CPU, unbinds it, takes its CPU
+offline and freezes the tick on all CPUs. The C and Rust kernels give the same
+results by default, with ``nohz=off highres=off``, ``nohz_full=0-2``,
+``lapic=notscdeadline``, ``nolapic_timer`` and with the TSC deadline timer (the
+last two without the module's own device, which cannot work there). The debug
+kernel was compared in the default mode only. KUnit, scheduler, hotplug and the 61
+distribution checks pass. On the debug kernel ``adjtime()`` sometimes ends up to a
+second late, with the C tick code (26 of 120) as well as the Rust one (15 of 120),
+so one check of the previous batch can fail there.
+
 Open: the line-by-line review against C is not complete. The hotplug stress leaves out deadline tasks during CPU
 offline, because the C scheduler with lockdep moves a throttled one to an offline
 CPU (``dl_task_offline_migration()``) and hangs.

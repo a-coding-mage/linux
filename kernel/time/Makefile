@@ -6,7 +6,8 @@ CFLAGS_sched_clock.o += -DDISABLE_BRANCH_PROFILING
 endif
 
 obj-y += time.o timer.o hrtimer.o $(if $(CONFIG_RUST_SLEEP_TIMEOUT),sleep_timeout_rust.o sleep_timeout_helpers.o,sleep_timeout.o)
-obj-y += timekeeping.o $(if $(CONFIG_RUST_NTP),ntp_rust.o ntp_helpers.o,ntp.o) clocksource.o jiffies.o timer_list.o
+obj-y += timekeeping.o $(if $(CONFIG_RUST_NTP),ntp_rust.o ntp_helpers.o,ntp.o) clocksource.o timer_list.o
+obj-y += $(if $(CONFIG_RUST_JIFFIES),jiffies_rust.o jiffies_helpers.o,jiffies.o)
 ifeq ($(CONFIG_RUST_TIMECONV),y)
 timeconv-provider := timeconv_rust.o
 $(obj)/timeconv_rust.o: modfile := kernel/time/timeconv
@@ -27,13 +28,13 @@ else
  obj-y += posix-stubs.o
 endif
 
-obj-$(CONFIG_GENERIC_CLOCKEVENTS)		+= clockevents.o tick-common.o
+obj-$(CONFIG_GENERIC_CLOCKEVENTS)		+= $(if $(CONFIG_RUST_CLOCKEVENTS),clockevents_rust.o clockevents_helpers.o tick-common_rust.o tick-common_helpers.o,clockevents.o tick-common.o)
 ifeq ($(CONFIG_GENERIC_CLOCKEVENTS_BROADCAST),y)
  obj-y						+= tick-broadcast.o
  obj-$(CONFIG_TICK_ONESHOT)			+= tick-broadcast-hrtimer.o
 endif
 obj-$(CONFIG_GENERIC_SCHED_CLOCK)		+= sched_clock.o
-obj-$(CONFIG_TICK_ONESHOT)			+= tick-oneshot.o tick-sched.o
+obj-$(CONFIG_TICK_ONESHOT)			+= $(if $(CONFIG_RUST_CLOCKEVENTS),tick-oneshot_rust.o tick-oneshot_helpers.o,tick-oneshot.o) tick-sched.o
 obj-$(CONFIG_LEGACY_TIMER_TICK)			+= tick-legacy.o
 ifeq ($(CONFIG_SMP),y)
  obj-$(CONFIG_NO_HZ_COMMON)			+= timer_migration.o

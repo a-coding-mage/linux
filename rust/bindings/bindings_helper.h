@@ -47,6 +47,7 @@
 #include <linux/blkdev.h>
 #include <linux/bsearch.h>
 #include <linux/clk.h>
+#include <linux/clockchips.h>
 #include <linux/completion.h>
 #include <linux/configfs.h>
 #include <linux/cordic.h>
