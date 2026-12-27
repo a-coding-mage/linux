@@ -52,7 +52,6 @@ unsafe fn __pick_next_task(rq: *mut rq, rf: *mut rq_flags) -> *mut task_struct {
                 class = lupos_core_next_active_class(class);
             }
             lupos_core_bug_site_6184();
-            core::hint::unreachable_unchecked();
         }
     }
 }
@@ -94,8 +93,7 @@ unsafe fn pick_task(rq: *mut rq, rf: *mut rq_flags) -> *mut task_struct {
             }
             class = lupos_core_next_active_class(class);
         }
-        lupos_core_bug_site_6223();
-        core::hint::unreachable_unchecked()
+        lupos_core_bug_site_6223()
     }
 }
 #[cfg(CONFIG_SCHED_CORE)]
@@ -169,7 +167,7 @@ unsafe fn pick_next_task(rq: *mut rq, rf: *mut rq_flags) -> *mut task_struct {
                 }
                 let mut max: *mut task_struct = null_mut();
                 let mut i = lupos_core_cpu_next_wrap(-1, smt_mask, cpu);
-                while i < nr_cpu_ids as c_int {
+                while i < lupos_core_nr_cpu_ids() as c_int {
                     let rq_i = lupos_core_cpu_rq(i);
                     if i != cpu && (rq_i != (*rq).core || !core_clock_updated) {
                         update_rq_clock(rq_i);
@@ -192,7 +190,7 @@ unsafe fn pick_next_task(rq: *mut rq, rf: *mut rq_flags) -> *mut task_struct {
                 let cookie = (*max).core_cookie;
                 (*(*rq).core).core_cookie = cookie;
                 i = lupos_core_cpu_next(-1, smt_mask);
-                while i < nr_cpu_ids as c_int {
+                while i < lupos_core_nr_cpu_ids() as c_int {
                     let rq_i = lupos_core_cpu_rq(i);
                     let mut p = (*rq_i).core_pick;
                     if !cookie_equals(p, cookie) {
@@ -231,7 +229,7 @@ unsafe fn pick_next_task(rq: *mut rq, rf: *mut rq_flags) -> *mut task_struct {
                 lupos_core_warn_once_site_6418(picked.is_null());
                 // L1TF ordering: publish picks, validate matching cookies, then IPIs.
                 i = lupos_core_cpu_next(-1, smt_mask);
-                while i < nr_cpu_ids as c_int {
+                while i < lupos_core_nr_cpu_ids() as c_int {
                     let rq_i = lupos_core_cpu_rq(i);
                     let p = (*rq_i).core_pick;
                     if !p.is_null() {
@@ -317,7 +315,7 @@ unsafe fn steal_cookie_task(cpu: c_int, sd: *mut sched_domain) -> bool {
         let mask = lupos_core_sched_domain_span(sd);
         let start = cpu.wrapping_add(1);
         let mut i = lupos_core_cpu_next_wrap(-1, mask, start);
-        while i < nr_cpu_ids as c_int {
+        while i < lupos_core_nr_cpu_ids() as c_int {
             if i != cpu {
                 if lupos_core_need_resched() {
                     break;
@@ -386,7 +384,7 @@ unsafe fn sched_core_cpu_starting(cpu: c_uint) {
             }
             let mut leader = null_mut();
             let mut t = lupos_core_cpu_next(-1, mask);
-            while t < nr_cpu_ids as c_int {
+            while t < lupos_core_nr_cpu_ids() as c_int {
                 let trq = lupos_core_cpu_rq(t);
                 if t != cpu as c_int && (*trq).core == trq {
                     leader = trq;
@@ -398,7 +396,7 @@ unsafe fn sched_core_cpu_starting(cpu: c_uint) {
                 return;
             }
             t = lupos_core_cpu_next(-1, mask);
-            while t < nr_cpu_ids as c_int {
+            while t < lupos_core_nr_cpu_ids() as c_int {
                 let trq = lupos_core_cpu_rq(t);
                 if t == cpu as c_int {
                     (*trq).core = leader;
@@ -430,7 +428,7 @@ unsafe fn sched_core_cpu_deactivate(cpu: c_uint) {
             }
             let mut leader: *mut rq = null_mut();
             let mut t = lupos_core_cpu_next(-1, mask);
-            while t < nr_cpu_ids as c_int {
+            while t < lupos_core_nr_cpu_ids() as c_int {
                 if t != cpu as c_int {
                     leader = lupos_core_cpu_rq(t);
                     break;
@@ -451,7 +449,7 @@ unsafe fn sched_core_cpu_deactivate(cpu: c_uint) {
             (*rq).core_pick_in_flight = 0;
             (*leader).core_forceidle_start = 0;
             t = lupos_core_cpu_next(-1, mask);
-            while t < nr_cpu_ids as c_int {
+            while t < lupos_core_nr_cpu_ids() as c_int {
                 (*lupos_core_cpu_rq(t)).core = leader;
                 t = lupos_core_cpu_next(t, mask);
             }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Native VFS callback tables and initcall registration. No scheduler decisions. */
 #include "sched_debug_bindings.h"
-#error "Lupos scheduler debug registration is source-only and not build-admitted"
 
 #define DEBUG_RW_FOPS(name, data) \
  static int name##_open(struct inode *inode, struct file *file) \

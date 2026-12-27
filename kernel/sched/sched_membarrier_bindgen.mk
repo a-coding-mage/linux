@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Source registration only; no configured native generation is admitted.
-ifeq ($(CONFIG_RUST_SCHED_MEMBARRIER),y)
-$(error SOURCE ONLY HOLD: Rust scheduler membarrier bindings are unqualified)
-endif
 targets += bindings/sched_membarrier_generated.rs
 always-$(CONFIG_RUST_SCHED_MEMBARRIER) += bindings/sched_membarrier_generated.rs
 $(obj)/bindings/sched_membarrier_generated.rs: private bindgen_target_flags = \

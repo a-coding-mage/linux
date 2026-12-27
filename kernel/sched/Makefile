@@ -42,29 +42,4 @@ obj-y += build_policy.o
 obj-y += build_utility.o
 
 include $(srctree)/kernel/sched/sched_idle_clock_rust.mk
-include $(srctree)/kernel/sched/sched_core_rust.mk
-include $(srctree)/kernel/sched/fair_rust.mk
-include $(srctree)/kernel/sched/rt_rust.mk
-include $(srctree)/kernel/sched/sched_support_rust.mk
-include $(srctree)/kernel/sched/deadline_rust.mk
-include $(srctree)/kernel/sched/psi_rust.mk
-include $(srctree)/kernel/sched/cputime_rust.mk
-include $(srctree)/kernel/sched/sched_waiting_rust.mk
-include $(srctree)/kernel/sched/sched_syscalls_rust.mk
-include $(srctree)/kernel/sched/sched_loadavg_rust.mk
-include $(srctree)/kernel/sched/sched_autogroup_rust.mk
-include $(srctree)/kernel/sched/sched_pelt_rust.mk
-include $(srctree)/kernel/sched/sched_membarrier_rust.mk
-include $(srctree)/kernel/sched/sched_debug_rust.mk
-include $(srctree)/kernel/sched/sched_cpuacct_rust.mk
-include $(srctree)/kernel/sched/sched_isolation_rust.mk
-include $(srctree)/kernel/sched/sched_stats_rust.mk
-include $(srctree)/kernel/sched/sched_cpufreq_rust.mk
-include $(srctree)/kernel/sched/sched_core_cookie_rust.mk
-include $(srctree)/kernel/sched/sched_stop_task_rust.mk
-include $(srctree)/kernel/sched/sched_topology_rust.mk
-include $(srctree)/kernel/sched/ext/sched_ext_cid_rust.mk
-include $(srctree)/kernel/sched/ext/sched_ext_arena_rust.mk
-include $(srctree)/kernel/sched/ext/sched_ext_idle_rust.mk
-include $(srctree)/kernel/sched/ext/sched_ext_sub_rust.mk
-include $(srctree)/kernel/sched/ext/sched_ext_core_rust.mk
+include $(srctree)/kernel/sched/rust_scheduler.mk

@@ -12,156 +12,264 @@
  * we allow the resending of IRQs via a tasklet.
  */
 
-// C dependencies supplied by the surrounding kernel translation unit.
+use core::cell::UnsafeCell;
+use core::ffi::c_int;
+use core::ptr::null_mut;
 
-#[cfg(CONFIG_HARDIRQS_SW_RESEND)]
-static mut IRQ_RESEND_LIST: HListHead = HListHead::new();
-#[cfg(CONFIG_HARDIRQS_SW_RESEND)]
-static mut IRQ_RESEND_LOCK: RawSpinLock = RawSpinLock::new();
+use crate::layout::{hlist_node, irq_data, irq_desc};
 
-#[cfg(CONFIG_HARDIRQS_SW_RESEND)]
-unsafe fn resend_irqs(_unused: *mut TaskletStruct) {
-    let _guard = RawSpinlockIrqGuard::new(&raw mut IRQ_RESEND_LOCK);
-    while !hlist_empty(&raw mut IRQ_RESEND_LIST) {
-        let desc: *mut IrqDesc;
+const EBUSY: c_int = 16;
+const EINVAL: c_int = 22;
 
-        desc = hlist_entry((*(&raw mut IRQ_RESEND_LIST)).first, resend_node);
-        hlist_del_init(&raw mut (*desc).resend_node);
+const IRQ_LEVEL: u32 = 1 << 8;
+const IRQ_NESTED_THREAD: u32 = 1 << 15;
+const IRQD_HANDLE_ENFORCE_IRQCTX: u32 = 1 << 27;
+const IRQS_REPLAY: u32 = 0x40;
+const IRQS_PENDING: u32 = 0x200;
 
-        raw_spin_unlock(&raw mut IRQ_RESEND_LOCK);
-        ((*desc).handle_irq)(desc);
-        raw_spin_lock(&raw mut IRQ_RESEND_LOCK);
+// The descriptors have empty structures for lockdep, and are only used behind pointers here.
+#[allow(improper_ctypes)]
+extern "C" {
+    fn irq_to_desc(irq: u32) -> *mut irq_desc;
+    fn irq_chip_retrigger_hierarchy(data: *mut irq_data) -> c_int;
+
+    // The lock of the list and the tasklet, in resend_helpers.c.
+    fn lupos_irq_resend_lock();
+    fn lupos_irq_resend_unlock();
+    fn lupos_irq_resend_schedule();
+}
+
+/// hlist_head to handle software resend of interrupts.
+struct ResendList(UnsafeCell<*mut hlist_node>);
+
+// SAFETY: Only used with the lock of the list held.
+unsafe impl Sync for ResendList {}
+
+static RESEND_LIST: ResendList = ResendList(UnsafeCell::new(null_mut()));
+
+/// `hlist_del_init()`.
+///
+/// # Safety
+/// `node` is initialized, and the caller holds the lock of the list.
+unsafe fn unlink(node: *mut hlist_node) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let (next, pprev) = ((*node).next, (*node).pprev);
+        if pprev.is_null() {
+            return;
+        }
+        pprev.write_volatile(next);
+        if !next.is_null() {
+            (&raw mut (*next).pprev).write_volatile(pprev);
+        }
+        (*node).next = null_mut();
+        (*node).pprev = null_mut();
     }
 }
 
-#[cfg(CONFIG_HARDIRQS_SW_RESEND)]
-static mut RESEND_TASKLET: TaskletStruct = declare_tasklet!(resend_irqs);
+/// Run software resends of IRQ's, from the tasklet.
+///
+/// # Safety
+/// Called with interrupts disabled and the lock of the list, which is dropped for each
+/// interrupt.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_irq_resend_run() {
+    // SAFETY: The caller holds the lock when the list is used, and the list has only
+    // descriptors, which remove themselves before they are freed.
+    unsafe {
+        loop {
+            let node = *RESEND_LIST.0.get();
+            if node.is_null() {
+                break;
+            }
+            let desc: *mut irq_desc = node
+                .wrapping_byte_sub(core::mem::offset_of!(irq_desc, resend_node))
+                .cast();
+            unlink(node);
 
-#[cfg(CONFIG_HARDIRQS_SW_RESEND)]
-unsafe fn irq_sw_resend(mut desc: *mut IrqDesc) -> c_int {
-    /*
-     * Validate whether this interrupt can be safely injected from
-     * non interrupt context
-     */
-    if irqd_is_handle_enforce_irqctx(&raw mut (*desc).irq_data) {
-        return -EINVAL;
+            lupos_irq_resend_unlock();
+            if let Some(handle) = (*desc).handle_irq {
+                handle(desc);
+            }
+            lupos_irq_resend_lock();
+        }
     }
+}
 
-    /*
-     * If the interrupt is running in the thread context of the parent
-     * irq we need to be careful, because we cannot trigger it
-     * directly.
-     */
-    if irq_settings_is_nested_thread(desc) {
-        /* If the parent_irq is valid, we retrigger the parent, otherwise do nothing. */
-        if (*desc).parent_irq == 0 {
+/// # Safety
+/// `desc` is valid, and the caller holds its lock with interrupts disabled.
+unsafe fn software_resend(mut desc: *mut irq_desc) -> c_int {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        // Validate whether this interrupt can be safely injected from
+        // non interrupt context
+        if (*(*desc).irq_data.common).state_use_accessors & IRQD_HANDLE_ENFORCE_IRQCTX != 0 {
             return -EINVAL;
         }
 
-        desc = irq_to_desc((*desc).parent_irq);
-        if desc.is_null() {
-            return -EINVAL;
-        }
-    }
+        // If the interrupt is running in the thread context of the parent
+        // irq we need to be careful, because we cannot trigger it
+        // directly.
+        if (*desc).status_use_accessors & IRQ_NESTED_THREAD != 0 {
+            // If the parent_irq is valid, we retrigger the parent,
+            // otherwise we do nothing.
+            if (*desc).parent_irq == 0 {
+                return -EINVAL;
+            }
 
-    /* Add to resend_list and activate the softirq: */
-    let _guard = RawSpinlockGuard::new(&raw mut IRQ_RESEND_LOCK);
-    if hlist_unhashed(&raw mut (*desc).resend_node) {
-        hlist_add_head(&raw mut (*desc).resend_node, &raw mut IRQ_RESEND_LIST);
+            desc = irq_to_desc((*desc).parent_irq as u32);
+            if desc.is_null() {
+                return -EINVAL;
+            }
+        }
+
+        // Add to resend_list and activate the softirq:
+        lupos_irq_resend_lock();
+        let node = &raw mut (*desc).resend_node;
+        if (*node).pprev.is_null() {
+            let head = RESEND_LIST.0.get();
+            let first = *head;
+            (*node).next = first;
+            if !first.is_null() {
+                (&raw mut (*first).pprev).write_volatile(&raw mut (*node).next);
+            }
+            head.write_volatile(node);
+            (*node).pprev = head;
+        }
+        lupos_irq_resend_unlock();
+        lupos_irq_resend_schedule();
     }
-    tasklet_schedule(&raw mut RESEND_TASKLET);
     0
 }
 
-#[cfg(CONFIG_HARDIRQS_SW_RESEND)]
-unsafe fn clear_irq_resend(desc: *mut IrqDesc) {
-    let _guard = RawSpinlockGuard::new(&raw mut IRQ_RESEND_LOCK);
-    hlist_del_init(&raw mut (*desc).resend_node);
-}
-
-#[cfg(CONFIG_HARDIRQS_SW_RESEND)]
-unsafe fn irq_resend_init(desc: *mut IrqDesc) {
-    INIT_HLIST_NODE(&raw mut (*desc).resend_node);
-}
-
-#[cfg(not(CONFIG_HARDIRQS_SW_RESEND))]
-unsafe fn clear_irq_resend(_desc: *mut IrqDesc) {}
-#[cfg(not(CONFIG_HARDIRQS_SW_RESEND))]
-unsafe fn irq_resend_init(_desc: *mut IrqDesc) {}
-
-#[cfg(not(CONFIG_HARDIRQS_SW_RESEND))]
-unsafe fn irq_sw_resend(_desc: *mut IrqDesc) -> c_int {
-    -EINVAL
-}
-
-unsafe fn try_retrigger(desc: *mut IrqDesc) -> c_int {
-    if let Some(retrigger) = (*(*desc).irq_data.chip).irq_retrigger {
-        return retrigger(&raw mut (*desc).irq_data);
-    }
-
-    #[cfg(CONFIG_IRQ_DOMAIN_HIERARCHY)]
-    {
-        return irq_chip_retrigger_hierarchy(&raw mut (*desc).irq_data);
-    }
-    #[cfg(not(CONFIG_IRQ_DOMAIN_HIERARCHY))]
-    {
-        0
+/// Forget a software resend of the interrupt.
+///
+/// # Safety
+/// `desc` is valid, and interrupts are disabled.
+#[no_mangle]
+pub unsafe extern "C" fn clear_irq_resend(desc: *mut irq_desc) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        lupos_irq_resend_lock();
+        unlink(&raw mut (*desc).resend_node);
+        lupos_irq_resend_unlock();
     }
 }
 
-/*
- * IRQ resend
- *
- * Is called with interrupts disabled and desc->lock held.
- */
-unsafe fn check_irq_resend(desc: *mut IrqDesc, inject: bool) -> c_int {
-    let mut err: c_int = 0;
-
-    /* Do not resend level type interrupts. */
-    if irq_settings_is_level(desc) {
-        (*desc).istate &= !IRQS_PENDING;
-        return -EINVAL;
+/// Prepare a new descriptor.
+///
+/// # Safety
+/// `desc` is valid, and not used yet.
+#[no_mangle]
+pub unsafe extern "C" fn irq_resend_init(desc: *mut irq_desc) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        (*desc).resend_node.next = null_mut();
+        (*desc).resend_node.pprev = null_mut();
     }
-
-    if (*desc).istate & IRQS_REPLAY != 0 {
-        return -EBUSY;
-    }
-
-    if (*desc).istate & IRQS_PENDING == 0 && !inject {
-        return 0;
-    }
-
-    (*desc).istate &= !IRQS_PENDING;
-
-    if try_retrigger(desc) == 0 {
-        err = irq_sw_resend(desc);
-    }
-
-    if err == 0 {
-        (*desc).istate |= IRQS_REPLAY;
-    }
-    err
 }
 
+/// IRQ resend
+///
+/// # Safety
+/// Is called with interrupts disabled and desc->lock held.
+#[no_mangle]
+pub unsafe extern "C" fn check_irq_resend(desc: *mut irq_desc, inject: bool) -> c_int {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let state = &raw mut (*desc).core_internal_state__do_not_mess_with_it;
+
+        // We do not resend level type interrupts. Level type interrupts
+        // are resent by hardware when they are still active. Clear the
+        // pending bit so suspend/resume does not get confused.
+        if (*desc).status_use_accessors & IRQ_LEVEL != 0 {
+            *state &= !IRQS_PENDING;
+            return -EINVAL;
+        }
+
+        if *state & IRQS_REPLAY != 0 {
+            return -EBUSY;
+        }
+
+        if *state & IRQS_PENDING == 0 && !inject {
+            return 0;
+        }
+
+        *state &= !IRQS_PENDING;
+
+        let data = &raw mut (*desc).irq_data;
+        let retriggered = match (*(*data).chip).irq_retrigger {
+            Some(retrigger) => retrigger(data),
+            None => irq_chip_retrigger_hierarchy(data),
+        };
+        let err = if retriggered == 0 {
+            software_resend(desc)
+        } else {
+            0
+        };
+
+        // If the retrigger was successful, mark it with the REPLAY bit
+        if err == 0 {
+            *state |= IRQS_REPLAY;
+        }
+        err
+    }
+}
+
+/// Inject an interrupt for testing/error injection.
+///
+/// This function must only be used for debug and testing purposes!
+///
+/// Especially on x86 this can cause a premature completion of an interrupt
+/// affinity change causing the interrupt line to become stale. Very
+/// unlikely, but possible.
+///
+/// The injection can fail for various reasons:
+/// - Interrupt is not activated
+/// - Interrupt is NMI type or currently replaying
+/// - Interrupt is level type
+/// - Interrupt does not support hardware retrigger and software resend is
+///   either not enabled or not possible for the interrupt.
 #[cfg(CONFIG_GENERIC_IRQ_INJECTION)]
-unsafe fn irq_inject_interrupt(irq: c_uint) -> c_int {
-    let mut err: c_int = -EINVAL;
+#[no_mangle]
+pub extern "C" fn irq_inject_interrupt(irq: u32) -> c_int {
+    const IRQD_ACTIVATED: u32 = 1 << 9;
+    const IRQS_NMI: u32 = 0x2000;
+    const IRQCHIP_STATE_PENDING: c_int = 0;
 
-    /* Try the state injection hardware interface first */
-    if !irq_set_irqchip_state(irq, IRQCHIP_STATE_PENDING, true) {
-        return 0;
+    #[allow(improper_ctypes)]
+    extern "C" {
+        fn irq_set_irqchip_state(irq: u32, which: c_int, val: bool) -> c_int;
+        fn __irq_get_desc_lock(irq: u32, flags: *mut usize, bus: bool, check: u32)
+            -> *mut irq_desc;
+        fn __irq_put_desc_unlock(desc: *mut irq_desc, flags: usize, bus: bool);
     }
 
-    /* That failed, try via the resend mechanism */
-    let _scope = scoped_irqdesc_get_and_buslock(irq, 0);
-    let desc = scoped_irqdesc;
+    // SAFETY: The functions take any number, and the descriptor is locked while it is used.
+    unsafe {
+        // Try the state injection hardware interface first
+        if irq_set_irqchip_state(irq, IRQCHIP_STATE_PENDING, true) == 0 {
+            return 0;
+        }
 
-    /* Only try to inject when the interrupt is not NMI type and activated. */
-    if !irq_is_nmi(desc) && irqd_is_activated(&raw mut (*desc).irq_data) {
-        err = check_irq_resend(desc, true);
+        // That failed, try via the resend mechanism
+        let mut flags = 0;
+        let desc = __irq_get_desc_lock(irq, &mut flags, true, 0);
+        if desc.is_null() {
+            return -EINVAL;
+        }
+
+        // Only try to inject when the interrupt is:
+        //  - not NMI type
+        //  - activated
+        let err = if (*desc).core_internal_state__do_not_mess_with_it & IRQS_NMI == 0
+            && (*(*desc).irq_data.common).state_use_accessors & IRQD_ACTIVATED != 0
+        {
+            check_irq_resend(desc, true)
+        } else {
+            -EINVAL
+        };
+        __irq_put_desc_unlock(desc, flags, true);
+        err
     }
-    err
 }
-
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

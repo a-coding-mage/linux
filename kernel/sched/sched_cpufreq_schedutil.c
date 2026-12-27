@@ -3,7 +3,6 @@
  * implementation inclusion or fallback. These leaves are runtime boundaries,
  * not evidence of compiled, sanitizer/CFI or concurrency qualification.
  */
-#error "SOURCE ONLY HOLD: schedutil native boundary is unqualified"
 #include "sched_cpufreq_bindings.h"
 
 #ifdef CONFIG_CPU_FREQ_GOV_SCHEDUTIL

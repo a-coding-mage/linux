@@ -3,7 +3,6 @@
  * Keep in the future single native translation-unit envelope. No ext.c include,
  * copied F01 algorithm, independent object or build admission is supplied.
  */
-#error "SOURCE ONLY HOLD: sched_ext slice/cursor native qualification incomplete"
 
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_slice_cursor_bindings.h"

@@ -5,6 +5,305 @@ This branch contains an incomplete migration checkpoint, not a release or a
 claim that all Linux tests pass. Earlier raw build/test artifacts became
 unavailable when the execution workspace was replaced on 2026-10-02.
 
+Build matrix and layout repairs (2026-12-26)
+--------------------------------------------
+
+All admissible owners (177, including the default-off ones) now build, link and
+boot together on x86-64, as do the default set and arm64. This covers the
+owners that Kbuild can select. It does not cover the bulk ``.rs`` files that no
+makefile references, nor the owners still held by ``depends on BROKEN``,
+``compile_error!`` or ``$(error)``; no hold was removed.
+
+* Kconfig now carries the restrictions that the owner makefiles enforced with
+  ``$(error)``. ``RUST_NATIVE_POLICY_SUPPORTED`` describes where the IR-merging
+  owners can be built; elsewhere the original C is selected. With the stack
+  protector on, that means x86-64 SMP and a Clang that reads rustc's LLVM IR
+  (LLVM >= 19 for rustc 1.85.1). ``RUST`` and ``KMSAN`` exclude each other.
+* bindgen drops the tagged anonymous member that ends ``struct ns_common``, so
+  the structure and everything embedding it had wrong sizes or offsets in Rust.
+  ``rust/bindgen-include`` corrects the header for bindgen, and
+  ``rust/bindings/lib.rs`` asserts the size. The repair script
+  ``kernel/pid_bindings_adjust.pl`` is no longer needed.
+* Options that turn C functions into inline stubs (PRINTK, SYSFS, MEMCG,
+  MULTIUSER, COMPACTION, vsyscall emulation) broke several owners.
+* Without X86_KERNEL_IBT, objtool checks each object separately and needs the
+  owners' ``__noreturn`` leaves in ``noreturns.h``. It also did not recognize
+  rustc's division and remainder by zero panics.
+
+Results against a matched all-C control (all owners selected): 625 KUnit
+entries pass and 17 skip on both; the 20 mm and 13 pidfd kselftests have the
+same outcomes; exports match except three KUnit-only ``lupos_panic_seq_buf_*``
+symbols and Rust's own. Random configurations (seeds 101-108) and ones without
+huge pages, IBT, PRINTK/SYSFS, TMPFS or SHMEM build the owner directories with
+no symbol that C defines missing. arm64 passes 549 KUnit cases and skips 15
+with 4K, 16K and 64K pages.
+
+Open: the arm64 16K-page kernel stops after KUnit, before it starts init, under
+QEMU 8.2.2; the all-C kernel stops at the same place. ``boot_kernel.py``
+rejects a printk replay whose record had not started printing. That happens in
+C kernels too, but more often with the Rust owners; the warning path performs
+the same steps in the same order, so timing is the likely but unproven cause.
+
+BPF programs cannot attach to functions owned by Rust.
+
+Scheduler owner (2026-12-27)
+----------------------------
+
+``CONFIG_RUST_SCHEDULER`` (x86-64 SMP, default off) builds the scheduler from
+Rust in place of ``core.o``, ``fair.o``, ``build_policy.o`` and
+``build_utility.o``. The four share private symbols, so one option replaces all
+of them; it and ``kernel/sched/rust_scheduler.mk`` replace the 52 per-file gates,
+which could only report an error. The Rust objects have the native stack
+protector and are checked by ``scripts/rust-core-stack-policy.pl``. Macro, inline
+and assembly primitives remain in C leaves beside each owner. KASAN, KCSAN, CFI,
+the function tracer, KSTACK_ERASE and PRINTK_INDEX are excluded by Kconfig.
+
+Repairs made while testing against C:
+
+* ``guard(raw_spinlock_irq)`` counts IRQ disabling, ``raw_spin_lock_irq()`` does
+  not. The CFS period timer mixed the two, which unbalanced the count on every
+  quota refresh; the other sites used the uncounted form.
+* TIF_POLLING_NRFLAG was never seen, so polling idle CPUs were sent an IPI.
+* ``preempt_disable_ip`` needs the caller of ``preempt_count_add()``, so Rust now
+  reads the return address instead of a C leaf.
+* The SCX enums were missing from BTF. BPF schedulers then read
+  ``SCX_SLICE_DFL`` as 0 and ran with 1ns slices.
+
+Results against C kernels of the same configuration, with 4 CPUs: policy,
+deadline, nice, affinity, balancing, fork, futex and cgroup checks, and the 20 mm
+and 14 pidfd kselftests, have the same outcomes. CPU hotplug, policy, cpuset,
+quota, membarrier and core-scheduling stress passes, also with lockdep and
+PREEMPT_RT. All 34 results of the sched_ext kselftests pass. Exported symbols
+match. ``x86_64`` kernels with lockdep, PREEMPT_RT and most scheduler options off
+build and boot.
+
+``scripts/rust-native-inline.pl`` lets Clang inline the C leaves into their Rust
+owner, as it does in C: a leaf's LLVM IR is linked in as available_externally
+bodies. Leaves with private state are left out. ``core.o`` keeps 69 of 1380 leaf
+calls.
+
+Speed, median of 7 runs in a 4-CPU VM, against C: pipe round trip 3% slower on one
+CPU (27% before inlining) and up to 4% across two (11%), ``sched_yield()`` 4% slower
+(27%), fork and wait 3 to 6% slower, hackbench within 2%.
+
+Translated files that compile are not therefore correct. ``lib/lwq.rs`` had a
+spinlock of size zero and ``mm/maccess.rs`` did not handle faults; both are
+rewritten, as is ``kernel/printk/printk_safe.rs``, and are on by default.
+``lib/usercopy.rs`` still does not handle faults and is not built. ``lwq`` passes
+the test in ``lib/lwq.c``. The new ``MACCESS_KUNIT_TEST`` passes on C and Rust. The
+kdb path of ``vprintk()`` and arm64 are untested for these three.
+
+Five computational C files are replaced and on by default: ``kernel/bpf``
+``tnum`` and ``cnum``, ``crc-ccitt``, ``arc4`` and ``memneq``. The last three need
+their library built in.
+
+``CONFIG_RUST_MPILIB`` replaces 19 C files of ``lib/crypto/mpi``, which RSA and
+Diffie-Hellman use; ``mpicoder.c`` stays in C. It needs ``MPILIB=y``. A host fuzzer
+that runs both libraries found no difference in 607 million comparisons,
+including aliased operands and failing allocations. The kernel self-tests of
+``rsa-generic``, ``pkcs1(rsa-generic,sha256)`` and ``dh-generic`` pass. On the host,
+2048 and 4096-bit exponentiation takes about 40% less time than the C. The Rust
+differs from the C on purpose in three places:
+
+* ``mpi_powm()`` with a result that is also the base or the exponent, and too
+  small: C writes to the old space and returns a freed pointer. No caller in the
+  tree does this.
+* ``mpihelp_mul()`` frees its temporary space when an allocation fails.
+* ``mpi_powm()`` with exponent 0 sets the size after the allocation succeeded.
+
+Nine more files of ``lib/crypto`` are replaced and on by default: ``sha1``,
+``sha256``, ``sha512``, ``md5``, ``blake2b``, ``blake2s``, ``chacha-block-generic``,
+``utils`` and ``hash_info``. The hashes share ``merkle_damgard.rs``. A
+``*_helpers.c`` file keeps the choice of the assembly code for the processor. The
+pre-boot code (``arch/x86/purgatory``) still uses ``sha256.c``. A host fuzzer that
+compares the state after every step found no difference in 300 million
+comparisons, and the KUnit tests of the hashes pass. Generic SHA-256, used where
+the assembly code cannot run, is about 10% slower than the C; the others are
+between 3% slower and 17% faster.
+
+Eight small files of ``lib`` are replaced and on by default: ``xxhash``,
+``crc/crc32-main``, ``clz_tab``, ``ucs2_string``, ``plist``,
+``dynamic_queue_limits``, ``oid_registry`` and ``asn1_decoder``. The assembly
+code for CRC32, the generated OID tables, the trace event of the queue limits and
+the boot-time test of ``plist`` stay in C. ``decompress_unzstd.c`` and the EFI stub
+still use ``xxhash.c``. A host fuzzer found no difference in 2.5 billion
+comparisons, including the kernel's own ASN.1 programs on damaged certificates.
+The CRC KUnit tests, the ``plist`` boot test and the X.509/PKCS#7 self-test
+(``FIPS_SIGNATURE_SELFTEST``) pass. The Rust ASN.1 decoder prints the final error
+message but not the C version's debugging trace of each operation, and it rejects a
+reserved opcode at once, where the C reads its table of lengths out of bounds.
+``native_list.rs`` has the ``list_head`` operations for later owners.
+
+``kfifo``, ``generic-radix-tree``, ``interval_tree`` and ``crypto/gf128hash`` (GHASH and
+POLYVAL) are replaced and on by default. Allocation, access to user memory, the
+scatterlist and the choice of the assembly code stay in C. ``native_rbtree.rs`` has
+the augmented red-black tree functions for later owners. A host fuzzer with failing
+allocations and faulting user copies found no difference in 2.0 billion
+comparisons. The KUnit tests of ``kfifo``, GHASH and POLYVAL pass, and the interval
+tree test finds the same number of intervals as with the C. Inserting into and
+removing from an interval tree is about 12% slower than the C.
+
+The AES library ``lib/crypto/aes.c`` (the block cipher, ECB, CBC, CBC-CTS, CTR, XCTR,
+XTS, GCM, CCM, CMAC, XCBC-MAC and CBC-MAC) is replaced by ``lib/crypto/aes.rs`` and on
+by default (``CONFIG_RUST_CRYPTO_AES``, x86-64 and arm64, built-in only). The choice of
+the assembly code stays in ``aes_helpers.c``; that file refuses to build if an
+architecture adds an optimized mode that the Rust does not call. A host fuzzer found
+no difference in 514 million comparisons and caught 31 of 31 deliberate mistakes.
+Without AES instructions it is at most 3% slower than the C, and CTR is 15% faster. The KUnit
+tests of the MACs, CCM and GCM pass, and a kernel with ``fips=1`` gets past the
+start-up self-tests, which are in Rust too. arm64 is not built or tested.
+
+``flex_proportions``, ``objpool``, ``iomap_copy``, ``logic_pio``, ``kernel/regset`` and
+``mm/interval_tree`` (the reverse mapping trees) are replaced and on by default;
+``iomap_copy`` and ``logic_pio`` only on x86-64. Locks, the allocator, access to user
+memory and the inline ``objpool`` functions stay in C. A host fuzzer found no
+difference in 1.9 billion comparisons and caught 50 of 51 deliberate mistakes; the
+other one does not change the result. ``__fprop_add_percpu()`` takes about 1 ns
+longer than the C, and the trees are within 3% or faster. Register sets, the notes
+of a core dump, truncating a file with many mappings and the ``test_objpool`` module
+give the same results as with the C. With ``DEBUG_ATOMIC_SLEEP`` that module warns
+about ``vfree()`` with preemption disabled, with the C pool too. ``logic_pio`` is only
+tested on the host, because nothing registers a range on x86.
+
+``percpu_counter``, ``percpu-refcount``, ``cpu_rmap``, ``sg_pool``, ``fw_table``,
+``bucket_locks`` and ``sys_info`` are replaced and on by default; the first three,
+``fw_table`` and ``bucket_locks`` only on x86-64, and those that use CPU masks not with
+``FORCE_NR_CPUS``. Locks, wait queues, RCU, allocation and CPU hotplug registration stay
+in C, and so do the inline functions that get and put a reference.
+``native_percpu.rs`` has the per-CPU instructions and the CPU masks for later owners,
+``native_warn.rs`` has ``WARN_ON_ONCE()``. A host fuzzer that runs the real per-CPU
+instructions found no difference in 3.3 billion comparisons and caught 72 of 73
+deliberate mistakes; the other one does not change the result. An add that an
+interrupt hits loses nothing. ``__percpu_counter_limited_add()`` takes about 1.5 ns
+longer than the C, because it calls C to disable interrupts. tmpfs limits, memory
+counts, CPUs that go offline, cgroups and ``io_uring`` rings give the same results as
+with the C. ``cpu_rmap`` is only tested on the host, because the virtual machine has no
+driver that uses it. The Rust per-CPU accesses do not have the ``DEBUG_PREEMPT`` check of
+the C macros.
+
+``radix-tree`` and ``idr`` (the IDR and the IDA) are replaced and on by default on
+64-bit. The slab, the per-CPU pool of nodes with its lock, the lock of the IDA and
+the allocation of its bitmaps stay in C. ``xarray`` is still C, and the IDA uses it.
+``native_radix_tree.rs`` has the nodes and the iterators for both. A host fuzzer
+compared all results and all node memory, also with small nodes (``BASE_SMALL``),
+failed allocations and changes while the IDA is unlocked: no difference in 16
+billion comparisons. It caught 79 of 90 deliberate mistakes; the other 11 do not
+change a result that a caller can get. Readers without a lock found every entry
+while a writer changed the height of the tree. ``test_ida`` passes, and process IDs,
+System V IPC, inotify, ptys, POSIX timers, mounts, BPF maps and cgroups give the same
+results as with the C. ``idr_find()`` takes about 0.5 ns longer than the C, and
+allocating and freeing an ID of an IDA about 2 ns. The C leaks a bitmap of the IDA if
+storing it fails because there is no memory for a node; the Rust does the same. The
+Rust has not been built for arm64.
+
+Two scheduler tests that failed now and then on both kernels were wrong: one
+timed its two threads over different windows, the other stopped before the kernel
+had paid back the time above ``cpu.max``. Corrected, all 23 tests pass in five of five
+runs with the C and with the Rust scheduler.
+
+``xarray`` is replaced and on by default on 64-bit (``RUST_XARRAY``). The slab, the
+lock and RCU stay native in ``lib/xarray_helpers.c``. ``native_xarray.rs`` has the
+entries and the operation state, which the IDA now shares, and
+``native_radix_slots.rs`` the radix tree iterator. A host fuzzer compiles the original
+file and compares results, states, nodes, allocations, locks and callbacks: 20 billion
+comparisons are identical, with 64 and 16 slots per node and with and without
+multi-index entries, and lockless readers of a tree that is resized and split never see
+a wrong entry. Of 173 deliberate mistakes 162 are caught; the others do not change the
+behaviour that callers can see, or are in one bound that was compared by eye. In QEMU
+the original ``test_xarray`` module passes its 158,825,682 checks, and random file work on
+tmpfs, tmpfs with huge pages and ext4, races with truncation, swap and refaults under a
+memory limit give the same results on the C, the Rust and the Rust debug kernel. The
+XArray with ``XA_DEBUG`` and arm64 are not tested. ``xa_store_range()`` up to the last
+index does not end, in C and in Rust.
+
+``sbitmap`` (the tags of block devices), ``genalloc``, ``group_cpus`` and ``devres`` are
+replaced and on by default (``RUST_SBITMAP``, ``RUST_GENERIC_ALLOCATOR``,
+``RUST_GROUP_CPUS``, ``RUST_DEVRES_IOMAP``). Allocators, locks, the topology, the lookup in
+the device tree and what an architecture may define as a macro stay native in the
+``*_helpers.c`` files. A host fuzzer compiles the original files and compares results,
+memory, locks, messages and callbacks, with failed allocations: 3.6 billion comparisons
+are identical, and 14 threads that take and free bits, on the C, the Rust and both
+mixed, never get a bit twice. Of 136 deliberate mistakes 127 are caught; six of the others do not change a
+result and three only matter in a race, and were compared by eye. In QEMU 24 processes do
+I/O on ``null_blk`` devices with 1 to 130 tags, with each scheduler, with shared tags and
+while the tags are resized: no hang, no lost tag, and the same map of queues to CPUs as
+with the C. The Rust ``sbitmap`` is as fast as the C there. The Rust kernel as a whole
+does 3 to 4 % fewer requests per second than the C kernel with ``mq-deadline`` and
+``kyber``, also with the C ``sbitmap``, so an earlier replacement causes this; which one is
+not known. ``genalloc`` and ``devres`` are only compared on the host and used by drivers at
+boot, and none of the four has been built for arm64.
+
+``nlattr`` (netlink attributes) and ``kobject`` (the objects behind sysfs) are replaced and
+on by default (``RUST_NLATTR``, ``RUST_KOBJECT``). The functions with a variable number of
+arguments, such as ``kobject_add()``, stay thin C in ``lib/kobject_helpers.c`` because
+stable Rust cannot define them; allocators, locks and messages are native too.
+``lib/native_refcount.rs`` has the inline functions of ``refcount_t`` for later files. A host
+fuzzer sends random attributes through random policies, and builds random trees of
+objects with failed allocations and failed sysfs calls: 32 billion comparisons of results,
+messages, calls and freed memory are identical. Of 170 deliberate mistakes 165 are caught;
+three of the others do not change a result and two only matter when a name changes while its
+path is read. In QEMU 48,000 random netlink messages get the same errors, messages and
+offsets as from the C kernel, and so do the policy dumps; devices are renamed, moved
+between network namespaces, and created and removed by 12 processes at once with one uevent
+for each step. One difference is deliberate: a type without a ``namespace`` function under
+a parent with namespaces is a ``BUG()`` instead of a call through a null pointer. Not built
+for arm64.
+
+``osq_lock``, the slow paths of ``qrwlock``, ``semaphore`` and ``rcu/sync`` are replaced and
+on by default (``RUST_OSQ_LOCK``, ``RUST_QRWLOCK``, ``RUST_SEMAPHORE``, ``RUST_RCU_SYNC``).
+Spinlocks, wait queues, task states and tracepoints stay native in the ``*_helpers.c``
+files. On the host 1.3 billion comparisons are identical, and threads that use the C and
+the Rust on the same queue or rwlock at once never break the exclusion. Of 85 deliberate
+mistakes 77 are caught; four of the others do not change the behaviour, three only matter
+in a rare race between spinners that give up and were compared by eye, and the last one,
+the order when a waiter in the middle gives up, is checked in QEMU. There a test module and
+``locktorture`` (rwlocks, mutexes, rwsems, percpu rwsems) find no failure on the C, the
+Rust and the debug kernel, and the speed is the same. Not built for arm64, and
+``osq_lock`` is not tested with a hypervisor that reports preempted CPUs.
+
+``percpu-rwsem``, ``async``, ``tsacct`` and ``kernel/dma.c`` are replaced and on by default
+(``RUST_PERCPU_RWSEM``, off with ``DEBUG_LOCK_ALLOC``, ``RUST_ASYNC``, ``RUST_TSACCT``,
+``RUST_ISA_DMA_CHANNELS``). Locks, workqueues, IDs, CPU time, messages and ``/proc/dma``
+stay native in the ``*_helpers.c`` files. On the host 1.9 billion comparisons are identical,
+with tasks that a deterministic scheduler switches at any point, and all 136 deliberate
+mistakes are caught. In QEMU a test module, taskstats, process accounting and
+``locktorture`` give the same results on the C, the Rust and the debug kernel. The slow
+path for readers first took twice as long as in C, because ``fence(SeqCst)`` is ``mfence``
+on x86; ``lib/native_barrier.rs`` has the instruction of the kernel instead, also for
+``sbitmap``, and the time is now the same within 4%. Not built for arm64.
+
+``kernel/iomem.c``, ``kcmp``, ``kernel/extable.c`` and ``utsname`` are replaced and on by
+default (``RUST_MEMREMAP``, ``RUST_KCMP``, ``RUST_KERNEL_EXTABLE``, ``RUST_UTS_NS``). The
+entry of the system call, references, permissions and page tables stay native in the
+``*_helpers.c`` files. On the host 9.2 billion comparisons are identical, and 116 of 117
+deliberate mistakes are caught; the last one, the ``BUG()`` for a null namespace, was
+compared by eye. In QEMU the same 36 checks pass on the C, the Rust and the debug kernel.
+Not built for arm64.
+
+``rcu_segcblist``, the callback lists of RCU and SRCU, and the spreading of interrupts in
+``kernel/irq/affinity.c`` are replaced and on by default (``RUST_RCU_SEGCBLIST``,
+``RUST_IRQ_AFFINITY``). The allocator, masks and warnings stay native in the
+``*_helpers.c`` files. On the host the long runs make over 5 billion identical
+comparisons, which also check that every length matches its list. Of 106 deliberate
+mistakes 101 are caught; the other five do not change the behaviour. In QEMU a test module
+(480,000 callbacks while CPUs go away) and ``rcutorture`` for ``rcu``, ``srcu`` and
+``srcud``, with CPU hotplug, barriers and, for ``rcu``, switching of the offloading, find
+no failure on the C, the Rust and the debug kernel, and the interrupts are spread
+identically. Not built for arm64.
+
+``kernel/irq/migration.c``, ``kernel/irq/resend.c`` and ``itimer`` are replaced and on by
+default (``RUST_IRQ_MIGRATION``, ``RUST_IRQ_RESEND``, ``RUST_ITIMER``). Masks, locks, the
+tasklet, tracepoints and the entries of the system calls stay native in the
+``*_helpers.c`` files. On the host 1.4 billion comparisons are identical, with values that
+change whenever a lock is free, and 133 of 135 deliberate mistakes are caught; the other
+two do not change the behaviour. In QEMU a test module with its own interrupt chip, moves
+of the interrupt of the serial port and the timers for 64-bit and 32-bit system calls pass
+on the C, the Rust and the debug kernel. Not built for arm64.
+
+Open: the line-by-line review against C is not complete. The hotplug stress leaves out deadline tasks during CPU
+offline, because the C scheduler with lockdep moves a throttled one to an offline
+CPU (``dl_task_offline_migration()``) and hangs.
+
 Integrated x86-64 build, boot and matched C controls (2026-11-23)
 -----------------------------------------------------------------
 

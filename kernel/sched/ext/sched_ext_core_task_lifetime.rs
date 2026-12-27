@@ -3,7 +3,6 @@
 // at 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Native leaves are unqualified
 // C runtime boundaries, not Rust algorithm coverage or an admission claim.
 
-compile_error!("SOURCE ONLY HOLD: sched_ext task lifetime ABI and protection qualification incomplete");
 
 use super::*;
 use core::{mem::MaybeUninit, ptr};

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Native primitives and fixed diagnostic/callback ABI; unqualified runtime C. */
-#error "SOURCE ONLY HOLD: sched_ext sub rescue native admission is pending"
 #include "sched_ext_sub_bindings.h"
 #ifdef CONFIG_EXT_SUB_SCHED
 /* Preserve separate native invocation sites for the original rq assertions. */

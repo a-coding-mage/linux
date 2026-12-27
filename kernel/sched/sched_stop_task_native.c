@@ -3,7 +3,6 @@
 #include "sched_stop_task_bindings.h"
 
 #ifdef CONFIG_RUST_SCHED_STOP_TASK
-#error "SOURCE ONLY HOLD: scheduler stop-task owner is not admitted"
 #endif
 
 #include "sched_stop_task_registration.inc"

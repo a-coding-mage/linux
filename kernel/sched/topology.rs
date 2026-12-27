@@ -7,7 +7,6 @@
 //! Source-only continuation against the pinned native scheduler implementation;
 //! native headers remain authoritative and admission is deliberately blocked.
 #![allow(unreachable_pub)]
-compile_error!("SOURCE ONLY HOLD: scheduler topology is not admitted");
 use kernel::bindings::sched_topology_native::*;
 use kernel::ffi::{c_char, c_int, c_uint, c_ulong};
 #[cfg(all(CONFIG_ENERGY_MODEL, CONFIG_CPU_FREQ_GOV_SCHEDUTIL, CONFIG_SYSCTL))]

@@ -14,17 +14,20 @@ ppc64-perlasm-flavour-$(CONFIG_CPU_LITTLE_ENDIAN) := linux-ppc64le
 
 obj-$(CONFIG_KUNIT)				+= tests/
 
-obj-$(CONFIG_CRYPTO_HASH_INFO)			+= hash_info.o
+obj-$(CONFIG_CRYPTO_HASH_INFO)			+= $(if $(CONFIG_RUST_CRYPTO_HASH_INFO),hash_info_rust.o,hash_info.o)
+$(obj)/hash_info_rust.o: private __modname := hash_info
 
 obj-$(CONFIG_CRYPTO_LIB_UTILS)			+= libcryptoutils.o
-libcryptoutils-y				:= memneq.o utils.o
+libcryptoutils-y				:= $(if $(CONFIG_RUST_CRYPTO_MEMNEQ),memneq_rust.o,memneq.o) \
+					$(if $(CONFIG_RUST_CRYPTO_XOR),utils_rust.o,utils.o)
 
 ################################################################################
 
 obj-$(CONFIG_CRYPTO_LIB_AES) += libaes.o
-libaes-y := aes.o
+libaes-y := $(if $(CONFIG_RUST_CRYPTO_AES),aes_rust.o aes_helpers.o,aes.o)
 ifeq ($(CONFIG_CRYPTO_LIB_AES_ARCH),y)
 CFLAGS_aes.o += -I$(src)/$(SRCARCH)
+CFLAGS_aes_helpers.o += -I$(src)/$(SRCARCH)
 
 libaes-$(CONFIG_ARM) += arm/aes-cipher-core.o
 libaes-$(CONFIG_ARM64) += arm64/aes-cipher-core.o \
@@ -64,25 +67,28 @@ obj-$(CONFIG_CRYPTO_LIB_AESCFB)			+= libaescfb.o
 libaescfb-y					:= aescfb.o
 
 obj-$(CONFIG_CRYPTO_LIB_ARC4)			+= libarc4.o
-libarc4-y					:= arc4.o
+libarc4-y					:= $(if $(CONFIG_RUST_CRYPTO_ARC4),arc4_rust.o,arc4.o)
 
 obj-$(CONFIG_CRYPTO_LIB_GF128MUL)		+= gf128mul.o
 
 ################################################################################
 
 obj-$(CONFIG_CRYPTO_LIB_BLAKE2B) += libblake2b.o
-libblake2b-y := blake2b.o
+libblake2b-y := $(if $(CONFIG_RUST_CRYPTO_BLAKE2B),blake2b_rust.o blake2b_helpers.o,blake2b.o)
 ifeq ($(CONFIG_CRYPTO_LIB_BLAKE2B_ARCH),y)
 CFLAGS_blake2b.o += -I$(src)/$(SRCARCH)
+CFLAGS_blake2b_helpers.o += -I$(src)/$(SRCARCH)
 libblake2b-$(CONFIG_ARM) += arm/blake2b-neon-core.o
 endif # CONFIG_CRYPTO_LIB_BLAKE2B_ARCH
 
 ################################################################################
 
 # blake2s is used by the /dev/random driver which is always builtin
-obj-y += blake2s.o
+obj-y += $(if $(CONFIG_RUST_CRYPTO_BLAKE2S),blake2s_rust.o blake2s_helpers.o,blake2s.o)
+$(obj)/blake2s_rust.o $(obj)/blake2s_helpers.o: private __modname := blake2s
 ifeq ($(CONFIG_CRYPTO_LIB_BLAKE2S_ARCH),y)
 CFLAGS_blake2s.o += -I$(src)/$(SRCARCH)
+CFLAGS_blake2s_helpers.o += -I$(src)/$(SRCARCH)
 obj-$(CONFIG_ARM) += arm/blake2s-core.o
 obj-$(CONFIG_X86) += x86/blake2s-core.o
 endif
@@ -90,7 +96,8 @@ endif
 ################################################################################
 
 # chacha20_block() is used by the /dev/random driver which is always builtin
-obj-y += chacha-block-generic.o
+obj-y += $(if $(CONFIG_RUST_CRYPTO_CHACHA_BLOCK),chacha_block_rust.o,chacha-block-generic.o)
+$(obj)/chacha_block_rust.o: private __modname := chacha-block-generic
 
 obj-$(CONFIG_CRYPTO_LIB_CHACHA) += libchacha.o
 libchacha-y := chacha.o
@@ -155,9 +162,10 @@ libdes-y					:= des.o
 ################################################################################
 
 obj-$(CONFIG_CRYPTO_LIB_GF128HASH) += libgf128hash.o
-libgf128hash-y := gf128hash.o
+libgf128hash-y := $(if $(CONFIG_RUST_CRYPTO_GF128HASH),gf128hash_rust.o gf128hash_helpers.o,gf128hash.o)
 ifeq ($(CONFIG_CRYPTO_LIB_GF128HASH_ARCH),y)
 CFLAGS_gf128hash.o += -I$(src)/$(SRCARCH)
+CFLAGS_gf128hash_helpers.o += -I$(src)/$(SRCARCH)
 libgf128hash-$(CONFIG_ARM) += arm/ghash-neon-core.o
 libgf128hash-$(CONFIG_ARM64) += arm64/ghash-neon-core.o \
 				arm64/polyval-ce-core.o
@@ -183,7 +191,7 @@ clean-files += powerpc/ghashp8-ppc.S
 ################################################################################
 
 obj-$(CONFIG_CRYPTO_LIB_MD5) += libmd5.o
-libmd5-y := md5.o
+libmd5-y := $(if $(CONFIG_RUST_CRYPTO_MD5),md5_rust.o,md5.o)
 
 ################################################################################
 
@@ -275,9 +283,10 @@ clean-files += arm/poly1305-core.S \
 ################################################################################
 
 obj-$(CONFIG_CRYPTO_LIB_SHA1) += libsha1.o
-libsha1-y := sha1.o
+libsha1-y := $(if $(CONFIG_RUST_CRYPTO_SHA1),sha1_rust.o sha1_helpers.o,sha1.o)
 ifeq ($(CONFIG_CRYPTO_LIB_SHA1_ARCH),y)
 CFLAGS_sha1.o += -I$(src)/$(SRCARCH)
+CFLAGS_sha1_helpers.o += -I$(src)/$(SRCARCH)
 ifeq ($(CONFIG_ARM),y)
 libsha1-y += arm/sha1-armv4-large.o
 libsha1-$(CONFIG_KERNEL_MODE_NEON) += arm/sha1-armv7-neon.o \
@@ -297,9 +306,10 @@ endif # CONFIG_CRYPTO_LIB_SHA1_ARCH
 ################################################################################
 
 obj-$(CONFIG_CRYPTO_LIB_SHA256) += libsha256.o
-libsha256-y := sha256.o
+libsha256-y := $(if $(CONFIG_RUST_CRYPTO_SHA256),sha256_rust.o sha256_helpers.o,sha256.o)
 ifeq ($(CONFIG_CRYPTO_LIB_SHA256_ARCH),y)
 CFLAGS_sha256.o += -I$(src)/$(SRCARCH)
+CFLAGS_sha256_helpers.o += -I$(src)/$(SRCARCH)
 
 ifeq ($(CONFIG_ARM),y)
 libsha256-y += arm/sha256-ce.o arm/sha256-core.o
@@ -326,9 +336,10 @@ endif # CONFIG_CRYPTO_LIB_SHA256_ARCH
 ################################################################################
 
 obj-$(CONFIG_CRYPTO_LIB_SHA512) += libsha512.o
-libsha512-y := sha512.o
+libsha512-y := $(if $(CONFIG_RUST_CRYPTO_SHA512),sha512_rust.o sha512_helpers.o,sha512.o)
 ifeq ($(CONFIG_CRYPTO_LIB_SHA512_ARCH),y)
 CFLAGS_sha512.o += -I$(src)/$(SRCARCH)
+CFLAGS_sha512_helpers.o += -I$(src)/$(SRCARCH)
 
 ifeq ($(CONFIG_ARM),y)
 libsha512-y += arm/sha512-core.o

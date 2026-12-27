@@ -22,7 +22,16 @@ quiet_cmd_bpf_rust_lst = MKLST   $@
 	$(CONFIG_SHELL) $(srctree)/scripts/makelst $< System.map $(OBJDUMP) > $@
 endif
 
-obj-$(CONFIG_BPF_SYSCALL) += syscall.o verifier.o inode.o helpers.o tnum.o cnum.o log.o token.o liveness.o const_fold.o diagnostics.o
+# Keep the original object slots and translation-unit identities.
+ifeq ($(CONFIG_RUST_BPF_RANGES),y)
+bpf-ranges-provider := tnum_rust.o cnum_rust.o
+$(obj)/tnum_rust.o: modfile := kernel/bpf/tnum
+$(obj)/cnum_rust.o: modfile := kernel/bpf/cnum
+else
+bpf-ranges-provider := tnum.o cnum.o
+endif
+
+obj-$(CONFIG_BPF_SYSCALL) += syscall.o verifier.o inode.o helpers.o $(bpf-ranges-provider) log.o token.o liveness.o const_fold.o diagnostics.o
 ifeq ($(CONFIG_RUST_BPF_TOKEN),y)
 # Preserve token.o and the retained C provider; select exactly one provider.
 # These bool providers are standalone built-ins. With no composite identity,

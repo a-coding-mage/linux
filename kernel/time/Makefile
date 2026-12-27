@@ -22,7 +22,7 @@ endif
 obj-y += $(timeconv-provider) $(timecounter-provider) alarmtimer.o
 
 ifeq ($(CONFIG_POSIX_TIMERS),y)
- obj-y += posix-timers.o posix-cpu-timers.o posix-clock.o itimer.o
+ obj-y += posix-timers.o posix-cpu-timers.o posix-clock.o $(if $(CONFIG_RUST_ITIMER),itimer_rust.o itimer_helpers.o,itimer.o)
 else
  obj-y += posix-stubs.o
 endif

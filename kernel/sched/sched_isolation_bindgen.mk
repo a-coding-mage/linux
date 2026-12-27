@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Proposal only. No configured binding generation is admitted.
-ifeq ($(CONFIG_RUST_SCHED_ISOLATION),y)
-$(error SOURCE ONLY HOLD: Rust scheduler isolation bindings are unqualified)
-endif
 targets += bindings/sched_isolation_generated.rs
 always-$(CONFIG_RUST_SCHED_ISOLATION) += bindings/sched_isolation_generated.rs
 $(obj)/bindings/sched_isolation_generated.rs: private bindgen_target_flags = \

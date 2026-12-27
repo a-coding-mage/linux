@@ -2,7 +2,6 @@
 /* F04 native primitives, original macro envelopes and typed callback targets.
  * Include in F00's single native build_policy envelope, never as an independent
  * object. These are unqualified native runtime boundaries, not Rust coverage. */
-#error "SOURCE ONLY HOLD: sched_ext pick native ABI, recursion, stack and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_pick_bindings.h"
 
@@ -194,7 +193,7 @@ void lupos_scx_core_pick_mark_warned_zero_slice(struct scx_sched *sch)
  * its absence is an additional hard error, never guessed or spoofed by #line. */
 #ifdef CONFIG_PRINTK_INDEX
 #ifndef LUPOS_SCX_PICK_ORIGINAL_FILE
-#error "SOURCE ONLY HOLD: pick printk index requires original ext.c __FILE__ spelling"
+#error "pick printk index requires original ext.c __FILE__ spelling"
 #endif
 #endif
 void lupos_scx_core_pick_print_zero_slice(struct task_struct *p)

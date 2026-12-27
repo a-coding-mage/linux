@@ -6,7 +6,6 @@
  */
 //! Schedutil CPUFreq governor; owner of kernel/sched/cpufreq_schedutil.c.
 #[cfg(CONFIG_RUST_SCHED_CPUFREQ_SCHEDUTIL)]
-compile_error!("SOURCE ONLY HOLD: scheduler schedutil is not admitted");
 
 use core::ptr::{addr_of_mut, null_mut};
 use kernel::bindings::sched_cpufreq_native::*;

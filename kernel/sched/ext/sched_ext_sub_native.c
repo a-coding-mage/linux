@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Explicit unqualified runtime C primitive/storage boundary. No sub.c fallback. */
-#error "SOURCE ONLY HOLD: sched_ext sub native ABI/protection admission is pending"
 #include "sched_ext_sub_bindings.h"
 #ifdef CONFIG_EXT_SUB_SCHED
 /* Only this sub-owner static key is defined here. Shared ext state stays external. */

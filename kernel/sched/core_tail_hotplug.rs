@@ -89,7 +89,7 @@ unsafe extern "C" fn __balance_push_cpu_stop(arg: *mut c_void) -> c_int {
         let mut rq = lupos_core_this_rq();
         let mut rf = MaybeUninit::<rq_flags>::uninit();
         let rf = rf.as_mut_ptr();
-        lupos_core_raw_spin_lock_irq(addr_of_mut!((*p).pi_lock));
+        lupos_core_raw_spin_lock_irq_disable(addr_of_mut!((*p).pi_lock));
         let cpu = select_fallback_rq((*rq).cpu, p);
         lupos_core_rq_lock(rq, rf);
         update_rq_clock(rq);
@@ -97,7 +97,7 @@ unsafe extern "C" fn __balance_push_cpu_stop(arg: *mut c_void) -> c_int {
             rq = __migrate_task(rq, rf, p, cpu);
         }
         lupos_core_rq_unlock(rq, rf);
-        lupos_core_raw_spin_unlock_irq(addr_of_mut!((*p).pi_lock));
+        lupos_core_raw_spin_unlock_irq_enable(addr_of_mut!((*p).pi_lock));
         lupos_core_put_task_struct(p);
         0
     }

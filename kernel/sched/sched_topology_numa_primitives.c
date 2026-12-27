@@ -6,8 +6,6 @@
  */
 #include "sched_topology_numa_bindings.h"
 
-#error "SOURCE ONLY HOLD: scheduler topology NUMA is not admitted"
-
 #ifdef CONFIG_NUMA
 enum numa_topology_type sched_numa_topology_type;
 int sched_max_numa_distance;

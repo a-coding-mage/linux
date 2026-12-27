@@ -8,425 +8,521 @@
  * Copyright 2025 Google LLC
  */
 
-// Dependencies: crypto/hmac.h, crypto/sha2.h, linux/export.h, linux/kernel.h,
-// linux/module.h, linux/overflow.h, linux/string.h, linux/unaligned.h,
-// linux/wordpart.h, "fips-sha.h".
+use super::memzero::memzero_explicit;
+use super::merkle_damgard::{self as md, MerkleDamgard};
+use core::mem::MaybeUninit;
 
-use core::mem::size_of_val;
-use core::ptr::{addr_of, addr_of_mut};
+const SHA384_DIGEST_SIZE: usize = 48;
+const SHA512_DIGEST_SIZE: usize = 64;
+const SHA512_BLOCK_SIZE: usize = 128;
 
-static sha384_iv: sha512_block_state = sha512_block_state {
+/// `struct sha512_block_state`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Sha512BlockState {
+    h: [u64; 8],
+}
+
+/// `struct __sha512_ctx`, also `struct sha384_ctx` and `struct sha512_ctx`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Sha512Ctx {
+    state: Sha512BlockState,
+    bytecount_lo: u64,
+    bytecount_hi: u64,
+    buf: [u8; SHA512_BLOCK_SIZE],
+}
+
+/// `struct __hmac_sha512_key` and the structures that only contain it.
+#[repr(C)]
+pub struct HmacSha512Key {
+    istate: Sha512BlockState,
+    ostate: Sha512BlockState,
+}
+
+/// `struct __hmac_sha512_ctx` and the structures that only contain it.
+#[repr(C)]
+pub struct HmacSha512Ctx {
+    sha_ctx: Sha512Ctx,
+    ostate: Sha512BlockState,
+}
+
+static SHA384_IV: Sha512BlockState = Sha512BlockState {
     h: [
-        SHA384_H0, SHA384_H1, SHA384_H2, SHA384_H3,
-        SHA384_H4, SHA384_H5, SHA384_H6, SHA384_H7,
+        0xcbbb9d5dc1059ed8,
+        0x629a292a367cd507,
+        0x9159015a3070dd17,
+        0x152fecd8f70e5939,
+        0x67332667ffc00b31,
+        0x8eb44a8768581511,
+        0xdb0c2e0d64f98fa7,
+        0x47b5481dbefa4fa4,
     ],
 };
 
-static sha512_iv: sha512_block_state = sha512_block_state {
+static SHA512_IV: Sha512BlockState = Sha512BlockState {
     h: [
-        SHA512_H0, SHA512_H1, SHA512_H2, SHA512_H3,
-        SHA512_H4, SHA512_H5, SHA512_H6, SHA512_H7,
+        0x6a09e667f3bcc908,
+        0xbb67ae8584caa73b,
+        0x3c6ef372fe94f82b,
+        0xa54ff53a5f1d36f1,
+        0x510e527fade682d1,
+        0x9b05688c2b3e6c1f,
+        0x1f83d9abfb41bd6b,
+        0x5be0cd19137e2179,
     ],
 };
 
-static sha512_K: [u64; 80] = [
-    0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f,
-    0xe9b5dba58189dbbc, 0x3956c25bf348b538, 0x59f111f1b605d019,
-    0x923f82a4af194f9b, 0xab1c5ed5da6d8118, 0xd807aa98a3030242,
-    0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
-    0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235,
-    0xc19bf174cf692694, 0xe49b69c19ef14ad2, 0xefbe4786384f25e3,
-    0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65, 0x2de92c6f592b0275,
-    0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
-    0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f,
-    0xbf597fc7beef0ee4, 0xc6e00bf33da88fc2, 0xd5a79147930aa725,
-    0x06ca6351e003826f, 0x142929670a0e6e70, 0x27b70a8546d22ffc,
-    0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
-    0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6,
-    0x92722c851482353b, 0xa2bfe8a14cf10364, 0xa81a664bbc423001,
-    0xc24b8b70d0f89791, 0xc76c51a30654be30, 0xd192e819d6ef5218,
-    0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
-    0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99,
-    0x34b0bcb5e19b48a8, 0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb,
-    0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3, 0x748f82ee5defb2fc,
-    0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
-    0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915,
-    0xc67178f2e372532b, 0xca273eceea26619c, 0xd186b8c721c0c207,
-    0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178, 0x06f067aa72176fba,
-    0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
-    0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc,
-    0x431d67c49c100d4c, 0x4cc5d4becb3e42b6, 0x597f299cfc657e2a,
-    0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
+static SHA512_K: [u64; 80] = [
+    0x428a2f98d728ae22,
+    0x7137449123ef65cd,
+    0xb5c0fbcfec4d3b2f,
+    0xe9b5dba58189dbbc,
+    0x3956c25bf348b538,
+    0x59f111f1b605d019,
+    0x923f82a4af194f9b,
+    0xab1c5ed5da6d8118,
+    0xd807aa98a3030242,
+    0x12835b0145706fbe,
+    0x243185be4ee4b28c,
+    0x550c7dc3d5ffb4e2,
+    0x72be5d74f27b896f,
+    0x80deb1fe3b1696b1,
+    0x9bdc06a725c71235,
+    0xc19bf174cf692694,
+    0xe49b69c19ef14ad2,
+    0xefbe4786384f25e3,
+    0x0fc19dc68b8cd5b5,
+    0x240ca1cc77ac9c65,
+    0x2de92c6f592b0275,
+    0x4a7484aa6ea6e483,
+    0x5cb0a9dcbd41fbd4,
+    0x76f988da831153b5,
+    0x983e5152ee66dfab,
+    0xa831c66d2db43210,
+    0xb00327c898fb213f,
+    0xbf597fc7beef0ee4,
+    0xc6e00bf33da88fc2,
+    0xd5a79147930aa725,
+    0x06ca6351e003826f,
+    0x142929670a0e6e70,
+    0x27b70a8546d22ffc,
+    0x2e1b21385c26c926,
+    0x4d2c6dfc5ac42aed,
+    0x53380d139d95b3df,
+    0x650a73548baf63de,
+    0x766a0abb3c77b2a8,
+    0x81c2c92e47edaee6,
+    0x92722c851482353b,
+    0xa2bfe8a14cf10364,
+    0xa81a664bbc423001,
+    0xc24b8b70d0f89791,
+    0xc76c51a30654be30,
+    0xd192e819d6ef5218,
+    0xd69906245565a910,
+    0xf40e35855771202a,
+    0x106aa07032bbd1b8,
+    0x19a4c116b8d2d0c8,
+    0x1e376c085141ab53,
+    0x2748774cdf8eeb99,
+    0x34b0bcb5e19b48a8,
+    0x391c0cb3c5c95a63,
+    0x4ed8aa4ae3418acb,
+    0x5b9cca4f7763e373,
+    0x682e6ff3d6b2b8a3,
+    0x748f82ee5defb2fc,
+    0x78a5636f43172f60,
+    0x84c87814a1f0ab72,
+    0x8cc702081a6439ec,
+    0x90befffa23631e28,
+    0xa4506cebde82bde9,
+    0xbef9a3f7b2c67915,
+    0xc67178f2e372532b,
+    0xca273eceea26619c,
+    0xd186b8c721c0c207,
+    0xeada7dd6cde0eb1e,
+    0xf57d4f7fee6ed178,
+    0x06f067aa72176fba,
+    0x0a637dc5a2c898a6,
+    0x113f9804bef90dae,
+    0x1b710b35131c471b,
+    0x28db77f523047d84,
+    0x32caab7b40c72493,
+    0x3c9ebe0a15c9bebc,
+    0x431d67c49c100d4c,
+    0x4cc5d4becb3e42b6,
+    0x597f299cfc657e2a,
+    0x5fcb6fab3ad6faec,
+    0x6c44198c4a475817,
 ];
 
+extern "C" {
+    /// The block function for this processor, in sha512_helpers.c.
+    fn lupos_sha512_blocks(state: *mut Sha512BlockState, data: *const u8, nblocks: usize);
+}
+
+struct Sha512;
+
+impl MerkleDamgard for Sha512 {
+    type State = Sha512BlockState;
+    const BLOCK_SIZE: usize = SHA512_BLOCK_SIZE;
+    const LENGTH_SIZE: usize = 16;
+
+    #[inline(always)]
+    unsafe fn blocks(state: *mut Sha512BlockState, data: *const u8, nblocks: usize) {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { lupos_sha512_blocks(state, data, nblocks) }
+    }
+
+    #[inline(always)]
+    fn encode_length(bits: u128) -> [u8; 16] {
+        bits.to_be_bytes()
+    }
+
+    #[inline(always)]
+    unsafe fn store(state: *const Sha512BlockState, out: *mut u8, size: usize) {
+        for i in 0..size / 8 {
+            // SAFETY: Guaranteed by the caller; the digest has at most 8 words.
+            unsafe {
+                out.add(i * 8)
+                    .cast::<[u8; 8]>()
+                    .write_unaligned((*state).h[i].to_be_bytes());
+            }
+        }
+    }
+}
+
 #[inline(always)]
-const fn Ch(x: u64, y: u64, z: u64) -> u64 {
+fn ch(x: u64, y: u64, z: u64) -> u64 {
     z ^ (x & (y ^ z))
 }
+
 #[inline(always)]
-const fn Maj(x: u64, y: u64, z: u64) -> u64 {
+fn maj(x: u64, y: u64, z: u64) -> u64 {
     (x & y) | (z & (x | y))
 }
+
 #[inline(always)]
-const fn e0(x: u64) -> u64 {
+fn e0(x: u64) -> u64 {
     x.rotate_right(28) ^ x.rotate_right(34) ^ x.rotate_right(39)
 }
+
 #[inline(always)]
-const fn e1(x: u64) -> u64 {
+fn e1(x: u64) -> u64 {
     x.rotate_right(14) ^ x.rotate_right(18) ^ x.rotate_right(41)
 }
+
 #[inline(always)]
-const fn s0(x: u64) -> u64 {
+fn s0(x: u64) -> u64 {
     x.rotate_right(1) ^ x.rotate_right(8) ^ (x >> 7)
 }
+
 #[inline(always)]
-const fn s1(x: u64) -> u64 {
+fn s1(x: u64) -> u64 {
     x.rotate_right(19) ^ x.rotate_right(61) ^ (x >> 6)
 }
 
-unsafe fn sha512_block_generic(state: *mut sha512_block_state, data: *const u8) {
-    let hs = &mut (*state).h;
-    let (mut a, mut b, mut c, mut d) = (hs[0], hs[1], hs[2], hs[3]);
-    let (mut e, mut f, mut g, mut h) = (hs[4], hs[5], hs[6], hs[7]);
-    let mut t1: u64;
-    let mut t2: u64;
-    let mut W = [0u64; 16];
+fn block_generic(state: &mut Sha512BlockState, data: &[u8; SHA512_BLOCK_SIZE], w: &mut [u64; 16]) {
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state.h;
 
-    for (j, w) in W.iter_mut().enumerate() {
-        *w = u64::from_be_bytes(data.add(j * 8).cast::<[u8; 8]>().read_unaligned());
+    for (word, bytes) in w.iter_mut().zip(data.chunks_exact(8)) {
+        *word = u64::from_be_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]);
     }
 
-    let mut i = 0;
-    while i < 80 {
-        if (i & 15) == 0 && i != 0 {
-            for j in 0..16usize {
-                W[j & 15] = W[j & 15].wrapping_add(
-                    s1(W[j.wrapping_sub(2) & 15])
-                        .wrapping_add(W[j.wrapping_sub(7) & 15])
-                        .wrapping_add(s0(W[j.wrapping_sub(15) & 15])),
-                );
+    for (i, k) in SHA512_K.chunks_exact(8).enumerate() {
+        let base = (i & 1) * 8;
+
+        if base == 0 && i != 0 {
+            for j in 0..16 {
+                w[j] = w[j]
+                    .wrapping_add(s1(w[(j + 14) & 15]))
+                    .wrapping_add(w[(j + 9) & 15])
+                    .wrapping_add(s0(w[(j + 1) & 15]));
             }
         }
-        macro_rules! R {
-            ($k:expr, $a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident) => {
-                t1 = $h
+
+        macro_rules! round {
+            ($i:literal, $a:ident, $b:ident, $c:ident, $d:ident,
+             $e:ident, $f:ident, $g:ident, $h:ident) => {
+                let t1 = $h
                     .wrapping_add(e1($e))
-                    .wrapping_add(Ch($e, $f, $g))
-                    .wrapping_add(sha512_K[i + $k])
-                    .wrapping_add(W[(i & 15) + $k]);
-                t2 = e0($a).wrapping_add(Maj($a, $b, $c));
+                    .wrapping_add(ch($e, $f, $g))
+                    .wrapping_add(k[$i])
+                    .wrapping_add(w[base + $i]);
+                let t2 = e0($a).wrapping_add(maj($a, $b, $c));
                 $d = $d.wrapping_add(t1);
                 $h = t1.wrapping_add(t2);
             };
         }
-        R!(0, a, b, c, d, e, f, g, h);
-        R!(1, h, a, b, c, d, e, f, g);
-        R!(2, g, h, a, b, c, d, e, f);
-        R!(3, f, g, h, a, b, c, d, e);
-        R!(4, e, f, g, h, a, b, c, d);
-        R!(5, d, e, f, g, h, a, b, c);
-        R!(6, c, d, e, f, g, h, a, b);
-        R!(7, b, c, d, e, f, g, h, a);
-        i += 8;
+        round!(0, a, b, c, d, e, f, g, h);
+        round!(1, h, a, b, c, d, e, f, g);
+        round!(2, g, h, a, b, c, d, e, f);
+        round!(3, f, g, h, a, b, c, d, e);
+        round!(4, e, f, g, h, a, b, c, d);
+        round!(5, d, e, f, g, h, a, b, c);
+        round!(6, c, d, e, f, g, h, a, b);
+        round!(7, b, c, d, e, f, g, h, a);
     }
 
-    hs[0] = hs[0].wrapping_add(a);
-    hs[1] = hs[1].wrapping_add(b);
-    hs[2] = hs[2].wrapping_add(c);
-    hs[3] = hs[3].wrapping_add(d);
-    hs[4] = hs[4].wrapping_add(e);
-    hs[5] = hs[5].wrapping_add(f);
-    hs[6] = hs[6].wrapping_add(g);
-    hs[7] = hs[7].wrapping_add(h);
+    for (word, v) in state.h.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+        *word = word.wrapping_add(v);
+    }
 }
 
-#[allow(dead_code)]
-unsafe fn sha512_blocks_generic(state: *mut sha512_block_state, mut data: *const u8, mut nblocks: usize) {
-    loop {
-        sha512_block_generic(state, data);
-        data = data.add(SHA512_BLOCK_SIZE as usize);
-        nblocks -= 1;
-        if nblocks == 0 {
-            break;
+/// The block function without special instructions.
+///
+/// # Safety
+/// `data` has `nblocks` blocks and `nblocks` is not 0.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_sha512_blocks_generic(
+    state: *mut Sha512BlockState,
+    data: *const u8,
+    nblocks: usize,
+) {
+    let mut w = [0; 16];
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        for i in 0..nblocks {
+            block_generic(
+                &mut *state,
+                &*data.add(i * SHA512_BLOCK_SIZE).cast(),
+                &mut w,
+            );
         }
+        memzero_explicit(&mut w);
     }
 }
 
-// With CONFIG_CRYPTO_LIB_SHA512_ARCH the architecture's sha512.h
-// ($(SRCARCH)/sha512.h) provides sha512_blocks().
-#[cfg(not(CONFIG_CRYPTO_LIB_SHA512_ARCH))]
+/// # Safety
+/// `ctx` is valid for writes.
 #[inline(always)]
-unsafe fn sha512_blocks(state: *mut sha512_block_state, data: *const u8, nblocks: usize) {
-    sha512_blocks_generic(state, data, nblocks);
-}
-
-unsafe fn __sha512_init(ctx: *mut __sha512_ctx, iv: *const sha512_block_state, initial_bytecount: u64) {
-    (*ctx).state = *iv;
-    (*ctx).bytecount_lo = initial_bytecount;
-    (*ctx).bytecount_hi = 0;
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn sha384_init(ctx: *mut sha384_ctx) {
-    __sha512_init(addr_of_mut!((*ctx).ctx), addr_of!(sha384_iv), 0);
-}
-// EXPORT_SYMBOL_GPL(sha384_init);
-
-#[no_mangle]
-pub unsafe extern "C" fn sha512_init(ctx: *mut sha512_ctx) {
-    __sha512_init(addr_of_mut!((*ctx).ctx), addr_of!(sha512_iv), 0);
-}
-// EXPORT_SYMBOL_GPL(sha512_init);
-
-#[no_mangle]
-pub unsafe extern "C" fn __sha512_update(ctx: *mut __sha512_ctx, mut data: *const u8, mut len: usize) {
-    const BLOCK: usize = SHA512_BLOCK_SIZE as usize;
-    let mut partial = ((*ctx).bytecount_lo % BLOCK as u64) as usize;
-
-    let (lo, overflowed) = (*ctx).bytecount_lo.overflowing_add(len as u64);
-    (*ctx).bytecount_lo = lo;
-    if overflowed {
-        (*ctx).bytecount_hi = (*ctx).bytecount_hi.wrapping_add(1);
+unsafe fn init(ctx: *mut Sha512Ctx, iv: &Sha512BlockState, initial_bytecount: u64) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        (*ctx).state = *iv;
+        (*ctx).bytecount_lo = initial_bytecount;
+        (*ctx).bytecount_hi = 0;
     }
+}
 
-    if partial + len >= BLOCK {
-        if partial != 0 {
-            let l = BLOCK - partial;
+/// # Safety
+/// `ctx` is valid for writes.
+#[no_mangle]
+pub unsafe extern "C" fn sha384_init(ctx: *mut Sha512Ctx) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { init(ctx, &SHA384_IV, 0) }
+}
 
-            core::ptr::copy_nonoverlapping(data, (*ctx).buf.as_mut_ptr().add(partial), l);
-            data = data.add(l);
-            len -= l;
+/// # Safety
+/// `ctx` is valid for writes.
+#[no_mangle]
+pub unsafe extern "C" fn sha512_init(ctx: *mut Sha512Ctx) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { init(ctx, &SHA512_IV, 0) }
+}
 
-            sha512_blocks(addr_of_mut!((*ctx).state), (*ctx).buf.as_ptr(), 1);
+/// # Safety
+/// `ctx` is initialised and `data` has `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn __sha512_update(ctx: *mut Sha512Ctx, data: *const u8, len: usize) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let partial = (*ctx).bytecount_lo as usize % SHA512_BLOCK_SIZE;
+        let (count, carry) = (*ctx).bytecount_lo.overflowing_add(len as u64);
+
+        (*ctx).bytecount_lo = count;
+        if carry {
+            (*ctx).bytecount_hi = (*ctx).bytecount_hi.wrapping_add(1);
         }
-
-        let nblocks = len / BLOCK;
-        len %= BLOCK;
-
-        if nblocks != 0 {
-            sha512_blocks(addr_of_mut!((*ctx).state), data, nblocks);
-            data = data.add(nblocks * BLOCK);
-        }
-        partial = 0;
-    }
-    if len != 0 {
-        core::ptr::copy_nonoverlapping(data, (*ctx).buf.as_mut_ptr().add(partial), len);
-    }
-}
-// EXPORT_SYMBOL_GPL(__sha512_update);
-
-unsafe fn __sha512_final(ctx: *mut __sha512_ctx, out: *mut u8, digest_size: usize) {
-    const BLOCK: usize = SHA512_BLOCK_SIZE as usize;
-    let bitcount_hi: u64 = ((*ctx).bytecount_hi << 3) | ((*ctx).bytecount_lo >> 61);
-    let bitcount_lo: u64 = (*ctx).bytecount_lo << 3;
-    let mut partial = ((*ctx).bytecount_lo % BLOCK as u64) as usize;
-
-    (*ctx).buf[partial] = 0x80;
-    partial += 1;
-    if partial > BLOCK - 16 {
-        (&mut (*ctx).buf)[partial..BLOCK].fill(0);
-        sha512_blocks(addr_of_mut!((*ctx).state), (*ctx).buf.as_ptr(), 1);
-        partial = 0;
-    }
-    let buf = &mut (*ctx).buf;
-    buf[partial..BLOCK - 16].fill(0);
-    buf[BLOCK - 16..BLOCK - 8].copy_from_slice(&bitcount_hi.to_be_bytes());
-    buf[BLOCK - 8..].copy_from_slice(&bitcount_lo.to_be_bytes());
-    sha512_blocks(addr_of_mut!((*ctx).state), (*ctx).buf.as_ptr(), 1);
-
-    let mut i = 0;
-    while i < digest_size {
-        out.add(i).cast::<[u8; 8]>().write_unaligned((*ctx).state.h[i / 8].to_be_bytes());
-        i += 8;
+        md::update::<Sha512>(
+            &raw mut (*ctx).state,
+            (&raw mut (*ctx).buf).cast(),
+            partial,
+            data,
+            len,
+        );
     }
 }
 
+/// # Safety
+/// `ctx` is initialised and `out`, which may be its buffer, has `digest_size`
+/// bytes.
+unsafe fn do_final(ctx: *mut Sha512Ctx, out: *mut u8, digest_size: usize) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let bytes = u128::from((*ctx).bytecount_hi) << 64 | u128::from((*ctx).bytecount_lo);
+        let partial = (*ctx).bytecount_lo as usize % SHA512_BLOCK_SIZE;
+        let bits = bytes << 3;
+
+        md::finish::<Sha512>(
+            &raw mut (*ctx).state,
+            (&raw mut (*ctx).buf).cast(),
+            partial,
+            bits,
+        );
+        Sha512::store(&raw const (*ctx).state, out, digest_size);
+    }
+}
+
+/// # Safety
+/// `ctx` is initialised and `out` has room for the digest.
 #[no_mangle]
-pub unsafe extern "C" fn sha384_final(ctx: *mut sha384_ctx, out: *mut u8) {
-    __sha512_final(addr_of_mut!((*ctx).ctx), out, SHA384_DIGEST_SIZE as usize);
-    memzero_explicit(ctx.cast(), core::mem::size_of::<sha384_ctx>());
+pub unsafe extern "C" fn sha384_final(ctx: *mut Sha512Ctx, out: *mut u8) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        do_final(ctx, out, SHA384_DIGEST_SIZE);
+        memzero_explicit(ctx);
+    }
 }
-// EXPORT_SYMBOL(sha384_final);
 
-#[no_mangle]
-pub unsafe extern "C" fn sha512_final(ctx: *mut sha512_ctx, out: *mut u8) {
-    __sha512_final(addr_of_mut!((*ctx).ctx), out, SHA512_DIGEST_SIZE as usize);
-    memzero_explicit(ctx.cast(), core::mem::size_of::<sha512_ctx>());
-}
-// EXPORT_SYMBOL(sha512_final);
-
+/// # Safety
+/// `data` has `len` bytes and `out` has room for the digest.
 #[no_mangle]
 pub unsafe extern "C" fn sha384(data: *const u8, len: usize, out: *mut u8) {
-    let mut ctx = core::mem::MaybeUninit::<sha384_ctx>::uninit();
+    let mut ctx = MaybeUninit::uninit();
+    let ctx = ctx.as_mut_ptr();
 
-    sha384_init(ctx.as_mut_ptr());
-    sha384_update(ctx.as_mut_ptr(), data, len);
-    sha384_final(ctx.as_mut_ptr(), out);
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        sha384_init(ctx);
+        __sha512_update(ctx, data, len);
+        sha384_final(ctx, out);
+    }
 }
-// EXPORT_SYMBOL(sha384);
 
+/// # Safety
+/// `ctx` is initialised and `out` has room for the digest.
+#[no_mangle]
+pub unsafe extern "C" fn sha512_final(ctx: *mut Sha512Ctx, out: *mut u8) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        do_final(ctx, out, SHA512_DIGEST_SIZE);
+        memzero_explicit(ctx);
+    }
+}
+
+/// # Safety
+/// `data` has `len` bytes and `out` has room for the digest.
 #[no_mangle]
 pub unsafe extern "C" fn sha512(data: *const u8, len: usize, out: *mut u8) {
-    let mut ctx = core::mem::MaybeUninit::<sha512_ctx>::uninit();
+    let mut ctx = MaybeUninit::uninit();
+    let ctx = ctx.as_mut_ptr();
 
-    sha512_init(ctx.as_mut_ptr());
-    sha512_update(ctx.as_mut_ptr(), data, len);
-    sha512_final(ctx.as_mut_ptr(), out);
-}
-// EXPORT_SYMBOL(sha512);
-
-#[repr(C)]
-union hmac512_derived_key {
-    b: [u8; SHA512_BLOCK_SIZE as usize],
-    w: [kernel::ffi::c_ulong; SHA512_BLOCK_SIZE as usize / core::mem::size_of::<kernel::ffi::c_ulong>()],
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        sha512_init(ctx);
+        __sha512_update(ctx, data, len);
+        sha512_final(ctx, out);
+    }
 }
 
-unsafe fn __hmac_sha512_preparekey(
-    istate: *mut sha512_block_state,
-    ostate: *mut sha512_block_state,
+/// # Safety
+/// `ctx` is valid for writes and `key` is prepared.
+#[no_mangle]
+pub unsafe extern "C" fn __hmac_sha512_init(ctx: *mut HmacSha512Ctx, key: *const HmacSha512Key) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        init(
+            &raw mut (*ctx).sha_ctx,
+            &(*key).istate,
+            SHA512_BLOCK_SIZE as u64,
+        );
+        (*ctx).ostate = (*key).ostate;
+    }
+}
+
+/// # Safety
+/// `ctx` is initialised and `out` has `digest_size` bytes.
+unsafe fn hmac_final(ctx: *mut HmacSha512Ctx, out: *mut u8, digest_size: usize) {
+    // SAFETY: Guaranteed by the caller; the inner digest fits in the buffer.
+    unsafe {
+        let buf = (&raw mut (*ctx).sha_ctx.buf).cast();
+
+        do_final(&raw mut (*ctx).sha_ctx, buf, digest_size);
+        md::hmac_finish::<Sha512>(&raw mut (*ctx).ostate, buf, out, digest_size);
+        memzero_explicit(ctx);
+    }
+}
+
+/// # Safety
+/// `key` is valid for writes and `raw_key` has `raw_key_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn hmac_sha384_preparekey(
+    key: *mut HmacSha512Key,
     raw_key: *const u8,
     raw_key_len: usize,
-    iv: *const sha512_block_state,
 ) {
-    let mut derived_key = hmac512_derived_key { b: [0; SHA512_BLOCK_SIZE as usize] };
-
-    if unlikely(raw_key_len > SHA512_BLOCK_SIZE as usize) {
-        if iv == addr_of!(sha384_iv) {
-            sha384(raw_key, raw_key_len, derived_key.b.as_mut_ptr());
-        } else {
-            sha512(raw_key, raw_key_len, derived_key.b.as_mut_ptr());
-        }
-    } else {
-        core::ptr::copy_nonoverlapping(raw_key, derived_key.b.as_mut_ptr(), raw_key_len);
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        md::hmac_prepare_key::<Sha512>(
+            &raw mut (*key).istate,
+            &raw mut (*key).ostate,
+            raw_key,
+            raw_key_len,
+            &SHA384_IV,
+            sha384,
+        );
     }
+}
 
-    for w in derived_key.w.iter_mut() {
-        *w ^= REPEAT_BYTE(HMAC_IPAD_VALUE as u8);
+/// # Safety
+/// `ctx` is valid for writes and `raw_key` has `raw_key_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn hmac_sha384_init_usingrawkey(
+    ctx: *mut HmacSha512Ctx,
+    raw_key: *const u8,
+    raw_key_len: usize,
+) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        md::hmac_prepare_key::<Sha512>(
+            &raw mut (*ctx).sha_ctx.state,
+            &raw mut (*ctx).ostate,
+            raw_key,
+            raw_key_len,
+            &SHA384_IV,
+            sha384,
+        );
+        (*ctx).sha_ctx.bytecount_lo = SHA512_BLOCK_SIZE as u64;
+        (*ctx).sha_ctx.bytecount_hi = 0;
     }
-    *istate = *iv;
-    sha512_blocks(istate, derived_key.b.as_ptr(), 1);
+}
 
-    for w in derived_key.w.iter_mut() {
-        *w ^= REPEAT_BYTE((HMAC_OPAD_VALUE ^ HMAC_IPAD_VALUE) as u8);
+/// # Safety
+/// `ctx` is initialised and `out` has room for the digest.
+#[no_mangle]
+pub unsafe extern "C" fn hmac_sha384_final(ctx: *mut HmacSha512Ctx, out: *mut u8) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { hmac_final(ctx, out, SHA384_DIGEST_SIZE) }
+}
+
+/// # Safety
+/// `key` is prepared, `data` has `data_len` bytes and `out` has room for the
+/// digest.
+#[no_mangle]
+pub unsafe extern "C" fn hmac_sha384(
+    key: *const HmacSha512Key,
+    data: *const u8,
+    data_len: usize,
+    out: *mut u8,
+) {
+    let mut ctx = MaybeUninit::uninit();
+    let ctx = ctx.as_mut_ptr();
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        __hmac_sha512_init(ctx, key);
+        __sha512_update(&raw mut (*ctx).sha_ctx, data, data_len);
+        hmac_sha384_final(ctx, out);
     }
-    *ostate = *iv;
-    sha512_blocks(ostate, derived_key.b.as_ptr(), 1);
-
-    memzero_explicit(addr_of_mut!(derived_key).cast(), core::mem::size_of::<hmac512_derived_key>());
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn hmac_sha384_preparekey(key: *mut hmac_sha384_key, raw_key: *const u8, raw_key_len: usize) {
-    __hmac_sha512_preparekey(
-        addr_of_mut!((*key).key.istate),
-        addr_of_mut!((*key).key.ostate),
-        raw_key,
-        raw_key_len,
-        addr_of!(sha384_iv),
-    );
-}
-// EXPORT_SYMBOL_GPL(hmac_sha384_preparekey);
-
-#[no_mangle]
-pub unsafe extern "C" fn hmac_sha512_preparekey(key: *mut hmac_sha512_key, raw_key: *const u8, raw_key_len: usize) {
-    __hmac_sha512_preparekey(
-        addr_of_mut!((*key).key.istate),
-        addr_of_mut!((*key).key.ostate),
-        raw_key,
-        raw_key_len,
-        addr_of!(sha512_iv),
-    );
-}
-// EXPORT_SYMBOL_GPL(hmac_sha512_preparekey);
-
-#[no_mangle]
-pub unsafe extern "C" fn __hmac_sha512_init(ctx: *mut __hmac_sha512_ctx, key: *const __hmac_sha512_key) {
-    __sha512_init(addr_of_mut!((*ctx).sha_ctx), addr_of!((*key).istate), SHA512_BLOCK_SIZE as u64);
-    (*ctx).ostate = (*key).ostate;
-}
-// EXPORT_SYMBOL_GPL(__hmac_sha512_init);
-
-#[no_mangle]
-pub unsafe extern "C" fn hmac_sha384_init_usingrawkey(ctx: *mut hmac_sha384_ctx, raw_key: *const u8, raw_key_len: usize) {
-    __hmac_sha512_preparekey(
-        addr_of_mut!((*ctx).ctx.sha_ctx.state),
-        addr_of_mut!((*ctx).ctx.ostate),
-        raw_key,
-        raw_key_len,
-        addr_of!(sha384_iv),
-    );
-    (*ctx).ctx.sha_ctx.bytecount_lo = SHA512_BLOCK_SIZE as u64;
-    (*ctx).ctx.sha_ctx.bytecount_hi = 0;
-}
-// EXPORT_SYMBOL_GPL(hmac_sha384_init_usingrawkey);
-
-#[no_mangle]
-pub unsafe extern "C" fn hmac_sha512_init_usingrawkey(ctx: *mut hmac_sha512_ctx, raw_key: *const u8, raw_key_len: usize) {
-    __hmac_sha512_preparekey(
-        addr_of_mut!((*ctx).ctx.sha_ctx.state),
-        addr_of_mut!((*ctx).ctx.ostate),
-        raw_key,
-        raw_key_len,
-        addr_of!(sha512_iv),
-    );
-    (*ctx).ctx.sha_ctx.bytecount_lo = SHA512_BLOCK_SIZE as u64;
-    (*ctx).ctx.sha_ctx.bytecount_hi = 0;
-}
-// EXPORT_SYMBOL_GPL(hmac_sha512_init_usingrawkey);
-
-unsafe fn __hmac_sha512_final(ctx: *mut __hmac_sha512_ctx, out: *mut u8, digest_size: usize) {
-    const BLOCK: usize = SHA512_BLOCK_SIZE as usize;
-
-    /* Generate the padded input for the outer hash in ctx->sha_ctx.buf. */
-    __sha512_final(addr_of_mut!((*ctx).sha_ctx), (*ctx).sha_ctx.buf.as_mut_ptr(), digest_size);
-    let buf = &mut (*ctx).sha_ctx.buf;
-    buf[digest_size..BLOCK].fill(0);
-    buf[digest_size] = 0x80;
-    buf[BLOCK - 4..].copy_from_slice(&((8 * (BLOCK + digest_size)) as u32).to_be_bytes());
-
-    /* Compute the outer hash, which gives the HMAC value. */
-    sha512_blocks(addr_of_mut!((*ctx).ostate), (*ctx).sha_ctx.buf.as_ptr(), 1);
-    let mut i = 0;
-    while i < digest_size {
-        out.add(i).cast::<[u8; 8]>().write_unaligned((*ctx).ostate.h[i / 8].to_be_bytes());
-        i += 8;
-    }
-
-    memzero_explicit(ctx.cast(), core::mem::size_of::<__hmac_sha512_ctx>());
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn hmac_sha384_final(ctx: *mut hmac_sha384_ctx, out: *mut u8) {
-    __hmac_sha512_final(addr_of_mut!((*ctx).ctx), out, SHA384_DIGEST_SIZE as usize);
-}
-// EXPORT_SYMBOL_GPL(hmac_sha384_final);
-
-#[no_mangle]
-pub unsafe extern "C" fn hmac_sha512_final(ctx: *mut hmac_sha512_ctx, out: *mut u8) {
-    __hmac_sha512_final(addr_of_mut!((*ctx).ctx), out, SHA512_DIGEST_SIZE as usize);
-}
-// EXPORT_SYMBOL_GPL(hmac_sha512_final);
-
-#[no_mangle]
-pub unsafe extern "C" fn hmac_sha384(key: *const hmac_sha384_key, data: *const u8, data_len: usize, out: *mut u8) {
-    let mut ctx = core::mem::MaybeUninit::<hmac_sha384_ctx>::uninit();
-
-    hmac_sha384_init(ctx.as_mut_ptr(), key);
-    hmac_sha384_update(ctx.as_mut_ptr(), data, data_len);
-    hmac_sha384_final(ctx.as_mut_ptr(), out);
-}
-// EXPORT_SYMBOL_GPL(hmac_sha384);
-
-#[no_mangle]
-pub unsafe extern "C" fn hmac_sha512(key: *const hmac_sha512_key, data: *const u8, data_len: usize, out: *mut u8) {
-    let mut ctx = core::mem::MaybeUninit::<hmac_sha512_ctx>::uninit();
-
-    hmac_sha512_init(ctx.as_mut_ptr(), key);
-    hmac_sha512_update(ctx.as_mut_ptr(), data, data_len);
-    hmac_sha512_final(ctx.as_mut_ptr(), out);
-}
-// EXPORT_SYMBOL_GPL(hmac_sha512);
-
+/// # Safety
+/// `raw_key` has `raw_key_len` bytes, `data` has `data_len` bytes and `out` has
+/// room for the digest.
 #[no_mangle]
 pub unsafe extern "C" fn hmac_sha384_usingrawkey(
     raw_key: *const u8,
@@ -435,14 +531,93 @@ pub unsafe extern "C" fn hmac_sha384_usingrawkey(
     data_len: usize,
     out: *mut u8,
 ) {
-    let mut ctx = core::mem::MaybeUninit::<hmac_sha384_ctx>::uninit();
+    let mut ctx = MaybeUninit::uninit();
+    let ctx = ctx.as_mut_ptr();
 
-    hmac_sha384_init_usingrawkey(ctx.as_mut_ptr(), raw_key, raw_key_len);
-    hmac_sha384_update(ctx.as_mut_ptr(), data, data_len);
-    hmac_sha384_final(ctx.as_mut_ptr(), out);
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        hmac_sha384_init_usingrawkey(ctx, raw_key, raw_key_len);
+        __sha512_update(&raw mut (*ctx).sha_ctx, data, data_len);
+        hmac_sha384_final(ctx, out);
+    }
 }
-// EXPORT_SYMBOL_GPL(hmac_sha384_usingrawkey);
 
+/// # Safety
+/// `key` is valid for writes and `raw_key` has `raw_key_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn hmac_sha512_preparekey(
+    key: *mut HmacSha512Key,
+    raw_key: *const u8,
+    raw_key_len: usize,
+) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        md::hmac_prepare_key::<Sha512>(
+            &raw mut (*key).istate,
+            &raw mut (*key).ostate,
+            raw_key,
+            raw_key_len,
+            &SHA512_IV,
+            sha512,
+        );
+    }
+}
+
+/// # Safety
+/// `ctx` is valid for writes and `raw_key` has `raw_key_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn hmac_sha512_init_usingrawkey(
+    ctx: *mut HmacSha512Ctx,
+    raw_key: *const u8,
+    raw_key_len: usize,
+) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        md::hmac_prepare_key::<Sha512>(
+            &raw mut (*ctx).sha_ctx.state,
+            &raw mut (*ctx).ostate,
+            raw_key,
+            raw_key_len,
+            &SHA512_IV,
+            sha512,
+        );
+        (*ctx).sha_ctx.bytecount_lo = SHA512_BLOCK_SIZE as u64;
+        (*ctx).sha_ctx.bytecount_hi = 0;
+    }
+}
+
+/// # Safety
+/// `ctx` is initialised and `out` has room for the digest.
+#[no_mangle]
+pub unsafe extern "C" fn hmac_sha512_final(ctx: *mut HmacSha512Ctx, out: *mut u8) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { hmac_final(ctx, out, SHA512_DIGEST_SIZE) }
+}
+
+/// # Safety
+/// `key` is prepared, `data` has `data_len` bytes and `out` has room for the
+/// digest.
+#[no_mangle]
+pub unsafe extern "C" fn hmac_sha512(
+    key: *const HmacSha512Key,
+    data: *const u8,
+    data_len: usize,
+    out: *mut u8,
+) {
+    let mut ctx = MaybeUninit::uninit();
+    let ctx = ctx.as_mut_ptr();
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        __hmac_sha512_init(ctx, key);
+        __sha512_update(&raw mut (*ctx).sha_ctx, data, data_len);
+        hmac_sha512_final(ctx, out);
+    }
+}
+
+/// # Safety
+/// `raw_key` has `raw_key_len` bytes, `data` has `data_len` bytes and `out` has
+/// room for the digest.
 #[no_mangle]
 pub unsafe extern "C" fn hmac_sha512_usingrawkey(
     raw_key: *const u8,
@@ -451,57 +626,13 @@ pub unsafe extern "C" fn hmac_sha512_usingrawkey(
     data_len: usize,
     out: *mut u8,
 ) {
-    let mut ctx = core::mem::MaybeUninit::<hmac_sha512_ctx>::uninit();
+    let mut ctx = MaybeUninit::uninit();
+    let ctx = ctx.as_mut_ptr();
 
-    hmac_sha512_init_usingrawkey(ctx.as_mut_ptr(), raw_key, raw_key_len);
-    hmac_sha512_update(ctx.as_mut_ptr(), data, data_len);
-    hmac_sha512_final(ctx.as_mut_ptr(), out);
-}
-// EXPORT_SYMBOL_GPL(hmac_sha512_usingrawkey);
-
-// #if defined(sha512_mod_init_arch) || defined(CONFIG_CRYPTO_FIPS):
-// sha512_mod_init_arch is defined by the arm, arm64, riscv, s390, sparc and
-// x86 architecture code.
-#[cfg(any(
-    CONFIG_CRYPTO_FIPS,
-    all(
-        CONFIG_CRYPTO_LIB_SHA512_ARCH,
-        any(CONFIG_ARM, CONFIG_ARM64, CONFIG_RISCV, CONFIG_S390, CONFIG_SPARC, CONFIG_X86)
-    )
-))]
-#[link_section = ".init.text"]
-unsafe extern "C" fn sha512_mod_init() -> kernel::ffi::c_int {
-    #[cfg(all(
-        CONFIG_CRYPTO_LIB_SHA512_ARCH,
-        any(CONFIG_ARM, CONFIG_ARM64, CONFIG_RISCV, CONFIG_S390, CONFIG_SPARC, CONFIG_X86)
-    ))]
-    sha512_mod_init_arch();
-    if fips_enabled != 0 {
-        /*
-         * FIPS cryptographic algorithm self-test.  As per the FIPS
-         * Implementation Guidance, testing HMAC-SHA512 satisfies the
-         * test requirement for SHA-384, SHA-512, and HMAC-SHA384 too.
-         */
-        let mut mac = [0u8; SHA512_DIGEST_SIZE as usize];
-
-        hmac_sha512_usingrawkey(
-            fips_test_key.as_ptr(),
-            size_of_val(&fips_test_key),
-            fips_test_data.as_ptr(),
-            size_of_val(&fips_test_data),
-            mac.as_mut_ptr(),
-        );
-        if fips_test_hmac_sha512_value[..] != mac[..] {
-            panic(c"sha512: FIPS self-test failed\n".as_ptr());
-        }
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        hmac_sha512_init_usingrawkey(ctx, raw_key, raw_key_len);
+        __sha512_update(&raw mut (*ctx).sha_ctx, data, data_len);
+        hmac_sha512_final(ctx, out);
     }
-    0
 }
-// subsys_initcall(sha512_mod_init);
-
-// static void __exit sha512_mod_exit(void) {}  module_exit(sha512_mod_exit);
-
-// MODULE_DESCRIPTION("SHA-384, SHA-512, HMAC-SHA384, and HMAC-SHA512 library functions");
-// MODULE_LICENSE("GPL");
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

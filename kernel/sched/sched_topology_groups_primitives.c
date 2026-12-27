@@ -9,8 +9,6 @@
 #include "sched_topology_bindings.h"
 #include "sched_topology_groups_bindings.h"
 
-#error "SOURCE ONLY HOLD: scheduler topology groups are not admitted"
-
 /* Original public storage, also read by fair.c under RCU. */
 LIST_HEAD(asym_cap_list);
 

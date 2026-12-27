@@ -33,10 +33,12 @@ obj-y     = fork.o $(exec-domain-provider) exec_state.o panic.o \
 	    cpu.o exit.o softirq.o resource.o \
 	    sysctl.o capability.o ptrace.o user.o \
 	    signal.o sys.o umh.o workqueue.o pid.o task_work.o \
-	    extable.o params.o \
+	    $(if $(CONFIG_RUST_KERNEL_EXTABLE),extable_rust.o extable_helpers.o,extable.o) params.o \
 	    kthread.o sys_ni.o nsproxy.o nstree.o nscommon.o \
 	    notifier.o ksysfs.o cred.o reboot.o \
-	    async.o $(range-provider) smpboot.o ucount.o regset.o $(ksyms-common-provider)
+	    $(if $(CONFIG_RUST_ASYNC),async_rust.o async_helpers.o,async.o) $(range-provider) smpboot.o ucount.o \
+	    $(if $(CONFIG_RUST_REGSET),regset_rust.o regset_helpers.o,regset.o) \
+	    $(ksyms-common-provider)
 
 include $(srctree)/kernel/fork_rust.mk
 include $(srctree)/kernel/pid_rust.mk
@@ -103,13 +105,13 @@ obj-y += entry/
 obj-y += unwind/
 obj-$(CONFIG_MODULES) += module/
 
-obj-$(CONFIG_KCMP) += kcmp.o
+obj-$(CONFIG_KCMP) += $(if $(CONFIG_RUST_KCMP),kcmp_rust.o kcmp_helpers.o,kcmp.o)
 obj-$(CONFIG_FREEZER) += freezer.o
 obj-$(CONFIG_PROFILING) += profile.o
 obj-$(CONFIG_STACKTRACE) += stacktrace.o
 obj-y += time/
 obj-$(CONFIG_FUTEX) += futex/
-obj-$(CONFIG_GENERIC_ISA_DMA) += dma.o
+obj-$(CONFIG_GENERIC_ISA_DMA) += $(if $(CONFIG_RUST_ISA_DMA_CHANNELS),dma_rust.o dma_helpers.o,dma.o)
 obj-$(CONFIG_SMP) += smp.o
 ifneq ($(CONFIG_SMP),y)
 obj-y += up.o
@@ -131,7 +133,7 @@ obj-$(CONFIG_KEXEC_ELF) += kexec_elf.o
 obj-$(CONFIG_BACKTRACE_SELF_TEST) += backtracetest.o
 obj-$(CONFIG_COMPAT) += compat.o
 obj-$(CONFIG_CGROUPS) += cgroup/
-obj-$(CONFIG_UTS_NS) += utsname.o
+obj-$(CONFIG_UTS_NS) += $(if $(CONFIG_RUST_UTS_NS),utsname_rust.o utsname_helpers.o,utsname.o)
 obj-$(CONFIG_USER_NS) += user_namespace.o
 obj-$(CONFIG_PID_NS) += pid_namespace.o
 obj-$(CONFIG_IKCONFIG) += configs.o
@@ -152,7 +154,7 @@ obj-$(CONFIG_SECCOMP) += seccomp.o
 obj-$(CONFIG_RELAY) += relay.o
 obj-$(CONFIG_SYSCTL) += utsname_sysctl.o
 obj-$(CONFIG_TASK_DELAY_ACCT) += delayacct.o
-obj-$(CONFIG_TASKSTATS) += taskstats.o tsacct.o
+obj-$(CONFIG_TASKSTATS) += taskstats.o $(if $(CONFIG_RUST_TSACCT),tsacct_rust.o tsacct_helpers.o,tsacct.o)
 obj-$(CONFIG_TRACEPOINTS) += tracepoint.o
 obj-$(CONFIG_LATENCYTOP) += latencytop.o
 obj-$(CONFIG_FUNCTION_TRACER) += trace/
@@ -178,7 +180,7 @@ obj-$(CONFIG_JUMP_LABEL) += jump_label.o
 obj-$(CONFIG_CONTEXT_TRACKING) += context_tracking.o
 obj-$(CONFIG_TORTURE_TEST) += torture.o
 
-obj-$(CONFIG_HAS_IOMEM) += iomem.o
+obj-$(CONFIG_HAS_IOMEM) += $(if $(CONFIG_RUST_MEMREMAP),iomem_rust.o iomem_helpers.o,iomem.o)
 obj-$(CONFIG_RSEQ) += rseq.o
 ifeq ($(CONFIG_RUST_RSEQ),y)
 obj-y += rseq_helpers.o

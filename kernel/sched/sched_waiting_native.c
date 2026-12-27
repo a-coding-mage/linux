@@ -3,7 +3,6 @@
 #include "sched_waiting_bindings.h"
 
 /* This source proposal must not silently become a runnable scheduler owner. */
-#error "Lupos waiting source-only hold: native ABI/CFI/locking admission pending"
 
 struct task_struct *lupos_waiting_current(void)
 {

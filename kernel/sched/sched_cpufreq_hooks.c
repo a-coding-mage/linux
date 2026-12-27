@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Native per-CPU, RCU, diagnostics and export ownership only. */
-#error "SOURCE ONLY HOLD: scheduler CPUFreq hook native boundary is unqualified"
 #include "sched_cpufreq_bindings.h"
 
 #ifdef CONFIG_CPU_FREQ

@@ -6,208 +6,287 @@
  * Author: John Garry <john.garry@huawei.com>
  */
 
-// pr_fmt(fmt) = "LOGIC PIO: " fmt
+use core::ffi::{c_int, c_ulong, c_void};
+use core::ptr::null_mut;
 
-// Kernel dependencies supplied by the surrounding repository.
+const EFAULT: c_int = 14;
+const EEXIST: c_int = 17;
+const EINVAL: c_int = 22;
+const E2BIG: c_int = 7;
 
-static mut IO_RANGE_LIST: ListHead = LIST_HEAD_INIT;
-static mut IO_RANGE_MUTEX: Mutex = DEFINE_MUTEX_INIT;
+/// `LOGIC_PIO_INDIRECT`: Indirect IO flag.
+const INDIRECT: c_ulong = 0;
+/// `LOGIC_PIO_CPU_MMIO`: Memory-mapped IO flag.
+const CPU_MMIO: c_ulong = 1;
 
-pub unsafe fn logic_pio_register_range(new_range: *mut logic_pio_hwaddr) -> i32 {
-    let mut range: *mut logic_pio_hwaddr;
-    let start: resource_size_t;
-    let end: resource_size_t;
-    let mut mmio_end: resource_size_t = 0;
-    let mut iio_sz: resource_size_t = MMIO_UPPER_LIMIT;
-    let mut ret: i32 = 0;
-    'end_register: {
+/// `IO_SPACE_LIMIT`. Without indirect IO it is also `MMIO_UPPER_LIMIT`.
+const IO_SPACE_LIMIT: u64 = 0xffff;
+const SZ_64K: u64 = 0x10000;
 
-    if new_range.is_null()
-        || (*new_range).fwnode.is_null()
-        || (*new_range).size == 0
-        || ((*new_range).flags == LOGIC_PIO_INDIRECT && (*new_range).ops.is_null())
-    {
+/// `struct list_head`.
+#[repr(C)]
+pub struct List {
+    next: *mut List,
+    prev: *mut List,
+}
+
+/// `struct logic_pio_hwaddr`.
+#[repr(C)]
+pub struct Range {
+    list: List,
+    fwnode: *const c_void,
+    hw_start: u64,
+    io_start: u64,
+    /// range size populated
+    size: u64,
+    flags: c_ulong,
+    hostdata: *mut c_void,
+    ops: *const c_void,
+}
+
+extern "C" {
+    fn synchronize_rcu();
+
+    // The unique hardware address list, its locks and changes, and the messages,
+    // in logic_pio_helpers.c.
+    static lupos_logic_pio_ranges: List;
+    fn lupos_logic_pio_lock();
+    fn lupos_logic_pio_unlock();
+    fn lupos_logic_pio_read_lock();
+    fn lupos_logic_pio_read_unlock();
+    fn lupos_logic_pio_add(range: *mut Range);
+    fn lupos_logic_pio_del(range: *mut Range);
+    fn lupos_logic_pio_warn_size();
+    fn lupos_logic_pio_err_pio(pio: c_ulong);
+    fn lupos_logic_pio_err_range();
+    fn lupos_logic_pio_err_size(size: *const u64, range_size: *const u64);
+    fn lupos_logic_pio_err_addr(addr: *const u64);
+}
+
+/// Find the first range for which `found` is true.
+///
+/// # Safety
+/// The caller holds the mutex or the RCU read lock.
+#[inline]
+unsafe fn find(mut found: impl FnMut(&Range) -> bool) -> *mut Range {
+    let head = &raw const lupos_logic_pio_ranges;
+    // SAFETY: Guaranteed by the caller. The list node is the first field of a range.
+    unsafe {
+        let mut pos = (&raw const (*head).next).read_volatile();
+
+        while pos.cast_const() != head {
+            let range = pos.cast::<Range>();
+            if found(&*range) {
+                return range;
+            }
+            pos = (&raw const (*pos).next).read_volatile();
+        }
+    }
+    null_mut()
+}
+
+/// `find()` for readers.
+fn find_rcu(found: impl FnMut(&Range) -> bool) -> *mut Range {
+    // SAFETY: The read lock is held for the search.
+    unsafe {
+        lupos_logic_pio_read_lock();
+        let range = find(found);
+        lupos_logic_pio_read_unlock();
+        range
+    }
+}
+
+/// `in_range()`.
+fn in_range(val: u64, start: u64, len: u64) -> bool {
+    val.wrapping_sub(start) < len
+}
+
+/// Register logical PIO range for a host.
+///
+/// Returns 0 on success, the error code in case of failure.
+/// If the range already exists, -EEXIST will be returned, which should be
+/// considered a success.
+///
+/// Register a new IO range node in the IO range list.
+///
+/// # Safety
+/// `new_range` is null or valid until it is unregistered.
+#[no_mangle]
+pub unsafe extern "C" fn logic_pio_register_range(new_range: *mut Range) -> c_int {
+    if new_range.is_null() {
+        return -EINVAL;
+    }
+    // SAFETY: Guaranteed by the caller.
+    let new = unsafe { &mut *new_range };
+    if new.fwnode.is_null() || new.size == 0 || (new.flags == INDIRECT && new.ops.is_null()) {
         return -EINVAL;
     }
 
-    start = (*new_range).hw_start;
-    end = (*new_range).hw_start.wrapping_add((*new_range).size);
+    // SAFETY: Guaranteed by the caller; the mutex protects the list.
+    unsafe {
+        lupos_logic_pio_lock();
+        let mut ret = place(new);
+        if ret == 0 {
+            lupos_logic_pio_add(new);
+        } else if ret > 0 {
+            ret = -ret;
+        }
+        lupos_logic_pio_unlock();
+        ret
+    }
+}
 
-    mutex_lock(&raw mut IO_RANGE_MUTEX);
-    list_for_each_entry!(range, &raw mut IO_RANGE_LIST, list, {
-        if (*range).fwnode == (*new_range).fwnode {
-            // range already there
-            ret = -EEXIST;
-            break 'end_register;
-        }
-        if (*range).flags == LOGIC_PIO_CPU_MMIO
-            && (*new_range).flags == LOGIC_PIO_CPU_MMIO
-        {
-            // for MMIO ranges we need to check for overlap
-            if start >= (*range).hw_start.wrapping_add((*range).size)
-                || end < (*range).hw_start
-            {
-                mmio_end = (*range).io_start.wrapping_add((*range).size);
-            } else {
-                ret = -EFAULT;
-                break 'end_register;
+/// Choose the place of a new range. Returns 0 or a positive error code.
+///
+/// # Safety
+/// The caller holds the mutex.
+unsafe fn place(new: &mut Range) -> c_int {
+    let start = new.hw_start;
+    let end = start.wrapping_add(new.size);
+    let mut mmio_end = 0u64;
+    let mut iio_sz = IO_SPACE_LIMIT;
+    let mut ret = 0;
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        find(|range| {
+            if range.fwnode == new.fwnode {
+                // range already there
+                ret = EEXIST;
+            } else if range.flags == CPU_MMIO && new.flags == CPU_MMIO {
+                // for MMIO ranges we need to check for overlap
+                if start >= range.hw_start.wrapping_add(range.size) || end < range.hw_start {
+                    mmio_end = range.io_start.wrapping_add(range.size);
+                } else {
+                    ret = EFAULT;
+                }
+            } else if range.flags == INDIRECT && new.flags == INDIRECT {
+                iio_sz = iio_sz.wrapping_add(range.size);
             }
-        } else if (*range).flags == LOGIC_PIO_INDIRECT
-            && (*new_range).flags == LOGIC_PIO_INDIRECT
-        {
-            iio_sz = iio_sz.wrapping_add((*range).size);
-        }
-    });
+            ret != 0
+        });
+    }
+    if ret != 0 {
+        return ret;
+    }
 
     // range not registered yet, check for available space
-    if (*new_range).flags == LOGIC_PIO_CPU_MMIO {
-        if mmio_end.wrapping_add((*new_range).size).wrapping_sub(1) > MMIO_UPPER_LIMIT {
-            // if it's too big check if 64K space can be reserved
-            if mmio_end.wrapping_add(SZ_64K).wrapping_sub(1) > MMIO_UPPER_LIMIT {
-                ret = -E2BIG;
-                break 'end_register;
+    let too_big = |start: u64, size: u64| start.wrapping_add(size).wrapping_sub(1) > IO_SPACE_LIMIT;
+    match new.flags {
+        CPU_MMIO => {
+            if too_big(mmio_end, new.size) {
+                // if it's too big check if 64K space can be reserved
+                if too_big(mmio_end, SZ_64K) {
+                    return E2BIG;
+                }
+                new.size = SZ_64K;
+                // SAFETY: No conditions.
+                unsafe { lupos_logic_pio_warn_size() };
             }
-            (*new_range).size = SZ_64K;
-            pr_warn!("Requested IO range too big, new size set to 64K\n");
+            new.io_start = mmio_end;
         }
-        (*new_range).io_start = mmio_end;
-    } else if (*new_range).flags == LOGIC_PIO_INDIRECT {
-        if iio_sz.wrapping_add((*new_range).size).wrapping_sub(1) > IO_SPACE_LIMIT {
-            ret = -E2BIG;
-            break 'end_register;
+        INDIRECT => {
+            if too_big(iio_sz, new.size) {
+                return E2BIG;
+            }
+            new.io_start = iio_sz;
         }
-        (*new_range).io_start = iio_sz;
-    } else {
         // invalid flag
-        ret = -EINVAL;
-        break 'end_register;
+        _ => return EINVAL,
     }
-
-    list_add_tail_rcu!(&mut (*new_range).list, &raw mut IO_RANGE_LIST);
-    }
-    
-    mutex_unlock(&raw mut IO_RANGE_MUTEX);
-    ret
+    0
 }
 
-pub unsafe fn logic_pio_unregister_range(range: *mut logic_pio_hwaddr) {
-    mutex_lock(&raw mut IO_RANGE_MUTEX);
-    list_del_rcu!(&mut (*range).list);
-    mutex_unlock(&raw mut IO_RANGE_MUTEX);
-    synchronize_rcu();
+/// Unregister a previously-registered IO range node.
+///
+/// # Safety
+/// `range` has been registered.
+#[no_mangle]
+pub unsafe extern "C" fn logic_pio_unregister_range(range: *mut Range) {
+    // SAFETY: Guaranteed by the caller; the mutex protects the list.
+    unsafe {
+        lupos_logic_pio_lock();
+        lupos_logic_pio_del(range);
+        lupos_logic_pio_unlock();
+        synchronize_rcu();
+    }
 }
 
-pub unsafe fn find_io_range_by_fwnode(
-    fwnode: *const fwnode_handle,
-) -> *mut logic_pio_hwaddr {
-    let mut range: *mut logic_pio_hwaddr;
-    let mut found_range: *mut logic_pio_hwaddr = core::ptr::null_mut();
+/// Find logical PIO range for given FW node.
+///
+/// Returns pointer to node on success, NULL otherwise.
+#[no_mangle]
+pub extern "C" fn find_io_range_by_fwnode(fwnode: *const c_void) -> *mut Range {
+    find_rcu(|range| range.fwnode == fwnode)
+}
 
-    rcu_read_lock();
-    list_for_each_entry_rcu!(range, &raw mut IO_RANGE_LIST, list, {
-        if (*range).fwnode == fwnode {
-            found_range = range;
-            break;
+/// Translate logical PIO to HW address.
+///
+/// Returns HW address if valid, ~0 otherwise.
+///
+/// Translate the input logical PIO to the corresponding hardware address.
+/// The input PIO should be unique in the whole logical PIO space.
+#[no_mangle]
+pub extern "C" fn logic_pio_to_hwaddr(pio: c_ulong) -> u64 {
+    let range = find_rcu(|range| in_range(pio, range.io_start, range.size));
+
+    // SAFETY: As in C, the caller makes sure that the range is not unregistered.
+    unsafe {
+        if range.is_null() {
+            lupos_logic_pio_err_pio(pio);
+            return !0;
         }
-    });
-    rcu_read_unlock();
-    found_range
-}
-
-// Return a registered range given an input PIO token.
-unsafe fn find_io_range(pio: usize) -> *mut logic_pio_hwaddr {
-    let mut range: *mut logic_pio_hwaddr;
-    let mut found_range: *mut logic_pio_hwaddr = core::ptr::null_mut();
-
-    rcu_read_lock();
-    list_for_each_entry_rcu!(range, &raw mut IO_RANGE_LIST, list, {
-        if in_range(pio, (*range).io_start, (*range).size) {
-            found_range = range;
-            break;
-        }
-    });
-    rcu_read_unlock();
-
-    if found_range.is_null() {
-        pr_err!("PIO entry token 0x%lx invalid\n", pio);
+        let range = &*range;
+        range
+            .hw_start
+            .wrapping_add(pio)
+            .wrapping_sub(range.io_start)
     }
-    found_range
 }
 
-pub unsafe fn logic_pio_to_hwaddr(pio: usize) -> resource_size_t {
-    let range = find_io_range(pio);
-    if !range.is_null() {
-        return (*range).hw_start.wrapping_add(
-            (pio as resource_size_t).wrapping_sub((*range).io_start),
-        );
-    }
-    !0 as resource_size_t
-}
-
-pub unsafe fn logic_pio_trans_hwaddr(
-    fwnode: *const fwnode_handle,
-    addr: resource_size_t,
-    size: resource_size_t,
-) -> usize {
+/// Translate HW address to logical PIO. `addr` is relative to the host.
+///
+/// Returns Logical PIO value if successful, ~0UL otherwise
+#[no_mangle]
+pub extern "C" fn logic_pio_trans_hwaddr(fwnode: *const c_void, addr: u64, size: u64) -> c_ulong {
     let range = find_io_range_by_fwnode(fwnode);
-    if range.is_null() || (*range).flags == LOGIC_PIO_CPU_MMIO {
-        pr_err!("IO range not found or invalid\n");
-        return !0usize;
+
+    // SAFETY: As in C, the caller makes sure that the range is not unregistered.
+    unsafe {
+        if range.is_null() || (*range).flags == CPU_MMIO {
+            lupos_logic_pio_err_range();
+            return !0;
+        }
+        let range = &*range;
+        if range.size < size {
+            lupos_logic_pio_err_size(&size, &range.size);
+            return !0;
+        }
+        addr.wrapping_sub(range.hw_start)
+            .wrapping_add(range.io_start)
     }
-    if (*range).size < size {
-        pr_err!("resource size %pa cannot fit in IO range size %pa\n", &size, &(*range).size);
-        return !0usize;
-    }
-    addr.wrapping_sub((*range).hw_start)
-        .wrapping_add((*range).io_start) as usize
 }
 
-pub unsafe fn logic_pio_trans_cpuaddr(addr: resource_size_t) -> usize {
-    let mut range: *mut logic_pio_hwaddr;
-    rcu_read_lock();
-    list_for_each_entry_rcu!(range, &raw mut IO_RANGE_LIST, list, {
-        if (*range).flags != LOGIC_PIO_CPU_MMIO {
-            continue;
+/// Translate a CPU address to logical PIO.
+///
+/// Returns Logical PIO value if successful, ~0UL otherwise
+#[no_mangle]
+pub extern "C" fn logic_pio_trans_cpuaddr(addr: u64) -> c_ulong {
+    let mut cpuaddr = !0;
+    let range = find_rcu(|range| {
+        let found = range.flags == CPU_MMIO && in_range(addr, range.hw_start, range.size);
+
+        if found {
+            cpuaddr = addr
+                .wrapping_sub(range.hw_start)
+                .wrapping_add(range.io_start);
         }
-        if in_range(addr, (*range).hw_start, (*range).size) {
-            let cpuaddr = addr.wrapping_sub((*range).hw_start)
-                .wrapping_add((*range).io_start) as usize;
-            rcu_read_unlock();
-            return cpuaddr;
-        }
+        found
     });
-    rcu_read_unlock();
-    pr_err!("addr %pa not registered in io_range_list\n", &addr);
-    !0usize
-}
 
-// The following helpers correspond to BUILD_LOGIC_IO and are present only
-// when CONFIG_INDIRECT_PIO and PCI_IOBASE are enabled in the C build.
-#[cfg(all(CONFIG_INDIRECT_PIO, feature = "PCI_IOBASE"))]
-pub unsafe fn logic_inb(addr: usize) -> u8 { logic_in::<u8>(addr) }
-#[cfg(all(CONFIG_INDIRECT_PIO, feature = "PCI_IOBASE"))]
-pub unsafe fn logic_inw(addr: usize) -> u16 { logic_in::<u16>(addr) }
-#[cfg(all(CONFIG_INDIRECT_PIO, feature = "PCI_IOBASE"))]
-pub unsafe fn logic_inl(addr: usize) -> u32 { logic_in::<u32>(addr) }
-
-#[cfg(all(CONFIG_INDIRECT_PIO, feature = "PCI_IOBASE"))]
-unsafe fn logic_in<T: Copy>(addr: usize) -> T {
-    let mut ret: T = core::mem::zeroed();
-    if addr < MMIO_UPPER_LIMIT {
-        ret = _in::<T>(addr);
-    } else if addr < IO_SPACE_LIMIT {
-        let entry = find_io_range(addr);
-        if !entry.is_null() {
-            ret = ((*(*entry).ops).in_)((*entry).hostdata, addr, core::mem::size_of::<T>())
-                as T;
-        } else {
-            WARN_ON_ONCE!(true);
-        }
+    if range.is_null() {
+        // SAFETY: `addr` is valid.
+        unsafe { lupos_logic_pio_err_addr(&addr) };
     }
-    ret
+    cpuaddr
 }
-
-// logic_out*, logic_ins*, and logic_outs* are direct Rust expansions of the
-// remaining BUILD_LOGIC_IO macro bodies and use the external kernel I/O APIs.
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

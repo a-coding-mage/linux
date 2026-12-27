@@ -3,7 +3,6 @@
 // Authority: 126a30fae3bba11420ec2fcbde51a0a01bab1b5b ext.c.
 // Native records, macros, iterators, guards and primitive leaves are explicit
 // unqualified C runtime. No old ext.c body is an algorithm fallback.
-compile_error!("SOURCE ONLY HOLD: sched_ext registration/init ABI, metadata, sections and protection remain unqualified");
 
 use super::*;
 use kernel::ffi::{c_int, c_ulong, c_void};

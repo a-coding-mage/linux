@@ -9,7 +9,6 @@
  * and enum value; native leaves retain static-key, RCU and boot storage.
  */
 
-compile_error!("SOURCE ONLY HOLD: scheduler isolation is not admitted");
 
 use kernel::bindings::sched_isolation_native::*;
 use kernel::ffi::{

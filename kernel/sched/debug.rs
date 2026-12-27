@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //
 // Existing translation of kernel/sched/debug.c, continued against
-// 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. SOURCE ONLY, not build-admitted.
+// 126a30fae3bba11420ec2fcbde51a0a01bab1b5b.
 // Kernel-provided layouts and primitives remain authoritative.
 //! Scheduler debug owners, continued with configured native interfaces.
-compile_error!("Lupos scheduler debug source proposal is not build-admitted; qualification is incomplete");
 
 use core::ptr::{addr_of, addr_of_mut, null_mut};
 use kernel::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};

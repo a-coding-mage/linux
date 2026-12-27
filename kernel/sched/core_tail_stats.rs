@@ -7,7 +7,7 @@ pub unsafe extern "C" fn nr_running() -> c_uint {
     unsafe {
         let mut sum: c_uint = 0;
         let mut cpu = lupos_core_cpu_next(-1, lupos_core_cpu_online_mask());
-        while cpu < nr_cpu_ids as c_int {
+        while cpu < lupos_core_nr_cpu_ids() as c_int {
             sum = sum.wrapping_add((*lupos_core_cpu_rq(cpu)).nr_running);
             cpu = lupos_core_cpu_next(cpu, lupos_core_cpu_online_mask());
         }
@@ -37,7 +37,7 @@ pub unsafe extern "C" fn nr_context_switches() -> u64 {
     unsafe {
         let mut sum = 0u64;
         let mut cpu = lupos_core_cpu_next(-1, lupos_core_cpu_possible_mask());
-        while cpu < nr_cpu_ids as c_int {
+        while cpu < lupos_core_nr_cpu_ids() as c_int {
             sum = sum.wrapping_add((*lupos_core_cpu_rq(cpu)).nr_switches);
             cpu = lupos_core_cpu_next(cpu, lupos_core_cpu_possible_mask());
         }
@@ -59,7 +59,7 @@ pub unsafe extern "C" fn nr_iowait() -> c_uint {
     unsafe {
         let mut sum: c_uint = 0;
         let mut cpu = lupos_core_cpu_next(-1, lupos_core_cpu_possible_mask());
-        while cpu < nr_cpu_ids as c_int {
+        while cpu < lupos_core_nr_cpu_ids() as c_int {
             sum = sum.wrapping_add(nr_iowait_cpu(cpu));
             cpu = lupos_core_cpu_next(cpu, lupos_core_cpu_possible_mask());
         }

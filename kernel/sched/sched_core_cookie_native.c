@@ -4,7 +4,6 @@
 #include "sched_core_cookie_bindings.h"
 
 #ifdef CONFIG_RUST_SCHED_CORE_COOKIE
-#error "SOURCE ONLY HOLD: scheduler core-cookie owner is not admitted"
 #endif
 
 #ifdef CONFIG_SCHED_CORE

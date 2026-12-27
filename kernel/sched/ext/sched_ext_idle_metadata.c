@@ -3,7 +3,6 @@
  * an explicit, unqualified C runtime boundary. Include in the native policy
  * translation unit only after independent admission; never assume standalone
  * object linkage for the locally emitted BTF ID sets/context-filter users. */
-#error "SOURCE ONLY HOLD: sched_ext idle BTF and callback admission is pending"
 #include "sched_ext_idle_bindings.h"
 #include "sched_ext_core_structops_btf_bindings.h"
 

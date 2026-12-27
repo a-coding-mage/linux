@@ -5,61 +5,77 @@
  * Copyright (c) 2013 Dmitry Kasatkin <d.kasatkin@samsung.com>
  */
 
-// The following names and constants are supplied by the corresponding Rust
-// translation of <crypto/hash_info.h> and the hash implementations.
+// The order is that of enum hash_algo in include/uapi/linux/hash_info.h.
 
-pub static hash_algo_name: [*const kernel::ffi::c_char; HASH_ALGO__LAST] = [
-    b"md4\0".as_ptr() as *const kernel::ffi::c_char,
-    b"md5\0".as_ptr() as *const kernel::ffi::c_char,
-    b"sha1\0".as_ptr() as *const kernel::ffi::c_char,
-    b"rmd160\0".as_ptr() as *const kernel::ffi::c_char,
-    b"sha256\0".as_ptr() as *const kernel::ffi::c_char,
-    b"sha384\0".as_ptr() as *const kernel::ffi::c_char,
-    b"sha512\0".as_ptr() as *const kernel::ffi::c_char,
-    b"sha224\0".as_ptr() as *const kernel::ffi::c_char,
-    b"rmd128\0".as_ptr() as *const kernel::ffi::c_char,
-    b"rmd256\0".as_ptr() as *const kernel::ffi::c_char,
-    b"rmd320\0".as_ptr() as *const kernel::ffi::c_char,
-    b"wp256\0".as_ptr() as *const kernel::ffi::c_char,
-    b"wp384\0".as_ptr() as *const kernel::ffi::c_char,
-    b"wp512\0".as_ptr() as *const kernel::ffi::c_char,
-    b"tgr128\0".as_ptr() as *const kernel::ffi::c_char,
-    b"tgr160\0".as_ptr() as *const kernel::ffi::c_char,
-    b"tgr192\0".as_ptr() as *const kernel::ffi::c_char,
-    b"sm3\0".as_ptr() as *const kernel::ffi::c_char,
-    b"streebog256\0".as_ptr() as *const kernel::ffi::c_char,
-    b"streebog512\0".as_ptr() as *const kernel::ffi::c_char,
-    b"sha3-256\0".as_ptr() as *const kernel::ffi::c_char,
-    b"sha3-384\0".as_ptr() as *const kernel::ffi::c_char,
-    b"sha3-512\0".as_ptr() as *const kernel::ffi::c_char,
+use core::ffi::{c_char, c_int, CStr};
+
+const HASH_ALGO_LAST: usize = 23;
+
+/// A pointer to a constant string, which any CPU may read.
+#[repr(transparent)]
+pub struct Name(*const c_char);
+
+// SAFETY: The strings are constant.
+unsafe impl Sync for Name {}
+
+const fn name(s: &'static CStr) -> Name {
+    Name(s.as_ptr())
+}
+
+/// The name of each hash algorithm.
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static hash_algo_name: [Name; HASH_ALGO_LAST] = [
+    name(c"md4"),
+    name(c"md5"),
+    name(c"sha1"),
+    name(c"rmd160"),
+    name(c"sha256"),
+    name(c"sha384"),
+    name(c"sha512"),
+    name(c"sha224"),
+    name(c"rmd128"),
+    name(c"rmd256"),
+    name(c"rmd320"),
+    name(c"wp256"),
+    name(c"wp384"),
+    name(c"wp512"),
+    name(c"tgr128"),
+    name(c"tgr160"),
+    name(c"tgr192"),
+    name(c"sm3"),
+    name(c"streebog256"),
+    name(c"streebog512"),
+    name(c"sha3-256"),
+    name(c"sha3-384"),
+    name(c"sha3-512"),
 ];
-// EXPORT_SYMBOL_GPL(hash_algo_name);
 
-pub static hash_digest_size: [kernel::ffi::c_int; HASH_ALGO__LAST] = [
-    MD5_DIGEST_SIZE,
-    MD5_DIGEST_SIZE,
-    SHA1_DIGEST_SIZE,
-    RMD160_DIGEST_SIZE,
-    SHA256_DIGEST_SIZE,
-    SHA384_DIGEST_SIZE,
-    SHA512_DIGEST_SIZE,
-    SHA224_DIGEST_SIZE,
-    RMD128_DIGEST_SIZE,
-    RMD256_DIGEST_SIZE,
-    RMD320_DIGEST_SIZE,
-    WP256_DIGEST_SIZE,
-    WP384_DIGEST_SIZE,
-    WP512_DIGEST_SIZE,
-    TGR128_DIGEST_SIZE,
-    TGR160_DIGEST_SIZE,
-    TGR192_DIGEST_SIZE,
-    SM3256_DIGEST_SIZE,
-    STREEBOG256_DIGEST_SIZE,
-    STREEBOG512_DIGEST_SIZE,
-    SHA3_256_DIGEST_SIZE,
-    SHA3_384_DIGEST_SIZE,
-    SHA3_512_DIGEST_SIZE,
+/// The digest size of each hash algorithm in bytes.
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static hash_digest_size: [c_int; HASH_ALGO_LAST] = [
+    16, // md4
+    16, // md5
+    20, // sha1
+    20, // rmd160
+    32, // sha256
+    48, // sha384
+    64, // sha512
+    28, // sha224
+    16, // rmd128
+    32, // rmd256
+    40, // rmd320
+    32, // wp256
+    48, // wp384
+    64, // wp512
+    16, // tgr128
+    20, // tgr160
+    24, // tgr192
+    32, // sm3
+    32, // streebog256
+    64, // streebog512
+    32, // sha3-256
+    48, // sha3-384
+    64, // sha3-512
 ];
-// EXPORT_SYMBOL_GPL(hash_digest_size);
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

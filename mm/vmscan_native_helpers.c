@@ -397,7 +397,7 @@ struct lruvec * rust_vs_lruvec_live_lock_irq(struct lruvec *lv) { return lruvec_
 #ifdef CONFIG_LRU_GEN
 bool rust_vs_mapping_unevictable(const struct address_space *m) { return mapping_unevictable(m); }
 #endif
-#ifdef CONFIG_LRU_GEN
+#if defined(CONFIG_LRU_GEN) && defined(CONFIG_MEMCG)
 struct mem_cgroup * rust_vs_mem_cgroup_from_task(struct task_struct *t) { return mem_cgroup_from_task(t); }
 #endif
 #ifdef CONFIG_LRU_GEN

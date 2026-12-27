@@ -10,94 +10,79 @@
  * The GNU MP Library is free software; you can redistribute it and/or modify
  * it under the terms of either:
  *
- *   * The GNU Lesser General Public License as published by the Free
+ *   * the GNU Lesser General Public License as published by the Free
  *     Software Foundation; either version 3 of the License, or (at your
  *     option) any later version.
  *
  * or
  *
  *   * the GNU General Public License as published by the Free Software
- *     Foundation; either version 2 of the License, or (at your
- *     option) any later version.
+ *     Foundation; either version 2 of the License, or (at your option) any
+ *     later version.
  *
  * or both in parallel, as here.
+ *
+ * The GNU MP Library is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
+ *
+ * You should have received copies of the GNU General Public License and the
+ * GNU Lesser General Public License along with the GNU MP Library.  If not,
+ * see https://www.gnu.org/licenses/.
  */
 
-// Declarations supplied by mpi-internal.h and the kernel build environment.
-pub type MpiLimb = ::kernel::ffi::c_ulong;
+use super::inline::{mpihelp_add_1, mpihelp_sub_1};
+use super::internal::*;
+use super::{mpi_normalize, mpi_resize};
+use core::ffi::{c_int, c_uint, c_ulong};
 
-#[repr(C)]
-pub struct MpiStruct {
-    pub nlimbs: ::kernel::ffi::c_uint,
-    pub sign: ::kernel::ffi::c_int,
-    pub d: *mut MpiLimb,
-}
+/// W = U - VVAL.
+///
+/// # Safety
+/// Both arguments are valid numbers and may be the same.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_sub_ui(w: Mpi, u: Mpi, vval: c_ulong) -> c_int {
+    // SAFETY: Guaranteed by the caller; W gets room for U and a carry.
+    unsafe {
+        let usize = (*u).nlimbs;
 
-pub type MPI = *mut MpiStruct;
+        if usize == 0 {
+            if mpi_resize(w, 1) < 0 {
+                return -ENOMEM;
+            }
+            *(*w).d = vval;
+            (*w).nlimbs = (vval != 0) as c_int;
+            (*w).sign = (vval != 0) as c_int;
+            return 0;
+        }
 
-unsafe extern "C" {
-    fn mpi_resize(a: MPI, nlimbs: ::kernel::ffi::c_uint) -> ::kernel::ffi::c_int;
-    fn mpihelp_add_1(
-        res_ptr: *mut MpiLimb,
-        s1_ptr: *const MpiLimb,
-        size: ::kernel::ffi::c_uint,
-        s2_limb: MpiLimb,
-    ) -> MpiLimb;
-    fn mpihelp_sub_1(
-        res_ptr: *mut MpiLimb,
-        s1_ptr: *const MpiLimb,
-        size: ::kernel::ffi::c_uint,
-        s2_limb: MpiLimb,
-    ) -> MpiLimb;
-    fn mpi_normalize(a: MPI);
-}
-
-const ENOMEM: ::kernel::ffi::c_int = 12;
-
-pub unsafe fn mpi_sub_ui(w: MPI, u: MPI, vval: ::kernel::ffi::c_ulong) -> ::kernel::ffi::c_int {
-    if (*u).nlimbs == 0 {
-        if mpi_resize(w, 1) < 0 {
+        // If not space for W (and possible carry), increase space.
+        if mpi_resize(w, usize as c_uint + 1) != 0 {
             return -ENOMEM;
         }
-        *(*w).d = vval;
-        (*w).nlimbs = (vval != 0) as ::kernel::ffi::c_uint;
-        (*w).sign = (vval != 0) as ::kernel::ffi::c_int;
-        return 0;
-    }
+        // After the resize, because U may be the same as W.
+        let (up, wp) = ((*u).d, (*w).d);
 
-    /* If not space for W (and possible carry), increase space. */
-    if mpi_resize(w, (*u).nlimbs + 1) != 0 {
-        return -ENOMEM;
-    }
-
-    if (*u).sign != 0 {
-        let cy: MpiLimb;
-
-        cy = mpihelp_add_1((*w).d, (*u).d, (*u).nlimbs, vval as MpiLimb);
-        *(*w).d.add((*u).nlimbs as usize) = cy;
-        (*w).nlimbs = (*u).nlimbs + cy as ::kernel::ffi::c_uint;
-        (*w).sign = 1;
-    } else {
-        /* The signs are different.  Need exact comparison to determine
-         * which operand to subtract from which.
-         */
-        if (*u).nlimbs == 1 && *(*u).d < vval {
-            *(*w).d = vval - *(*u).d;
+        if (*u).sign != 0 {
+            let cy = mpihelp_add_1(wp, up, usize, vval);
+            *wp.offset(usize as isize) = cy;
+            (*w).nlimbs = usize + cy as c_int;
+            (*w).sign = 1;
+        } else if usize == 1 && *up < vval {
+            // The signs are different. Need exact comparison to determine
+            // which operand to subtract from which.
+            *wp = vval - *up;
             (*w).nlimbs = 1;
             (*w).sign = 1;
         } else {
-            mpihelp_sub_1((*w).d, (*u).d, (*u).nlimbs, vval as MpiLimb);
-            /* Size can decrease with at most one limb. */
-            (*w).nlimbs = (*u).nlimbs
-                - (*(*w).d.add(((*u).nlimbs - 1) as usize) == 0) as ::kernel::ffi::c_uint;
+            mpihelp_sub_1(wp, up, usize, vval);
+            // Size can decrease with at most one limb.
+            (*w).nlimbs = usize - (*wp.offset(usize as isize - 1) == 0) as c_int;
             (*w).sign = 0;
         }
-    }
 
-    mpi_normalize(w);
+        mpi_normalize(w);
+    }
     0
 }
-
-// EXPORT_SYMBOL_GPL(mpi_sub_ui);
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

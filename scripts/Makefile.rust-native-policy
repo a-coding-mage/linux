@@ -31,9 +31,13 @@ rust-native-policy-inputs := $(rust-native-policy-source) \
 	$(srctree)/scripts/rust-core-stack-policy.pl \
 	$(srctree)/scripts/rust-native-policy-owners \
 	$(srctree)/scripts/rust-native-codegen.pl \
+	$(srctree)/scripts/rust-native-inline.pl \
 	$(srctree)/scripts/Makefile.rust-native-policy
 rust-native-policy-check = $(PERL) $(srctree)/scripts/rust-core-stack-policy.pl
 rust-native-policy-owner = $(obj)/$(target-stem)
+# An owner may list $(obj)/<leaf>.inline.ll files here, target-specific and as
+# prerequisites. Clang can then inline those C leaves, as it does in C.
+rust-native-inline :=
 rust_native_ir = \
 	$(PERL) $(srctree)/scripts/rust-native-codegen.pl --check-policy $(CC) $(c_flags) && \
 	$(CC) $(subst $(depfile),$@.native.d,$(c_flags)) -S -emit-llvm \
@@ -43,11 +47,16 @@ rust_native_ir = \
 	$(rust_common_cmd) $$rust_native_debug_flags -Zstack-protector=strong \
 		--emit=llvm-ir=$@.rust.ll $< && \
 	$(rust-native-policy-check) prepare $(rust-native-policy-owner) $@.rust.ll $@.policy.ll && \
-	$(LLVM_LINK) -S $@.policy.ll $@.native.ll -o $@.linked.ll && \
+	$(if $(rust-native-inline),$(PERL) $(srctree)/scripts/rust-native-inline.pl --owner $@.policy.ll $@.owner.ll &&) \
+	$(LLVM_LINK) -S $@.$(if $(rust-native-inline),owner,policy).ll $@.native.ll $(rust-native-inline) -o $@.linked.ll && \
 	$(rust-native-policy-check) metadata $(rust-native-policy-owner) $@.linked.ll && \
 	$(rust-native-policy-check) rust $(rust-native-policy-owner) $@.linked.ll && \
 	cat $@.native.d >> $(depfile)
 rust_native_cc = $(PERL) $(srctree)/scripts/rust-native-codegen.pl $(CC) $(c_flags)
+
+quiet_cmd_rust_native_inline = CC $(quiet_modtag)  $@
+      cmd_rust_native_inline = $(CC) $(c_flags) -g0 -S -emit-llvm -o $@.c.ll $< && \
+	$(PERL) $(srctree)/scripts/rust-native-inline.pl $@.c.ll $@
 
 quiet_cmd_rust_native_o = $(RUSTC_OR_CLIPPY_QUIET) $(quiet_modtag) $@
       cmd_rust_native_o = $(rust_native_ir) && \

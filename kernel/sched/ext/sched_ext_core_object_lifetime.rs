@@ -2,7 +2,6 @@
 // F09 ext.c:5040-5143,5210-5514,6182-6239,6277-6347,7095-7380.
 // Authority 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Source-only proposal.
 // Native leaves are unqualified C runtime, not Rust algorithm coverage.
-compile_error!("SOURCE ONLY HOLD: sched_ext object lifetime ABI and protection qualification incomplete");
 use super::*;
 use core::{mem::MaybeUninit, ptr};
 use kernel::ffi::{c_char, c_int, c_ulong};

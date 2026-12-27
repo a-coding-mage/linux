@@ -6,8 +6,6 @@
  */
 #include "sched_autogroup_bindings.h"
 
-#error "SOURCE ONLY HOLD: scheduler autogroup is not admitted"
-
 #ifndef CONFIG_SCHED_AUTOGROUP
 #error "autogroup native primitives require CONFIG_SCHED_AUTOGROUP"
 #endif

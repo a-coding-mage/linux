@@ -1098,6 +1098,8 @@ pub unsafe extern "C" fn arch_mm_preinit() {
 pub unsafe extern "C" fn mem_init() {
     after_bootmem = 1;
     (x86_init.hyper.init_after_bootmem.unwrap())();
+    // Without vsyscall emulation, linux/mm.h's get_gate_vma() returns NULL.
+    #[cfg(CONFIG_X86_VSYSCALL_EMULATION)]
     if !get_gate_vma(addr_of_mut!(init_mm)).is_null() {
         b::rust_mm_kclist_add(
             addr_of_mut!(kcore_vsyscall),

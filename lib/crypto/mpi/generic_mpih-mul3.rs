@@ -1,62 +1,40 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* mpihelp-mul_3.c  -  MPI helper functions
- * Copyright (C) 1994, 1996, 1997, 1998, 2001 Free Software Foundation, Inc.
+/*
+ * MPI helper functions
+ *
+ * Copyright (C) 1994, 1996, 1998, 1999, 2000 Free Software Foundation, Inc.
  *
  * This file is part of GnuPG.
- *
- * Note: This code is heavily based on the GNU MP Library.
- *	 Actually it's the same code with only minor changes in the
- *	 way the data is stored; this is to support the abstraction
- *	 of an optional secure memory allocation which may be used
- *	 to avoid revealing of sensitive data due to paging etc.
- *	 The GNU MP Library itself is published under the LGPL;
- *	 however I decided to publish this code under the plain GPL.
  */
 
-// Dependencies supplied by the surrounding MPI implementation.
+use core::ffi::{c_int, c_ulong};
 
-pub unsafe fn mpihelp_submul_1(
-    mut res_ptr: mpi_ptr_t,
-    mut s1_ptr: mpi_ptr_t,
-    s1_size: mpi_size_t,
-    s2_limb: mpi_limb_t,
-) -> mpi_limb_t {
-    let mut cy_limb: mpi_limb_t;
-    let mut j: mpi_size_t;
-    let mut prod_high: mpi_limb_t;
-    let mut prod_low: mpi_limb_t;
-    let mut x: mpi_limb_t;
+/// Subtracts the product with one limb and returns the most significant limb.
+///
+/// # Safety
+/// Both areas have `s1_size` limbs; they may be the same area.
+#[no_mangle]
+pub unsafe extern "C" fn mpihelp_submul_1(
+    res_ptr: *mut c_ulong,
+    s1_ptr: *const c_ulong,
+    s1_size: c_int,
+    s2_limb: c_ulong,
+) -> c_ulong {
+    let mut cy_limb = 0;
 
-    /* The loop counter and index J goes from -SIZE to -1.  This way
-     * the loop becomes faster.  */
-    j = -s1_size;
-    res_ptr = res_ptr.offset(-j as isize);
-    s1_ptr = s1_ptr.offset(-j as isize);
+    for j in 0..s1_size as usize {
+        // SAFETY: j < s1_size.
+        unsafe {
+            let product = u128::from(*s1_ptr.add(j)) * u128::from(s2_limb);
+            let prod_high = (product >> c_ulong::BITS) as c_ulong;
+            let (prod_low, carry) = (product as c_ulong).overflowing_add(cy_limb);
+            cy_limb = prod_high.wrapping_add(carry.into());
 
-    cy_limb = 0;
-    loop {
-        umul_ppmm(
-            &mut prod_high,
-            &mut prod_low,
-            *s1_ptr.offset(j as isize),
-            s2_limb,
-        );
-
-        prod_low = prod_low.wrapping_add(cy_limb);
-        cy_limb = (if prod_low < cy_limb { 1 } else { 0 }).wrapping_add(prod_high);
-
-        x = *res_ptr.offset(j as isize);
-        prod_low = x.wrapping_sub(prod_low);
-        cy_limb = cy_limb.wrapping_add(if prod_low > x { 1 } else { 0 });
-        *res_ptr.offset(j as isize) = prod_low;
-
-        j += 1;
-        if j == 0 {
-            break;
+            let (rest, carry) = (*res_ptr.add(j)).overflowing_sub(prod_low);
+            cy_limb = cy_limb.wrapping_add(carry.into());
+            *res_ptr.add(j) = rest;
         }
     }
 
     cy_limb
 }
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

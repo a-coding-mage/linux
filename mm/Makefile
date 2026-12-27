@@ -50,13 +50,22 @@ ifdef CONFIG_64BIT
 mmu-$(CONFIG_MMU)	+= mseal.o
 endif
 
+# Keep maccess's original object slot and translation-unit identity.
+ifeq ($(CONFIG_RUST_MACCESS),y)
+maccess-provider := maccess_rust.o maccess_helpers.o
+$(obj)/maccess_rust.o: modfile := mm/maccess
+else
+maccess-provider := maccess.o
+endif
+
 obj-y			:= filemap.o mempool.o oom_kill.o fadvise.o \
-			   maccess.o page-writeback.o folio-compat.o \
+			   $(maccess-provider) page-writeback.o folio-compat.o \
 			   readahead.o folio.o truncate.o vmscan.o shrinker.o \
 			   shmem.o util.o mmzone.o vmstat.o backing-dev.o \
 			   mm_init.o percpu.o slab_common.o \
 			   compaction.o show_mem.o \
-			   interval_tree.o list_lru.o workingset.o \
+			   $(if $(CONFIG_RUST_RMAP_INTERVAL_TREE),interval_tree_rust.o,interval_tree.o) \
+			   list_lru.o workingset.o \
 			   debug.o gup.o mmap_lock.o vma_init.o $(mmu-y)
 
 # Give 'page_alloc' its own module-parameter namespace
@@ -151,6 +160,7 @@ obj-$(CONFIG_GENERIC_IOREMAP) += ioremap.o
 obj-$(CONFIG_SHRINKER_DEBUG) += shrinker_debug.o
 obj-$(CONFIG_EXECMEM) += execmem.o
 obj-$(CONFIG_TMPFS_QUOTA) += shmem_quota.o
+obj-$(CONFIG_MACCESS_KUNIT_TEST) += tests/maccess_kunit.o
 obj-$(CONFIG_LAZY_MMU_MODE_KUNIT_TEST) += tests/lazy_mmu_mode_kunit.o
 obj-$(CONFIG_MEM_ALLOC_PROFILING) += alloc_tag.o
 

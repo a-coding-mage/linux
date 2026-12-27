@@ -1,194 +1,178 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* Rewritten by Rusty Russell, on the backs of many others...
    Copyright (C) 2001 Rusty Russell, 2002 Rusty Russell IBM.
+
 */
 
-// Linux kernel headers and build-time configuration dependencies are supplied
-// by other translation units.
+use core::ffi::{c_int, c_uint, c_void};
+use core::mem::size_of;
 
-#[repr(C)]
-pub struct exception_table_entry {
-    _private: [u8; 0],
-}
+use crate::layout::exception_table_entry;
 
-// mutex protecting text section modification (dynamic code patching).
-// Some users need to sleep while they hold this lock.
-// Also protects SMP-alternatives modification on x86; not exported to modules.
+type Entry = exception_table_entry;
+
+/// `SYSTEM_FREEING_INITMEM` of `enum system_states`.
+const SYSTEM_FREEING_INITMEM: c_uint = 2;
+
 extern "C" {
-    pub static mut text_mutex: kernel::ffi::c_void;
+    static __start___ex_table: [Entry; 0];
+    static __stop___ex_table: [Entry; 0];
+    static _stext: [u8; 0];
+    static _etext: [u8; 0];
+    static _sinittext: [u8; 0];
+    static _einittext: [u8; 0];
+    static system_state: c_uint;
+    /// Cleared by build time tools if the table is already sorted.
+    static main_extable_sort_needed: u32;
 
-    pub static mut __start___ex_table: exception_table_entry;
-    pub static mut __stop___ex_table: exception_table_entry;
+    fn sort_extable(start: *const Entry, finish: *const Entry);
+    fn search_extable(base: *const Entry, num: usize, value: usize) -> *const Entry;
+    fn rcu_is_watching() -> bool;
+    fn ct_nmi_enter();
+    fn ct_nmi_exit();
 
-    pub static mut system_state: i32;
-    pub static SYSTEM_FREEING_INITMEM: i32;
-
-    pub fn sort_extable(start: *mut exception_table_entry, stop: *mut exception_table_entry);
-    pub fn search_extable(
-        start: *const exception_table_entry,
-        num: usize,
-        addr: usize,
-    ) -> *const exception_table_entry;
-    pub fn search_module_extables(addr: usize) -> *const exception_table_entry;
-    pub fn search_bpf_extables(addr: usize) -> *const exception_table_entry;
-
-    pub fn is_kernel_text(addr: usize) -> bool;
-    pub fn is_kernel_inittext(addr: usize) -> bool;
-    pub fn is_module_text_address(addr: usize) -> bool;
-    pub fn is_ftrace_trampoline(addr: usize) -> bool;
-    pub fn is_kprobe_optinsn_slot(addr: usize) -> bool;
-    pub fn is_kprobe_insn_slot(addr: usize) -> bool;
-    pub fn is_bpf_text_address(addr: usize) -> bool;
-    pub fn rcu_is_watching() -> bool;
-    pub fn ct_nmi_enter();
-    pub fn ct_nmi_exit();
-    pub fn pr_notice(fmt: *const kernel::ffi::c_char, ...);
+    // The message, and what may be off in the configuration, in extable_helpers.c.
+    fn lupos_extable_print_sorting();
+    fn lupos_extable_search_module(addr: usize) -> *const Entry;
+    fn lupos_extable_search_bpf(addr: usize) -> *const Entry;
+    fn lupos_extable_module_text(addr: usize) -> bool;
+    fn lupos_extable_ftrace_trampoline(addr: usize) -> bool;
+    fn lupos_extable_kprobe_slot(addr: usize) -> bool;
+    fn lupos_extable_bpf_text(addr: usize) -> bool;
 }
 
-// Cleared by build-time tools if the table is already sorted.
-#[no_mangle]
-pub static mut main_extable_sort_needed: u32 = 1;
+/// Whether `addr` is from `start` up to `end`, two symbols of the linker script.
+fn between(addr: usize, start: *const [u8; 0], end: *const [u8; 0]) -> bool {
+    (start as usize..end as usize).contains(&addr)
+}
 
-// Sort the kernel's built-in exception table.
+/// `is_kernel_text()`.
+fn is_kernel_text(addr: usize) -> bool {
+    between(addr, &raw const _stext, &raw const _etext)
+}
+
+/// `is_kernel_inittext()`.
+fn is_kernel_inittext(addr: usize) -> bool {
+    between(addr, &raw const _sinittext, &raw const _einittext)
+}
+
+/// The built-in table and the number of its entries.
+fn main_table() -> (*const Entry, usize) {
+    let start = (&raw const __start___ex_table).cast::<Entry>();
+    let bytes = &raw const __stop___ex_table as usize - start as usize;
+
+    (start, bytes / size_of::<Entry>())
+}
+
+/// Sort the kernel's built-in exception table
 #[no_mangle]
-pub unsafe extern "C" fn sort_main_extable() {
-    if main_extable_sort_needed != 0
-        && (&__stop___ex_table as *const _ as usize)
-            > (&__start___ex_table as *const _ as usize)
-    {
-        let message = b"Sorting __ex_table...\0";
-        pr_notice(message.as_ptr() as *const kernel::ffi::c_char);
-        sort_extable(
-            &mut __start___ex_table,
-            &mut __stop___ex_table,
-        );
+#[link_section = ".init.text"]
+pub extern "C" fn sort_main_extable() {
+    let (start, len) = main_table();
+
+    // SAFETY: Called once at boot, and the table is as long as this.
+    unsafe {
+        if (&raw const main_extable_sort_needed).read_volatile() != 0 && len > 0 {
+            lupos_extable_print_sorting();
+            sort_extable(start, start.add(len));
+        }
     }
 }
 
-// Given an address, look for it in the kernel exception table.
+/// Given an address, look for it in the kernel exception table
 #[no_mangle]
-pub unsafe extern "C" fn search_kernel_exception_table(
-    addr: usize,
-) -> *const exception_table_entry {
-    let start = &__start___ex_table as *const exception_table_entry;
-    let stop = &__stop___ex_table as *const exception_table_entry;
-    search_extable(start, stop.offset_from(start) as usize, addr)
+pub extern "C" fn search_kernel_exception_table(addr: usize) -> *const Entry {
+    let (start, len) = main_table();
+
+    // SAFETY: The table is as long as this.
+    unsafe { search_extable(start, len, addr) }
 }
 
-// Given an address, look for it in the exception tables.
+/// Given an address, look for it in the exception tables.
 #[no_mangle]
-pub unsafe extern "C" fn search_exception_tables(
-    addr: usize,
-) -> *const exception_table_entry {
+pub extern "C" fn search_exception_tables(addr: usize) -> *const Entry {
     let mut e = search_kernel_exception_table(addr);
-    if e.is_null() {
-        e = search_module_extables(addr);
-    }
-    if e.is_null() {
-        e = search_bpf_extables(addr);
+
+    // SAFETY: These functions have no requirements.
+    unsafe {
+        if e.is_null() {
+            e = lupos_extable_search_module(addr);
+        }
+        if e.is_null() {
+            e = lupos_extable_search_bpf(addr);
+        }
     }
     e
 }
 
+/// Is this the text of the kernel itself, without modules?
 #[no_mangle]
-pub unsafe extern "C" fn core_kernel_text(addr: usize) -> i32 {
-    if is_kernel_text(addr) {
-        return 1;
-    }
-    if system_state < SYSTEM_FREEING_INITMEM && is_kernel_inittext(addr) {
-        return 1;
-    }
-    0
+pub extern "C" fn core_kernel_text(addr: usize) -> c_int {
+    // SAFETY: Only the boot changes the state.
+    let state = unsafe { (&raw const system_state).read_volatile() };
+
+    c_int::from(is_kernel_text(addr) || state < SYSTEM_FREEING_INITMEM && is_kernel_inittext(addr))
 }
 
+/// Is this text, now or while the kernel booted?
 #[no_mangle]
-pub unsafe extern "C" fn __kernel_text_address(addr: usize) -> i32 {
-    if kernel_text_address(addr) != 0 {
-        return 1;
-    }
-    if is_kernel_inittext(addr) {
-        return 1;
-    }
-    0
+pub extern "C" fn __kernel_text_address(addr: usize) -> c_int {
+    // There might be init symbols in saved stacktraces.
+    // Give those symbols a chance to be printed in
+    // backtraces (such as lockdep traces).
+    //
+    // Since we are after the module-symbols check, there's
+    // no danger of address overlap:
+    c_int::from(kernel_text_address(addr) != 0 || is_kernel_inittext(addr))
 }
 
+/// Is this text of the kernel, a module, ftrace, kprobes or BPF?
 #[no_mangle]
-pub unsafe extern "C" fn kernel_text_address(addr: usize) -> i32 {
-    let no_rcu = !rcu_is_watching();
-    let mut ret = 1;
-
+pub extern "C" fn kernel_text_address(addr: usize) -> c_int {
     if core_kernel_text(addr) != 0 {
         return 1;
     }
-    if no_rcu {
-        ct_nmi_enter();
+
+    // SAFETY: These functions have no requirements, except that RCU is watching.
+    unsafe {
+        // If a stack dump happens while RCU is not watching, then
+        // RCU needs to be notified that it requires to start
+        // watching again. This can happen either by tracing that
+        // triggers a stack trace, or a WARN() that happens during
+        // coming back from idle, or cpu on or offlining.
+        //
+        // is_module_text_address() as well as the kprobe slots,
+        // is_bpf_text_address() and is_bpf_image_address require
+        // RCU to be watching.
+        let no_rcu = !rcu_is_watching();
+
+        // Treat this like an NMI as it can happen anywhere
+        if no_rcu {
+            ct_nmi_enter();
+        }
+
+        let ret = lupos_extable_module_text(addr)
+            || lupos_extable_ftrace_trampoline(addr)
+            || lupos_extable_kprobe_slot(addr)
+            || lupos_extable_bpf_text(addr);
+
+        if no_rcu {
+            ct_nmi_exit();
+        }
+
+        c_int::from(ret)
     }
-    if is_module_text_address(addr)
-        || is_ftrace_trampoline(addr)
-        || is_kprobe_optinsn_slot(addr)
-        || is_kprobe_insn_slot(addr)
-        || is_bpf_text_address(addr)
-    {
-        // C control flow jumps to out.
-    } else {
-        ret = 0;
-    }
-    if no_rcu {
-        ct_nmi_exit();
-    }
-    ret
 }
 
-// CONFIG_HAVE_FUNCTION_DESCRIPTORS is a build-time condition from the kernel.
-#[cfg(CONFIG_HAVE_FUNCTION_DESCRIPTORS)]
-#[repr(C)]
-pub struct func_desc_t {
-    pub addr: *mut kernel::ffi::c_void,
-}
-
-#[cfg(CONFIG_HAVE_FUNCTION_DESCRIPTORS)]
-extern "C" {
-    pub static __start_opd: u8;
-    pub static __end_opd: u8;
-    pub fn get_kernel_nofault(dst: *mut *mut kernel::ffi::c_void, src: *const kernel::ffi::c_void) -> i32;
-}
-
-#[cfg(CONFIG_HAVE_FUNCTION_DESCRIPTORS)]
+/// Is this a function of the kernel or a module? Function pointers are addresses here,
+/// not descriptors.
 #[no_mangle]
-pub unsafe extern "C" fn dereference_function_descriptor(
-    mut ptr: *mut kernel::ffi::c_void,
-) -> *mut kernel::ffi::c_void {
-    let desc = ptr as *mut func_desc_t;
-    let mut p: *mut kernel::ffi::c_void = core::ptr::null_mut();
-    if get_kernel_nofault(&mut p, &(*desc).addr) == 0 {
-        ptr = p;
-    }
-    ptr
-}
-
-#[cfg(CONFIG_HAVE_FUNCTION_DESCRIPTORS)]
-#[no_mangle]
-pub unsafe extern "C" fn dereference_kernel_function_descriptor(
-    ptr: *mut kernel::ffi::c_void,
-) -> *mut kernel::ffi::c_void {
-    let start = &__start_opd as *const u8 as usize;
-    let end = &__end_opd as *const u8 as usize;
-    if (ptr as usize) < start || (ptr as usize) >= end {
-        return ptr;
-    }
-    dereference_function_descriptor(ptr)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn func_ptr_is_kernel_text(ptr: *mut kernel::ffi::c_void) -> i32 {
-    #[cfg(CONFIG_HAVE_FUNCTION_DESCRIPTORS)]
-    let addr = dereference_function_descriptor(ptr) as usize;
-    #[cfg(not(CONFIG_HAVE_FUNCTION_DESCRIPTORS))]
+pub extern "C" fn func_ptr_is_kernel_text(ptr: *mut c_void) -> c_int {
     let addr = ptr as usize;
+
     if core_kernel_text(addr) != 0 {
         return 1;
     }
-    if is_module_text_address(addr) { 1 } else { 0 }
+    // SAFETY: The function has no requirements.
+    c_int::from(unsafe { lupos_extable_module_text(addr) })
 }
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

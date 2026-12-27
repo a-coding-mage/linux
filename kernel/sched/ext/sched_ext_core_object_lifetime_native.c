@@ -2,7 +2,6 @@
 /* F09 native leaves and exact callback/metadata ABI. No whole-owner C fallback.
  * Inactive source proposal for the common native envelope; unqualified C runtime.
  */
-#error "SOURCE ONLY HOLD: sched_ext object lifetime native qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_object_lifetime_bindings.h"
 

@@ -1,58 +1,47 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* mpih-rshift.c  -  MPI helper functions
- * Copyright (C) 1994, 1996, 1998, 1999,
- *               2000, 2001 Free Software Foundation, Inc.
+/*
+ * MPI helper functions
  *
- * This file is part of GNUPG
+ * Copyright (C) 1994, 1996, 1998, 1999, 2000 Free Software Foundation, Inc.
  *
- * Note: This code is heavily based on the GNU MP Library.
- *	 Actually it's the same code with only minor changes in the
- *	 way the data is stored; this is to support the abstraction
- *	 of an optional secure memory allocation which may be used
- *	 to avoid revealing of sensitive data due to paging etc.
- *	 The GNU MP Library itself is published under the LGPL;
- *	 however I decided to publish this code under the plain GPL.
+ * This file is part of GnuPG.
  */
 
-// Dependency declarations and build-time definitions are supplied by mpi-internal.
+use core::ffi::{c_int, c_uint, c_ulong};
 
-/* Shift U (pointed to by UP and USIZE limbs long) CNT bits to the right
- * and store the USIZE least significant limbs of the result at WP.
- * The bits shifted out to the right are returned.
- *
- * Argument constraints:
- * 1. 0 < CNT < BITS_PER_MP_LIMB
- * 2. If the result is to be written over the input, WP must be <= UP.
- */
-pub unsafe fn mpihelp_rshift(
-    mut wp: mpi_ptr_t,
-    up: mpi_ptr_t,
-    usize: mpi_size_t,
-    cnt: ::core::primitive::u32,
-) -> mpi_limb_t {
-    let mut high_limb: mpi_limb_t;
-    let mut low_limb: mpi_limb_t;
-    let sh_1: ::core::primitive::u32;
-    let sh_2: ::core::primitive::u32;
-    let mut i: mpi_size_t;
-    let retval: mpi_limb_t;
+/// Shift U (pointed to by UP and USIZE limbs long) CNT bits to the right
+/// and store the USIZE least significant limbs of the result at WP.
+/// The bits shifted out to the right are returned.
+///
+/// Argument constraints:
+/// 1. 0 < CNT < BITS_PER_MP_LIMB
+/// 2. If the result is to be written over the input, WP must be <= UP.
+///
+/// # Safety
+/// Both areas have `usize_` limbs, at least 1, within the constraints above.
+#[no_mangle]
+pub unsafe extern "C" fn mpihelp_rshift(
+    wp: *mut c_ulong,
+    up: *const c_ulong,
+    usize_: c_int,
+    cnt: c_uint,
+) -> c_ulong {
+    let sh_2 = c_ulong::BITS.wrapping_sub(cnt);
 
-    sh_1 = cnt;
-    wp = wp.sub(1);
-    sh_2 = BITS_PER_MPI_LIMB - sh_1;
-    high_limb = *up;
-    retval = high_limb << sh_2;
-    low_limb = high_limb;
-    i = 1;
-    while i < usize {
-        high_limb = *up.add(i as usize);
-        *wp.add(i as usize) = (low_limb >> sh_1) | (high_limb << sh_2);
-        low_limb = high_limb;
-        i += 1;
+    // SAFETY: every index is below usize_. Going up keeps an overlapping
+    // result from overwriting limbs that are still to be read.
+    unsafe {
+        let mut low_limb = *up;
+        let retval = low_limb.wrapping_shl(sh_2);
+        let mut i = 1;
+        while i < usize_ as usize {
+            let high_limb = *up.add(i);
+            *wp.add(i - 1) = low_limb.wrapping_shr(cnt) | high_limb.wrapping_shl(sh_2);
+            low_limb = high_limb;
+            i += 1;
+        }
+        *wp.add(i - 1) = low_limb.wrapping_shr(cnt);
+
+        retval
     }
-    *wp.add(i as usize) = low_limb >> sh_1;
-
-    retval
 }
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

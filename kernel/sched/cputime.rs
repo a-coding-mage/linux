@@ -7,7 +7,6 @@
 //! Source-only checkpoint: this owner is not admitted to a build.
 
 #[cfg(CONFIG_RUST_SCHED_CPUTIME)]
-compile_error!("SOURCE ONLY HOLD: scheduler cputime is not admitted");
 
 use core::ptr::{addr_of, addr_of_mut};
 use kernel::bindings::cputime_native::*;

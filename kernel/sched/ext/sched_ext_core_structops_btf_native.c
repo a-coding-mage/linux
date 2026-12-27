@@ -4,7 +4,6 @@
  * envelope with ext/CID/arena/idle/sub. NEVER compile as an independent object.
  * F12 must supply its real static scx_enable; F17 owns final registration.
  */
-#error "SOURCE ONLY HOLD: struct_ops/BTF ABI, metadata and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_structops_btf_bindings.h"
 

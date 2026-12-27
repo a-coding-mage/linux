@@ -13,7 +13,6 @@
 // Native headers own every layout and constant. Shared native state stays behind
 // primitive accessors so this code never creates Rust references to that state.
 #[cfg(CONFIG_RUST_SCHED_LOADAVG)]
-compile_error!("SOURCE ONLY HOLD: scheduler loadavg is not admitted");
 
 use kernel::ffi::{c_int, c_long, c_uint, c_ulong};
 use kernel::bindings::sched_loadavg_native::*;

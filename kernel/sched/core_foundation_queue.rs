@@ -155,9 +155,9 @@ unsafe fn task_state_match(p: *mut task_struct, state: c_uint) -> c_int {
     // SAFETY: The caller keeps p live with IRQs enabled on entry; p's pi
     // lock serializes normal and saved task-state matching.
     unsafe {
-        lupos_core_raw_spin_lock_irq(addr_of_mut!((*p).pi_lock));
+        lupos_core_raw_spin_lock_irq_disable(addr_of_mut!((*p).pi_lock));
         let ret = __task_state_match(p, state);
-        lupos_core_raw_spin_unlock_irq(addr_of_mut!((*p).pi_lock));
+        lupos_core_raw_spin_unlock_irq_enable(addr_of_mut!((*p).pi_lock));
         ret
     }
 }
@@ -246,28 +246,26 @@ unsafe fn set_nr_and_not_polling(ti: *mut thread_info, tif: c_int) -> bool {
     // SAFETY: ti points to live thread-info storage and tif is a native bit.
     // The native compare-exchange or configured thread-flag operation owns ordering.
     unsafe {
-        #[cfg(LUPOS_CORE_HAS_TIF_POLLING_NRFLAG)]
-        {
-            let mut value = (*ti).flags;
-            loop {
-                let new = value | (1 as c_ulong).wrapping_shl(tif as u32);
-                if lupos_core_try_cmpxchg_ulong(addr_of_mut!((*ti).flags), addr_of_mut!(value), new) {
-                    return value & LUPOS_CORE_TIF_POLLING_NRFLAG_MASK == 0;
-                }
-            }
-        }
-        #[cfg(not(LUPOS_CORE_HAS_TIF_POLLING_NRFLAG))]
-        {
+        if LUPOS_CORE_TIF_POLLING_NRFLAG_MASK == 0 {
             lupos_core_set_ti_thread_flag(ti, tif);
-            true
+            return true;
+        }
+        let mut value = lupos_core_read_once_ulong(addr_of!((*ti).flags));
+        loop {
+            let new = value | (1 as c_ulong).wrapping_shl(tif as u32);
+            if lupos_core_try_cmpxchg_ulong(addr_of_mut!((*ti).flags), addr_of_mut!(value), new) {
+                return value & LUPOS_CORE_TIF_POLLING_NRFLAG_MASK == 0;
+            }
         }
     }
 }
-#[cfg(LUPOS_CORE_HAS_TIF_POLLING_NRFLAG)]
 unsafe fn set_nr_if_polling(p: *mut task_struct) -> bool {
     // SAFETY: The caller keeps p and its thread-info live. Native READ_ONCE
     // and compare-exchange implement the polling/reschedule handshake.
     unsafe {
+        if LUPOS_CORE_TIF_POLLING_NRFLAG_MASK == 0 {
+            return false;
+        }
         let ti = lupos_core_task_thread_info(p);
         let mut value = lupos_core_read_once_ulong(addr_of!((*ti).flags));
         loop {
@@ -284,8 +282,6 @@ unsafe fn set_nr_if_polling(p: *mut task_struct) -> bool {
         }
     }
 }
-#[cfg(not(LUPOS_CORE_HAS_TIF_POLLING_NRFLAG))]
-unsafe fn set_nr_if_polling(_p: *mut task_struct) -> bool { false }
 #[no_mangle]
 pub unsafe extern "C" fn resched_curr(rq: *mut rq) {
     // SAFETY: The caller holds the live runqueue's scheduling lock required

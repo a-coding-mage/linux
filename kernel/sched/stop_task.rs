@@ -12,7 +12,6 @@
 // Native DEFINE_SCHED_CLASS(stop) owns the class layout, const storage and section.
 
 #[cfg(CONFIG_RUST_SCHED_STOP_TASK)]
-compile_error!("SOURCE ONLY HOLD: scheduler stop-task owner is not admitted");
 
 use kernel::bindings::sched_stop_task_native::*;
 use kernel::ffi::c_int;

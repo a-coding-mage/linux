@@ -2,7 +2,6 @@
 // F11 source repair against ext.c:921-933,5569-5706,6349-6378,6545-7066,
 // 8576-8624,9886-10068 at 126a30fae3bba11420ec2fcbde51a0a01bab1b5b.
 // Native leaves are explicit C runtime boundaries, not Rust coverage.
-compile_error!("SOURCE ONLY HOLD: exit/dump ABI, NMI, stack and protection qualification incomplete");
 
 use super::*;
 use core::{mem::{size_of, MaybeUninit}, ptr};

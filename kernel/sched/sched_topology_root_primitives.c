@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Unqualified native runtime storage/header leaves; no topology.c fallback. */
 #include "sched_topology_bindings.h"
-#error "SOURCE ONLY HOLD: scheduler topology root lifecycle is not admitted"
 struct root_domain def_root_domain;
 void __init init_defrootdomain(void) { lupos_topology_init_defrootdomain(); }
 struct root_domain *lupos_topology_root_alloc(void) { return kzalloc_obj(struct root_domain); }

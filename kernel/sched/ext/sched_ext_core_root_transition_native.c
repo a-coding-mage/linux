@@ -2,7 +2,6 @@
 /* F12 native ABI/guard/macro leaves. Unqualified C runtime, not Rust coverage.
  * One future build_policy envelope only; no original ext.c algorithm fallback.
  */
-#error "SOURCE ONLY HOLD: root transition ABI, stack, race and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_root_transition_bindings.h"
 

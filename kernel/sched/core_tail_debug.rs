@@ -45,6 +45,11 @@ unsafe fn __schedule_bug(prev: *mut task_struct) {
         add_taint(LUPOS_CORE_TAINT_WARN, LUPOS_CORE_LOCKDEP_STILL_OK);
     }
 }
+extern "C" {
+    #[link_name = "llvm.returnaddress"]
+    fn return_address(level: c_int) -> *mut c_void;
+}
+// Inlined like the C function, so that the address is that of __schedule()'s caller.
 #[inline(always)]
 unsafe fn schedule_debug(prev: *mut task_struct, _preempt: bool) {
     // SAFETY: The scheduling caller keeps prev/current live through native
@@ -90,8 +95,7 @@ unsafe fn schedule_debug(prev: *mut task_struct, _preempt: bool) {
         }
         lupos_core_rcu_sleep_check();
         lupos_core_warn_once_site_6121(lupos_core_ct_state() == LUPOS_CORE_CT_STATE_USER);
-        // Native profiling boundary must preserve __builtin_return_address(0).
-        lupos_core_profile_sched_caller();
+        lupos_core_profile_sched(return_address(0));
         lupos_core_schedstat_sched_count_inc(lupos_core_this_rq());
     }
 }

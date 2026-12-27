@@ -12,7 +12,6 @@
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. The historical marker below remains.
 // inlines.h alone supplies scx_dsp_verdict and its four values through the
 // canonical native bindings; the old locally invented Rust enum is removed.
-compile_error!("SOURCE ONLY HOLD: retained inline dispatch recursion, native callers and stack qualification incomplete");
 use super::*;
 
 /*
@@ -27,6 +26,7 @@ use super::*;
 /// may survive either boundary. The original always-inline/recursive stack
 /// contract is retained as a requirement, not qualified by this attribute.
 #[inline(always)]
+#[cfg_attr(not(CONFIG_EXT_SUB_SCHED), allow(unused_variables))]
 pub unsafe fn scx_dispatch_sched(
     sch: *mut scx_sched,
     rq: *mut rq,

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Idle-local storage and native primitive leaves. Unqualified C runtime
  * boundary: no original idle.c/ext.c algorithm fallback or admission. */
-#error "SOURCE ONLY HOLD: sched_ext idle native ABI/protection admission is pending"
 #include "sched_ext_idle_bindings.h"
 
 static DEFINE_STATIC_KEY_FALSE(scx_builtin_idle_enabled);

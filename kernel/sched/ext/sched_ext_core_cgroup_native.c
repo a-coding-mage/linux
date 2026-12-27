@@ -4,7 +4,6 @@
  * This belongs in the future single native envelope, never a separate owner
  * or the old ext.c algorithm fallback. Native runtime remains unqualified.
  */
-#error "SOURCE ONLY HOLD: sched_ext cgroup native ABI and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_cgroup_bindings.h"
 

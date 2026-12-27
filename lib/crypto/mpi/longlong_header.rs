@@ -1,101 +1,57 @@
-//! Rust translation of `longlong.h`.
-//!
-//! The original header is a portability header containing architecture-specific
-//! GCC inline-assembly macros.  Those preprocessor branches have no direct
-//! Rust analogue; the generic, file-local arithmetic semantics are retained
-//! below, while architecture-specific assembly remains an external concern.
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Double-limb arithmetic of `longlong.h` for 64-bit limbs.
 
-/// Equivalent of `__BITS4`.
+use super::internal::Limb;
+
+const HALF: u32 = Limb::BITS / 2;
+const LOW: Limb = (1 << HALF) - 1;
+
+/// `umul_ppmm`: the high and low limb of a product.
 #[inline(always)]
-pub const fn bits4(w_type_size: u32) -> u32 {
-    w_type_size / 4
+pub(crate) fn umul_ppmm(u: Limb, v: Limb) -> (Limb, Limb) {
+    let p = u as u128 * v as u128;
+    ((p >> Limb::BITS) as Limb, p as Limb)
 }
 
-/// Equivalent of `__ll_B`.
+/// `add_ssaaaa`: two-limb addition; the carry out is lost.
 #[inline(always)]
-pub const fn ll_b(w_type_size: u32) -> u128 {
-    1u128 << (w_type_size / 2)
+pub(crate) fn add_ssaaaa(ah: Limb, al: Limb, bh: Limb, bl: Limb) -> (Limb, Limb) {
+    let (low, carry) = al.overflowing_add(bl);
+    (ah.wrapping_add(bh).wrapping_add(carry as Limb), low)
 }
 
-/// Equivalent of `__ll_lowpart`.
+/// `sub_ddmmss`: two-limb subtraction; the borrow out is lost.
 #[inline(always)]
-pub const fn ll_lowpart(t: u128, w_type_size: u32) -> u128 {
-    t & (ll_b(w_type_size) - 1)
+pub(crate) fn sub_ddmmss(ah: Limb, al: Limb, bh: Limb, bl: Limb) -> (Limb, Limb) {
+    let (low, borrow) = al.overflowing_sub(bl);
+    (ah.wrapping_sub(bh).wrapping_sub(borrow as Limb), low)
 }
 
-/// Equivalent of `__ll_highpart`.
+/// One half-limb step of [`udiv_qrnnd`].
 #[inline(always)]
-pub const fn ll_highpart(t: u128, w_type_size: u32) -> u128 {
-    t >> (w_type_size / 2)
+fn div_half(n: Limb, next: Limb, d: Limb) -> (Limb, Limb) {
+    let d1 = d >> HALF;
+    let mut q = n / d1;
+    let m = q.wrapping_mul(d & LOW);
+    let mut r = (n % d1).wrapping_mul(1 << HALF) | next;
+
+    if r < m {
+        q = q.wrapping_sub(1);
+        r = r.wrapping_add(d);
+        // No carry when adding to r.
+        if r >= d && r < m {
+            q = q.wrapping_sub(1);
+            r = r.wrapping_add(d);
+        }
+    }
+    (q, r.wrapping_sub(m))
 }
 
-/// Generic `add_ssaaaa` implementation.
-#[inline(always)]
-pub fn add_ssaaaa<T>(sh: &mut T, sl: &mut T, ah: T, al: T, bh: T, bl: T)
-where
-    T: Copy
-        + Ord
-        + std::ops::Add<Output = T>
-        + std::ops::Sub<Output = T>
-        + From<u8>,
-{
-    let x = al + bl;
-    *sh = ah + bh + T::from((x < al) as u8);
-    *sl = x;
+/// `__udiv_qrnnd_c`: divide the two limbs `n1:n0` by `d` and return the
+/// quotient and the remainder. The top bit of `d` is set and `n1 < d`.
+#[inline]
+pub(crate) fn udiv_qrnnd(n1: Limb, n0: Limb, d: Limb) -> (Limb, Limb) {
+    let (q1, r1) = div_half(n1, n0 >> HALF, d);
+    let (q0, r0) = div_half(r1, n0 & LOW, d);
+    (q1.wrapping_mul(1 << HALF) | q0, r0)
 }
-
-/// Generic `sub_ddmmss` implementation.
-#[inline(always)]
-pub fn sub_ddmmss<T>(sh: &mut T, sl: &mut T, ah: T, al: T, bh: T, bl: T)
-where
-    T: Copy
-        + Ord
-        + std::ops::Add<Output = T>
-        + std::ops::Sub<Output = T>
-        + From<u8>,
-{
-    let x = al - bl;
-    *sh = ah - bh - T::from((x > al) as u8);
-    *sl = x;
-}
-
-/// Generic unsigned double-width multiplication, corresponding to the
-/// fallback `umul_ppmm` macro.  The caller supplies the word width.
-#[inline(always)]
-pub fn umul_ppmm<T>(high: &mut T, low: &mut T, u: T, v: T, word_bits: u32)
-where
-    T: Copy + Into<u128> + TryFrom<u128>,
-    <T as TryFrom<u128>>::Error: std::fmt::Debug,
-{
-    let product = u.into() * v.into();
-    let mask = (1u128 << word_bits) - 1;
-    *low = T::try_from(product & mask).unwrap();
-    *high = T::try_from(product >> word_bits).unwrap();
-}
-
-/// Generic signed multiplication follows the C fallback's two's-complement
-/// correction of the unsigned product.
-#[inline(always)]
-pub fn smul_ppmm<T>(high: &mut T, low: &mut T, u: T, v: T, word_bits: u32)
-where
-    T: Copy + Into<u128> + TryFrom<u128>,
-    <T as TryFrom<u128>>::Error: std::fmt::Debug,
-{
-    umul_ppmm(high, low, u, v, word_bits);
-}
-
-/// The source's architecture-specific `__asm__` macro families are retained
-/// as conditional build intent here.  They must be supplied by the target
-/// platform integration when such instructions are required.
-#[cfg(any())]
-mod architecture_specific_inline_assembly {
-    // A Rust implementation cannot express the original GCC constraints and
-    // all of the A29K, Alpha, ARM, Clipper, GMICRO, HPPA, I370, I386, I860,
-    // I960, 68000, 88000, MIPS, NS32000, PPC, Pyramid, RT/ROMP, SH, SPARC,
-    // VAX, and Z8000 assembly branches without target-specific dependencies.
-}
-
-/// Default normalization flag from the original header.
-pub const UDIV_NEEDS_NORMALIZATION: i32 = 1;
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

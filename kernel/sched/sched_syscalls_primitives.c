@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Native macro/inline, locking, usercopy and diagnostic leaves only.
  * Scheduler syscall decisions and algorithms are owned by syscalls.rs.
- * SOURCE ONLY: this file does not admit the owner to a build.
  */
 #include "sched_syscalls_bindings.h"
 

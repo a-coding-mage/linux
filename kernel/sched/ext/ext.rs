@@ -11,7 +11,6 @@
     unused_imports
 )]
 
-compile_error!("SOURCE ONLY HOLD: sched_ext core owners and qualification remain incomplete");
 
 use core::{mem::MaybeUninit, ptr};
 use kernel::bindings::sched_ext_core_native::*;

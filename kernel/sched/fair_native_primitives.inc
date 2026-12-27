@@ -336,6 +336,7 @@ FAIR_LEAF(bool, need_resched, (void), { return need_resched(); })
 FAIR_LEAF(bool, in_task, (void), { return in_task(); })
 FAIR_LEAF(void, local_irq_enable, (void), { local_irq_enable(); })
 FAIR_LEAF(void, preempt_disable, (void), { preempt_disable(); })
+FAIR_LEAF(void, stop_one_cpu_nowait, (unsigned int cpu, cpu_stop_fn_t fn, void *arg, struct cpu_stop_work *work), { stop_one_cpu_nowait(cpu, fn, arg, work); })
 FAIR_LEAF(void, preempt_enable, (void), { preempt_enable(); })
 FAIR_LEAF(void, lockdep_assert_irqs_disabled, (void), { lockdep_assert_irqs_disabled(); })
 FAIR_LEAF(void, lockdep_assert_pi_lock, (struct task_struct *p), { lockdep_assert_held(&p->pi_lock); })
@@ -369,7 +370,12 @@ FAIR_LEAF(unsigned long, cpu_bw_dl, (struct rq *rq), { return cpu_bw_dl(rq); })
 FAIR_LEAF(unsigned long, scale_irq_capacity, (unsigned long util, unsigned long irq, unsigned long max), { return scale_irq_capacity(util, irq, max); })
 FAIR_LEAF(unsigned long, uclamp_rq_get, (struct rq *rq, enum uclamp_id id), { return uclamp_rq_get(rq, id); })
 FAIR_LEAF(bool, uclamp_rq_is_idle, (struct rq *rq), { return uclamp_rq_is_idle(rq); })
+#ifdef CONFIG_CPU_FREQ_GOV_SCHEDUTIL
 FAIR_LEAF(unsigned long, sugov_effective_cpu_perf, (int cpu, unsigned long util, unsigned long min, unsigned long max), { return sugov_effective_cpu_perf(cpu, util, min, max); })
+#else
+/* Never called: sched_energy_enabled() is false. C drops the call as dead code. */
+FAIR_LEAF(unsigned long, sugov_effective_cpu_perf, (int cpu, unsigned long util, unsigned long min, unsigned long max), { return util; })
+#endif
 FAIR_LEAF(bool, sched_energy_enabled, (void), { return sched_energy_enabled(); })
 FAIR_LEAF(bool, sched_cluster_active, (void), { return static_branch_unlikely(&sched_cluster_active); })
 FAIR_LEAF(bool, sched_asym_prefer, (int a, int b), { return sched_asym_prefer(a, b); })
@@ -408,8 +414,10 @@ FAIR_LEAF(unsigned long, shr_bound, (unsigned long val, unsigned int shift), { r
 FAIR_LEAF(void, init_tasks_timeline, (struct cfs_rq *cfs), { cfs->tasks_timeline = RB_ROOT_CACHED; })
 FAIR_LEAF(void, init_removed_lock, (struct cfs_rq *cfs), { raw_spin_lock_init(&cfs->removed.lock); })
 FAIR_LEAF(void, set_task_rq, (struct task_struct *p, unsigned int cpu), { set_task_rq(p, cpu); })
+#ifdef CONFIG_FAIR_GROUP_SCHED
 FAIR_LEAF(struct task_group *, root_task_group, (void), { return &root_task_group; })
 FAIR_LEAF(bool, is_root_task_group, (struct task_group *tg), { return is_root_task_group(tg); })
+#endif
 #ifdef CONFIG_NUMA_BALANCING
 FAIR_LEAF(struct numa_group *, rcu_task_numa_group, (struct task_struct *p), { return rcu_dereference_all(p->numa_group); })
 FAIR_LEAF(unsigned long *, numa_group_faults, (struct numa_group *g), { return g->faults; })

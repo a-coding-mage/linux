@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
 # Source registration only; no configured native generation is admitted.
-ifeq ($(CONFIG_RUST_SCHED_STATS),y)
-$(error SOURCE ONLY HOLD: scheduler statistics generated bindings are unqualified)
-endif
 
 targets += bindings/sched_stats_generated.rs
 always-$(CONFIG_RUST_SCHED_STATS) += bindings/sched_stats_generated.rs

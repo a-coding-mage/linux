@@ -1,6 +1,38 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // core.c:5962..6039, 7781..8210; dynamic dispatch mutation is per-target native
 // static-call/static-key machinery; policy and transition order remain Rust.
+#[cfg(CONFIG_TRACE_PREEMPT_TOGGLE)]
+extern "C" {
+    fn trace_preempt_on(a0: c_ulong, a1: c_ulong);
+    fn trace_preempt_off(a0: c_ulong, a1: c_ulong);
+}
+/// `get_lock_parent_ip()`. Inlined, like the C function, so that the addresses
+/// are those of the callers of `preempt_count_add()`/`preempt_count_sub()`.
+#[cfg(all(
+    CONFIG_PREEMPTION,
+    any(CONFIG_DEBUG_PREEMPT, CONFIG_TRACE_PREEMPT_TOGGLE)
+))]
+#[inline(always)]
+unsafe fn get_lock_parent_ip() -> c_ulong {
+    // SAFETY: Level 0 always exists. Outer levels are read only with frame
+    // pointers, as CALLER_ADDR1 and CALLER_ADDR2 are; otherwise they are 0.
+    unsafe {
+        let addr = return_address(0) as c_ulong;
+        if lupos_core_header_in_lock_functions(addr) == 0 {
+            return addr;
+        }
+        #[cfg(CONFIG_FRAME_POINTER)]
+        {
+            let addr = return_address(1) as c_ulong;
+            if lupos_core_header_in_lock_functions(addr) == 0 {
+                return addr;
+            }
+            return_address(2) as c_ulong
+        }
+        #[cfg(not(CONFIG_FRAME_POINTER))]
+        0
+    }
+}
 #[cfg(all(
     CONFIG_PREEMPTION,
     any(CONFIG_DEBUG_PREEMPT, CONFIG_TRACE_PREEMPT_TOGGLE)
@@ -8,18 +40,16 @@
 #[inline(always)]
 unsafe fn preempt_latency_start(val: c_int) {
     // SAFETY: The native preemption caller supplies the matching count;
-    // configured debug/trace state is accessed in source order. Caller-PC capture
-    // and instrumentation remain explicit native admission gates.
+    // configured debug/trace state is accessed in source order.
     unsafe {
         if lupos_core_preempt_count() == val {
-            let ip = lupos_core_get_lock_parent_ip();
+            let ip = get_lock_parent_ip();
             #[cfg(CONFIG_DEBUG_PREEMPT)]
             {
                 (*lupos_core_current()).preempt_disable_ip = ip;
             }
-            // Architecture/compiler caller-address boundary requires native admission.
             #[cfg(CONFIG_TRACE_PREEMPT_TOGGLE)]
-            lupos_core_trace_preempt_off_caller(ip);
+            trace_preempt_off(return_address(0) as c_ulong, ip);
         }
     }
 }
@@ -61,10 +91,10 @@ pub unsafe extern "C" fn preempt_count_add(val: c_int) {
 unsafe fn preempt_latency_stop(_val: c_int) {
     #[cfg(CONFIG_TRACE_PREEMPT_TOGGLE)]
     // SAFETY: The configured trace path follows the native preempt-count
-    // contract; caller-address and tracing equivalence still require admission.
+    // contract.
     unsafe {
         if lupos_core_preempt_count() == _val {
-            lupos_core_trace_preempt_on_caller(lupos_core_get_lock_parent_ip());
+            trace_preempt_on(return_address(0) as c_ulong, get_lock_parent_ip());
         }
     }
 }

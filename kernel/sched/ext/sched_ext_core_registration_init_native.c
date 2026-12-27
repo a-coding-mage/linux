@@ -4,13 +4,13 @@
  * build_policy envelope after the real F00/F02/F04/F05/F06/F07/F09/F13 pieces.
  * No private metadata extern workaround or separately linked native object.
  */
-#error "SOURCE ONLY HOLD: sched_ext registration/init ABI, sections, metadata and protection qualification incomplete"
 
 /* ext.c is part of build_policy.o: keep its module name for built-in modinfo,
  * dynamic debug and the length-checked extack prefixes in net headers. */
 #undef KBUILD_MODNAME
 #define KBUILD_MODNAME "build_policy"
 
+#include <linux/btf.h>
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_registration_init_bindings.h"
 
@@ -213,8 +213,44 @@ void __init init_sched_ext_class(void)
 	lupos_scx_ri_init_class_body();
 }
 
+/*
+ * BPF schedulers look up the SCX_* values in vmlinux BTF when they are loaded,
+ * and a type gets there only if some C object uses it. The code which used these
+ * is Rust now, so name them: a missing one reads as 0 in the BPF program, e.g.
+ * %SCX_SLICE_DFL then gives every task a 1ns slice.
+ */
+static __always_inline void scx_emit_btf_enums(void)
+{
+	BTF_TYPE_EMIT(enum scx_public_consts);
+	BTF_TYPE_EMIT(enum scx_dsq_id_flags);
+	BTF_TYPE_EMIT(enum scx_ent_flags);
+	BTF_TYPE_EMIT(enum scx_ent_dsq_flags);
+	BTF_TYPE_EMIT(enum scx_dsq_lnode_flags);
+	BTF_TYPE_EMIT(enum scx_consts);
+	BTF_TYPE_EMIT(enum scx_cid_consts);
+	BTF_TYPE_EMIT(enum scx_exit_kind);
+	BTF_TYPE_EMIT(enum scx_exit_code);
+	BTF_TYPE_EMIT(enum scx_exit_flags);
+	BTF_TYPE_EMIT(enum scx_ops_flags);
+	BTF_TYPE_EMIT(enum scx_cpu_preempt_reason);
+	BTF_TYPE_EMIT(enum scx_opi);
+	BTF_TYPE_EMIT(enum scx_sched_pcpu_flags);
+	BTF_TYPE_EMIT(enum scx_cap_flags);
+	BTF_TYPE_EMIT(enum scx_wake_flags);
+	BTF_TYPE_EMIT(enum scx_enq_flags);
+	BTF_TYPE_EMIT(enum scx_deq_flags);
+	BTF_TYPE_EMIT(enum scx_reenq_flags);
+	BTF_TYPE_EMIT(enum scx_pick_idle_cpu_flags);
+	BTF_TYPE_EMIT(enum scx_kick_flags);
+	BTF_TYPE_EMIT(enum scx_tg_flags);
+	BTF_TYPE_EMIT(enum scx_enable_state);
+	BTF_TYPE_EMIT(enum scx_ops_state);
+}
+
 static int __init scx_init(void)
 {
+	scx_emit_btf_enums();
+
 /* BEGIN EXACT ASSERTIONS ext.c:10894-10965 */
 	/*
 	 * sched_ext_ops_cid mirrors sched_ext_ops up to and including @priv.

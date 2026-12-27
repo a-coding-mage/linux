@@ -7,201 +7,839 @@
  * Authors: Paul E. McKenney <paulmck@linux.ibm.com>
  */
 
-// C dependencies: linux/cpu.h, linux/interrupt.h, linux/kernel.h,
-// linux/types.h, rcu.h, and rcu_segcblist.h.
+use core::array;
+use core::ffi::c_int;
+use core::ptr::null_mut;
+use core::sync::atomic::AtomicIsize;
+use core::sync::atomic::Ordering::{Relaxed, SeqCst};
 
-pub unsafe fn rcu_cblist_init(rclp: *mut rcu_cblist) {
-    (*rclp).head = core::ptr::null_mut();
-    (*rclp).tail = &mut (*rclp).head;
-    (*rclp).len = 0;
+use crate::barrier::smp_mb;
+use crate::layout::{callback_head, rcu_cblist, rcu_gp_seq, rcu_segcblist};
+
+/// Also RCU_WAIT head.
+const DONE_TAIL: usize = 0;
+/// Also RCU_NEXT_READY head.
+const WAIT_TAIL: usize = 1;
+/// Also RCU_NEXT head.
+const NEXT_READY_TAIL: usize = 2;
+const NEXT_TAIL: usize = 3;
+const NSEGS: usize = 4;
+
+const ENABLED: u8 = 1 << 0;
+
+/// `RCU_GET_STATE_NOT_TRACKED`.
+const NOT_TRACKED: usize = 2;
+
+type Head = callback_head;
+type List = rcu_cblist;
+type SegList = rcu_segcblist;
+
+extern "C" {
+    fn poll_state_synchronize_rcu_full(gsp: *mut rcu_gp_seq) -> bool;
+
+    // In rcu_segcblist_helpers.c.
+    fn lupos_segcblist_warn();
+    fn lupos_segcblist_assert_cpus_held();
 }
 
-pub unsafe fn rcu_cblist_enqueue(rclp: *mut rcu_cblist, rhp: *mut rcu_head) {
-    *(*rclp).tail = rhp;
-    (*rclp).tail = &mut (*rhp).next;
-    WRITE_ONCE((*rclp).len, (*rclp).len + 1);
-}
-
-pub unsafe fn rcu_cblist_flush_enqueue(drclp: *mut rcu_cblist, srclp: *mut rcu_cblist, rhp: *mut rcu_head) {
-    (*drclp).head = (*srclp).head;
-    if !(*drclp).head.is_null() { (*drclp).tail = (*srclp).tail; }
-    else { (*drclp).tail = &mut (*drclp).head; }
-    (*drclp).len = (*srclp).len;
-    if rhp.is_null() { rcu_cblist_init(srclp); }
-    else {
-        (*rhp).next = core::ptr::null_mut();
-        (*srclp).head = rhp;
-        (*srclp).tail = &mut (*rhp).next;
-        WRITE_ONCE((*srclp).len, 1);
+/// `WARN_ON_ONCE()`.
+fn warn_on(condition: bool) {
+    if condition {
+        // SAFETY: The function has no requirements.
+        unsafe { lupos_segcblist_warn() };
     }
 }
 
-pub unsafe fn rcu_cblist_dequeue(rclp: *mut rcu_cblist) -> *mut rcu_head {
-    let rhp = (*rclp).head;
-    if rhp.is_null() { return core::ptr::null_mut(); }
-    (*rclp).len -= 1;
-    (*rclp).head = (*rhp).next;
-    if (*rclp).head.is_null() { (*rclp).tail = &mut (*rclp).head; }
-    rhp
+/// `ULONG_CMP_LT()`: whether `a` is before `b`, with wrapping.
+fn before(a: usize, b: usize) -> bool {
+    usize::MAX / 2 < a.wrapping_sub(b)
 }
 
-unsafe fn rcu_segcblist_set_len(rsclp: *mut rcu_segcblist, v: i64) {
-    // CONFIG_RCU_NOCB_CPU selects atomic_long_set in the C build.
-    WRITE_ONCE((*rsclp).len, v);
+// Other CPUs read the lengths, the flags and the pointers without a lock, so that all of
+// them are read and written as a whole.
+
+/// `rsclp->len`.
+///
+/// # Safety
+/// `rsclp` is valid.
+unsafe fn total<'a>(rsclp: *mut SegList) -> &'a AtomicIsize {
+    // SAFETY: Guaranteed by the caller. This is a `long`, with or without NOCB.
+    unsafe { AtomicIsize::from_ptr((&raw mut (*rsclp).len).cast()) }
 }
 
-pub unsafe fn rcu_segcblist_get_seglen(rsclp: *mut rcu_segcblist, seg: i32) -> i64 {
-    READ_ONCE((*rsclp).seglen[seg as usize])
+/// `rsclp->tails[seg]`.
+///
+/// # Safety
+/// `rsclp` is valid.
+unsafe fn tail(rsclp: *mut SegList, seg: usize) -> *mut *mut Head {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (&raw const (*rsclp).tails[seg]).read_volatile() }
 }
 
-pub unsafe fn rcu_segcblist_n_segment_cbs(rsclp: *mut rcu_segcblist) -> i64 {
-    let mut len = 0;
-    let mut i = RCU_DONE_TAIL;
-    while i < RCU_CBLIST_NSEGS { len += rcu_segcblist_get_seglen(rsclp, i); i += 1; }
-    len
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+unsafe fn set_tail(rsclp: *mut SegList, seg: usize, value: *mut *mut Head) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (&raw mut (*rsclp).tails[seg]).write_volatile(value) };
 }
 
-unsafe fn rcu_segcblist_set_seglen(rsclp: *mut rcu_segcblist, seg: i32, v: i64) {
-    WRITE_ONCE((*rsclp).seglen[seg as usize], v);
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+unsafe fn set_seglen(rsclp: *mut SegList, seg: usize, v: isize) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (&raw mut (*rsclp).seglen[seg]).write_volatile(v) };
 }
-unsafe fn rcu_segcblist_add_seglen(rsclp: *mut rcu_segcblist, seg: i32, v: i64) {
-    WRITE_ONCE((*rsclp).seglen[seg as usize], (*rsclp).seglen[seg as usize] + v);
-}
-unsafe fn rcu_segcblist_move_seglen(rsclp: *mut rcu_segcblist, from: i32, to: i32) {
-    if from == to { return; }
-    let len = rcu_segcblist_get_seglen(rsclp, from);
-    if len == 0 { return; }
-    rcu_segcblist_add_seglen(rsclp, to, len);
-    rcu_segcblist_set_seglen(rsclp, from, 0);
-}
-unsafe fn rcu_segcblist_inc_seglen(rsclp: *mut rcu_segcblist, seg: i32) { rcu_segcblist_add_seglen(rsclp, seg, 1); }
 
-pub unsafe fn rcu_segcblist_add_len(rsclp: *mut rcu_segcblist, v: i64) {
-    smp_mb();
-    WRITE_ONCE((*rsclp).len, (*rsclp).len + v);
-    smp_mb();
+/// # Safety
+/// `rsclp` is valid.
+unsafe fn seglen(rsclp: *mut SegList, seg: usize) -> isize {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (&raw const (*rsclp).seglen[seg]).read_volatile() }
 }
-pub unsafe fn rcu_segcblist_inc_len(rsclp: *mut rcu_segcblist) { rcu_segcblist_add_len(rsclp, 1); }
 
-pub unsafe fn rcu_segcblist_init(rsclp: *mut rcu_segcblist) {
-    let mut i = 0;
-    while i < RCU_CBLIST_NSEGS {
-        (*rsclp).tails[i as usize] = &mut (*rsclp).head;
-        rcu_segcblist_set_seglen(rsclp, i, 0); i += 1;
+/// Increase the numeric length of a segment by a specified amount.
+///
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+unsafe fn add_seglen(rsclp: *mut SegList, seg: usize, v: isize) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { set_seglen(rsclp, seg, seglen(rsclp, seg).wrapping_add(v)) };
+}
+
+/// Move from's segment length to to's segment.
+///
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+unsafe fn move_seglen(rsclp: *mut SegList, from: usize, to: usize) {
+    if from == to {
+        return;
     }
-    rcu_segcblist_set_len(rsclp, 0);
-    rcu_segcblist_set_flags(rsclp, SEGCBLIST_ENABLED);
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let len = seglen(rsclp, from);
+        if len == 0 {
+            return;
+        }
+
+        add_seglen(rsclp, to, len);
+        set_seglen(rsclp, from, 0);
+    }
 }
 
-pub unsafe fn rcu_segcblist_disable(rsclp: *mut rcu_segcblist) {
-    WARN_ON_ONCE(!rcu_segcblist_empty(rsclp));
-    WARN_ON_ONCE(rcu_segcblist_n_cbs(rsclp));
-    rcu_segcblist_clear_flags(rsclp, SEGCBLIST_ENABLED);
-}
-pub unsafe fn rcu_segcblist_ready_cbs(rsclp: *mut rcu_segcblist) -> bool {
-    rcu_segcblist_is_enabled(rsclp) && &mut (*rsclp).head != READ_ONCE((*rsclp).tails[RCU_DONE_TAIL as usize])
-}
-pub unsafe fn rcu_segcblist_pend_cbs(rsclp: *mut rcu_segcblist) -> bool {
-    rcu_segcblist_is_enabled(rsclp) && !rcu_segcblist_restempty(rsclp, RCU_DONE_TAIL)
-}
-pub unsafe fn rcu_segcblist_first_cb(rsclp: *mut rcu_segcblist) -> *mut rcu_head {
-    if rcu_segcblist_is_enabled(rsclp) { (*rsclp).head } else { core::ptr::null_mut() }
-}
-pub unsafe fn rcu_segcblist_first_pend_cb(rsclp: *mut rcu_segcblist) -> *mut rcu_head {
-    if rcu_segcblist_is_enabled(rsclp) { *(*rsclp).tails[RCU_DONE_TAIL as usize] } else { core::ptr::null_mut() }
-}
-pub unsafe fn rcu_segcblist_nextgp(rsclp: *mut rcu_segcblist, gsp: *mut rcu_gp_seq) -> bool {
-    if !rcu_segcblist_pend_cbs(rsclp) { return false; } *gsp = (*rsclp).gp_seq[RCU_WAIT_TAIL as usize]; true
+/// `rcu_segcblist_is_enabled()`.
+///
+/// # Safety
+/// `rsclp` is valid.
+unsafe fn is_enabled(rsclp: *mut SegList) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (&raw const (*rsclp).flags).read_volatile() & ENABLED != 0 }
 }
 
-pub unsafe fn rcu_segcblist_enqueue(rsclp: *mut rcu_segcblist, rhp: *mut rcu_head) {
-    rcu_segcblist_inc_len(rsclp); rcu_segcblist_inc_seglen(rsclp, RCU_NEXT_TAIL);
-    (*rhp).next = core::ptr::null_mut();
-    WRITE_ONCE(*(*rsclp).tails[RCU_NEXT_TAIL as usize], rhp);
-    WRITE_ONCE((*rsclp).tails[RCU_NEXT_TAIL as usize], &mut (*rhp).next);
+/// `rcu_segcblist_restempty()`: Are all segments following the specified segment empty?
+///
+/// # Safety
+/// `rsclp` is valid.
+unsafe fn rest_empty(rsclp: *mut SegList, seg: usize) -> bool {
+    // SAFETY: Guaranteed by the caller. The tails always point to a valid pointer.
+    unsafe { tail(rsclp, seg).read_volatile().is_null() }
 }
 
-pub unsafe fn rcu_segcblist_entrain(rsclp: *mut rcu_segcblist, rhp: *mut rcu_head) -> bool {
-    if rcu_segcblist_n_cbs(rsclp) == 0 { return false; }
-    rcu_segcblist_inc_len(rsclp); smp_mb(); (*rhp).next = core::ptr::null_mut();
-    let mut i = RCU_NEXT_TAIL;
-    while i > RCU_DONE_TAIL { if !rcu_segcblist_segempty(rsclp, i) { break; } i -= 1; }
-    rcu_segcblist_inc_seglen(rsclp, i); WRITE_ONCE(*(*rsclp).tails[i as usize], rhp);
-    while i <= RCU_NEXT_TAIL { WRITE_ONCE((*rsclp).tails[i as usize], &mut (*rhp).next); i += 1; }
+/// `rcu_segcblist_segempty()`: Is the specified segment empty of callbacks?
+///
+/// # Safety
+/// `rsclp` is valid.
+unsafe fn segment_empty(rsclp: *mut SegList, seg: usize) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let start = if seg == DONE_TAIL {
+            &raw mut (*rsclp).head
+        } else {
+            tail(rsclp, seg - 1)
+        };
+        start == tail(rsclp, seg)
+    }
+}
+
+/// Initialize simple callback list.
+///
+/// # Safety
+/// `rclp` may be written.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_cblist_init(rclp: *mut List) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        (*rclp).head = null_mut();
+        (*rclp).tail = &raw mut (*rclp).head;
+        (*rclp).len = 0;
+    }
+}
+
+/// Enqueue an rcu_head structure onto the specified callback list.
+///
+/// # Safety
+/// Both are valid, and the caller may change them.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_cblist_enqueue(rclp: *mut List, rhp: *mut Head) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        *(*rclp).tail = rhp;
+        (*rclp).tail = &raw mut (*rhp).next;
+        (&raw mut (*rclp).len).write_volatile((*rclp).len.wrapping_add(1));
+    }
+}
+
+/// Flush the second rcu_cblist structure onto the first one, obliterating
+/// any contents of the first.  If rhp is non-NULL, enqueue it as the sole
+/// element of the second rcu_cblist structure, but ensuring that the second
+/// rcu_cblist structure, if initially non-empty, always appears non-empty
+/// throughout the process.  If rdp is NULL, the second rcu_cblist structure
+/// is instead initialized to empty.
+///
+/// # Safety
+/// The lists are valid, `rhp` is null or valid, and the caller may change them.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_cblist_flush_enqueue(
+    drclp: *mut List,
+    srclp: *mut List,
+    rhp: *mut Head,
+) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        (*drclp).head = (*srclp).head;
+        (*drclp).tail = if (*drclp).head.is_null() {
+            &raw mut (*drclp).head
+        } else {
+            (*srclp).tail
+        };
+        (*drclp).len = (*srclp).len;
+        if rhp.is_null() {
+            rcu_cblist_init(srclp);
+        } else {
+            (*rhp).next = null_mut();
+            (*srclp).head = rhp;
+            (*srclp).tail = &raw mut (*rhp).next;
+            (&raw mut (*srclp).len).write_volatile(1);
+        }
+    }
+}
+
+/// Dequeue the oldest rcu_head structure from the specified callback
+/// list.
+///
+/// # Safety
+/// `rclp` is valid, and the caller may change it.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_cblist_dequeue(rclp: *mut List) -> *mut Head {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let rhp = (*rclp).head;
+        if rhp.is_null() {
+            return null_mut();
+        }
+        (*rclp).len = (*rclp).len.wrapping_sub(1);
+        (*rclp).head = (*rhp).next;
+        if (*rclp).head.is_null() {
+            (*rclp).tail = &raw mut (*rclp).head;
+        }
+        rhp
+    }
+}
+
+/// Get the length of a segment of the rcu_segcblist structure.
+///
+/// # Safety
+/// `rsclp` is valid, and `seg` is one of its segments.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_get_seglen(rsclp: *mut SegList, seg: c_int) -> isize {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { seglen(rsclp, seg as usize) }
+}
+
+/// Return number of callbacks in segmented callback list by summing seglen.
+///
+/// # Safety
+/// `rsclp` is valid.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_n_segment_cbs(rsclp: *mut SegList) -> isize {
+    // SAFETY: Guaranteed by the caller.
+    (0..NSEGS).fold(0, |len, i| len.wrapping_add(unsafe { seglen(rsclp, i) }))
+}
+
+/// Increase the numeric length of an rcu_segcblist structure by the
+/// specified amount, which can be negative.  This can cause the ->len
+/// field to disagree with the actual number of callbacks on the structure.
+/// This increase is fully ordered with respect to the callers accesses
+/// both before and after.
+///
+/// So why on earth is a memory barrier required both before and after
+/// the update to the ->len field???
+///
+/// The reason is that rcu_barrier() locklessly samples each CPU's ->len
+/// field, and if a given CPU's field is zero, avoids IPIing that CPU.
+/// This can of course race with both queuing and invoking of callbacks.
+/// Failing to correctly handle either of these races could result in
+/// rcu_barrier() failing to IPI a CPU that actually had callbacks queued
+/// which rcu_barrier() was obligated to wait on.  And if rcu_barrier()
+/// failed to wait on such a callback, unloading certain kernel modules
+/// would result in calls to functions whose code was no longer present in
+/// the kernel, for but one example.
+///
+/// Therefore, ->len transitions from 1->0 and 0->1 have to be carefully
+/// ordered with respect with both list modifications and the rcu_barrier().
+///
+/// The queuing case is CASE 1 and the invoking case is CASE 2.
+///
+/// CASE 1: Suppose that CPU 0 has no callbacks queued, but invokes
+/// call_rcu() just as CPU 1 invokes rcu_barrier().  CPU 0's ->len field
+/// will transition from 0->1, which is one of the transitions that must
+/// be handled carefully.  Without the full memory barriers after the ->len
+/// update and at the beginning of rcu_barrier(), the following could happen:
+///
+/// ```text
+/// CPU 0                               CPU 1
+///
+/// call_rcu().
+///                                     rcu_barrier() sees ->len as 0.
+/// set ->len = 1.
+///                                     rcu_barrier() does nothing.
+///                                     module is unloaded.
+/// callback invokes unloaded function!
+/// ```
+///
+/// With the full barriers, any case where rcu_barrier() sees ->len as 0 will
+/// have unambiguously preceded the return from the racing call_rcu(), which
+/// means that this call_rcu() invocation is OK to not wait on.  After all,
+/// you are supposed to make sure that any problematic call_rcu() invocations
+/// happen before the rcu_barrier().
+///
+/// CASE 2: Suppose that CPU 0 is invoking its last callback just as
+/// CPU 1 invokes rcu_barrier().  CPU 0's ->len field will transition from
+/// 1->0, which is one of the transitions that must be handled carefully.
+/// Without the full memory barriers before the ->len update and at the
+/// end of rcu_barrier(), the following could happen:
+///
+/// ```text
+/// CPU 0                               CPU 1
+///
+/// start invoking last callback
+/// set ->len = 0 (reordered)
+///                                     rcu_barrier() sees ->len as 0
+///                                     rcu_barrier() does nothing.
+///                                     module is unloaded
+/// callback executing after unloaded!
+/// ```
+///
+/// With the full barriers, any case where rcu_barrier() sees ->len as 0
+/// will be fully ordered after the completion of the callback function,
+/// so that the module unloading operation is completely safe.
+///
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_add_len(rsclp: *mut SegList, v: isize) {
+    // The locked instruction is a full barrier on x86, before and after.
+    // SAFETY: Guaranteed by the caller.
+    unsafe { total(rsclp).fetch_add(v, SeqCst) };
+}
+
+/// Increase the numeric length of an rcu_segcblist structure by one.
+/// This can cause the ->len field to disagree with the actual number of
+/// callbacks on the structure.  This increase is fully ordered with respect
+/// to the callers accesses both before and after.
+///
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_inc_len(rsclp: *mut SegList) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { rcu_segcblist_add_len(rsclp, 1) };
+}
+
+/// Initialize an rcu_segcblist structure.
+///
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_init(rsclp: *mut SegList) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        (*rsclp).head = null_mut();
+        for i in 0..NSEGS {
+            set_tail(rsclp, i, &raw mut (*rsclp).head);
+            set_seglen(rsclp, i, 0);
+        }
+        total(rsclp).store(0, Relaxed);
+        (&raw mut (*rsclp).flags).write_volatile((*rsclp).flags | ENABLED);
+    }
+}
+
+/// Disable the specified rcu_segcblist structure, so that callbacks can
+/// no longer be posted to it.  This structure must be empty.
+///
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_disable(rsclp: *mut SegList) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        warn_on(!(&raw const (*rsclp).head).read_volatile().is_null());
+        warn_on(total(rsclp).load(Relaxed) != 0);
+        (&raw mut (*rsclp).flags).write_volatile((*rsclp).flags & !ENABLED);
+    }
+}
+
+/// Does the specified rcu_segcblist structure contain callbacks that
+/// are ready to be invoked?
+///
+/// # Safety
+/// `rsclp` is valid.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_ready_cbs(rsclp: *mut SegList) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { is_enabled(rsclp) && !segment_empty(rsclp, DONE_TAIL) }
+}
+
+/// Does the specified rcu_segcblist structure contain callbacks that
+/// are still pending, that is, not yet ready to be invoked?
+///
+/// # Safety
+/// `rsclp` is valid.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_pend_cbs(rsclp: *mut SegList) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { is_enabled(rsclp) && !rest_empty(rsclp, DONE_TAIL) }
+}
+
+/// Return a pointer to the first callback in the specified rcu_segcblist
+/// structure.  This is useful for diagnostics.
+///
+/// # Safety
+/// `rsclp` is valid.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_first_cb(rsclp: *mut SegList) -> *mut Head {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if is_enabled(rsclp) {
+            (*rsclp).head
+        } else {
+            null_mut()
+        }
+    }
+}
+
+/// Return a pointer to the first pending callback in the specified
+/// rcu_segcblist structure.  This is useful just after posting a given
+/// callback -- if that callback is the first pending callback, then
+/// you cannot rely on someone else having already started up the required
+/// grace period.
+///
+/// # Safety
+/// `rsclp` is valid.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_first_pend_cb(rsclp: *mut SegList) -> *mut Head {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if is_enabled(rsclp) {
+            *tail(rsclp, DONE_TAIL)
+        } else {
+            null_mut()
+        }
+    }
+}
+
+/// Return false if there are no CBs awaiting grace periods, otherwise,
+/// return true and store the nearest waited-upon grace period state into *gsp.
+///
+/// # Safety
+/// `rsclp` is valid and `gsp` may be written.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_nextgp(rsclp: *mut SegList, gsp: *mut rcu_gp_seq) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if !rcu_segcblist_pend_cbs(rsclp) {
+            return false;
+        }
+        *gsp = (*rsclp).gp_seq[WAIT_TAIL];
+    }
     true
 }
 
-pub unsafe fn rcu_segcblist_extract_done_cbs(rsclp: *mut rcu_segcblist, rclp: *mut rcu_cblist) {
-    if !rcu_segcblist_ready_cbs(rsclp) { return; }
-    (*rclp).len = rcu_segcblist_get_seglen(rsclp, RCU_DONE_TAIL);
-    *(*rclp).tail = (*rsclp).head; WRITE_ONCE((*rsclp).head, *(*rsclp).tails[RCU_DONE_TAIL as usize]);
-    WRITE_ONCE(*(*rsclp).tails[RCU_DONE_TAIL as usize], core::ptr::null_mut());
-    (*rclp).tail = (*rsclp).tails[RCU_DONE_TAIL as usize];
-    let mut i = RCU_CBLIST_NSEGS - 1; while i >= RCU_DONE_TAIL { if (*rsclp).tails[i as usize] == (*rsclp).tails[RCU_DONE_TAIL as usize] { WRITE_ONCE((*rsclp).tails[i as usize], &mut (*rsclp).head); } i -= 1; }
-    rcu_segcblist_set_seglen(rsclp, RCU_DONE_TAIL, 0);
-}
-
-pub unsafe fn rcu_segcblist_extract_pend_cbs(rsclp: *mut rcu_segcblist, rclp: *mut rcu_cblist) {
-    if !rcu_segcblist_pend_cbs(rsclp) { return; }
-    (*rclp).len = 0; *(*rclp).tail = *(*rsclp).tails[RCU_DONE_TAIL as usize]; (*rclp).tail = (*rsclp).tails[RCU_NEXT_TAIL as usize];
-    WRITE_ONCE(*(*rsclp).tails[RCU_DONE_TAIL as usize], core::ptr::null_mut());
-    let mut i = RCU_DONE_TAIL + 1; while i < RCU_CBLIST_NSEGS { (*rclp).len += rcu_segcblist_get_seglen(rsclp, i); WRITE_ONCE((*rsclp).tails[i as usize], (*rsclp).tails[RCU_DONE_TAIL as usize]); rcu_segcblist_set_seglen(rsclp, i, 0); i += 1; }
-}
-
-pub unsafe fn rcu_segcblist_insert_count(rsclp: *mut rcu_segcblist, rclp: *mut rcu_cblist) { rcu_segcblist_add_len(rsclp, (*rclp).len); }
-pub unsafe fn rcu_segcblist_insert_done_cbs(rsclp: *mut rcu_segcblist, rclp: *mut rcu_cblist) {
-    if (*rclp).head.is_null() { return; } rcu_segcblist_add_seglen(rsclp, RCU_DONE_TAIL, (*rclp).len); *(*rclp).tail = (*rsclp).head; WRITE_ONCE((*rsclp).head, (*rclp).head);
-    let mut i = RCU_DONE_TAIL; while i < RCU_CBLIST_NSEGS { if &mut (*rsclp).head == (*rsclp).tails[i as usize] { WRITE_ONCE((*rsclp).tails[i as usize], (*rclp).tail); } else { break; } i += 1; }
-    (*rclp).head = core::ptr::null_mut(); (*rclp).tail = &mut (*rclp).head;
-}
-pub unsafe fn rcu_segcblist_insert_pend_cbs(rsclp: *mut rcu_segcblist, rclp: *mut rcu_cblist) {
-    if (*rclp).head.is_null() { return; } rcu_segcblist_add_seglen(rsclp, RCU_NEXT_TAIL, (*rclp).len); WRITE_ONCE(*(*rsclp).tails[RCU_NEXT_TAIL as usize], (*rclp).head); WRITE_ONCE((*rsclp).tails[RCU_NEXT_TAIL as usize], (*rclp).tail);
-}
-
-unsafe fn rcu_segcblist_advance_compact(rsclp: *mut rcu_segcblist, mut i: i32) {
-    let mut j = RCU_WAIT_TAIL;
-    while j < i { WRITE_ONCE((*rsclp).tails[j as usize], (*rsclp).tails[RCU_DONE_TAIL as usize]); j += 1; }
-    j = RCU_WAIT_TAIL;
-    while i < RCU_NEXT_TAIL {
-        if (*rsclp).tails[j as usize] == (*rsclp).tails[RCU_NEXT_TAIL as usize] { break; }
-        WRITE_ONCE((*rsclp).tails[j as usize], (*rsclp).tails[i as usize]);
-        rcu_segcblist_move_seglen(rsclp, i, j); (*rsclp).gp_seq[j as usize] = (*rsclp).gp_seq[i as usize]; i += 1; j += 1;
+/// Enqueue the specified callback onto the specified rcu_segcblist
+/// structure, updating accounting as needed.  Note that the ->len
+/// field may be accessed locklessly, hence the volatile writes.
+/// The ->len field is used by rcu_barrier() and friends to determine
+/// if it must post a callback on this structure, and it is OK
+/// for rcu_barrier() to sometimes post callbacks needlessly, but
+/// absolutely not OK for it to ever miss posting a callback.
+///
+/// # Safety
+/// Both are valid, and the caller may change them.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_enqueue(rsclp: *mut SegList, rhp: *mut Head) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        rcu_segcblist_inc_len(rsclp);
+        add_seglen(rsclp, NEXT_TAIL, 1);
+        (*rhp).next = null_mut();
+        tail(rsclp, NEXT_TAIL).write_volatile(rhp);
+        set_tail(rsclp, NEXT_TAIL, &raw mut (*rhp).next);
     }
 }
 
-pub unsafe fn rcu_segcblist_advance(rsclp: *mut rcu_segcblist) {
-    WARN_ON_ONCE(!rcu_segcblist_is_enabled(rsclp)); if rcu_segcblist_restempty(rsclp, RCU_DONE_TAIL) { return; }
-    let mut i = RCU_WAIT_TAIL;
-    while i < RCU_NEXT_TAIL { if !poll_state_synchronize_rcu_full(&mut (*rsclp).gp_seq[i as usize]) { break; } WRITE_ONCE((*rsclp).tails[RCU_DONE_TAIL as usize], (*rsclp).tails[i as usize]); rcu_segcblist_move_seglen(rsclp, i, RCU_DONE_TAIL); i += 1; }
-    if i == RCU_WAIT_TAIL { return; } rcu_segcblist_advance_compact(rsclp, i);
-}
-
-pub unsafe fn rcu_segcblist_accelerate(rsclp: *mut rcu_segcblist, gsp: *mut rcu_gp_seq) -> bool {
-    WARN_ON_ONCE(!rcu_segcblist_is_enabled(rsclp)); if rcu_segcblist_restempty(rsclp, RCU_DONE_TAIL) { return false; }
-    let mut i = RCU_NEXT_READY_TAIL;
-    while i > RCU_DONE_TAIL { if !rcu_segcblist_segempty(rsclp, i) && ULONG_CMP_LT((*rsclp).gp_seq[i as usize].norm, (*gsp).norm) { break; } i -= 1; }
-    if rcu_segcblist_restempty(rsclp, i) || { i += 1; i >= RCU_NEXT_TAIL } { return false; }
-    let mut j = i + 1; while j <= RCU_NEXT_TAIL { rcu_segcblist_move_seglen(rsclp, j, i); j += 1; }
-    while i < RCU_NEXT_TAIL { WRITE_ONCE((*rsclp).tails[i as usize], (*rsclp).tails[RCU_NEXT_TAIL as usize]); (*rsclp).gp_seq[i as usize] = *gsp; i += 1; }
+/// Entrain the specified callback onto the specified rcu_segcblist at
+/// the end of the last non-empty segment.  If the entire rcu_segcblist
+/// is empty, make no change, but return false.
+///
+/// This is intended for use by rcu_barrier()-like primitives, -not-
+/// for normal grace-period use.  IMPORTANT:  The callback you enqueue
+/// will wait for all prior callbacks, NOT necessarily for a grace
+/// period.  You have been warned.
+///
+/// # Safety
+/// Both are valid, and the caller may change them.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_entrain(rsclp: *mut SegList, rhp: *mut Head) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if total(rsclp).load(Relaxed) == 0 {
+            return false;
+        }
+        rcu_segcblist_inc_len(rsclp);
+        smp_mb(); // Ensure counts are updated before callback is entrained.
+        (*rhp).next = null_mut();
+        let i = (WAIT_TAIL..NSEGS)
+            .rev()
+            .find(|&i| !segment_empty(rsclp, i))
+            .unwrap_or(DONE_TAIL);
+        add_seglen(rsclp, i, 1);
+        tail(rsclp, i).write_volatile(rhp);
+        for i in i..NSEGS {
+            set_tail(rsclp, i, &raw mut (*rhp).next);
+        }
+    }
     true
 }
 
-pub unsafe fn rcu_segcblist_merge(dst_rsclp: *mut rcu_segcblist, src_rsclp: *mut rcu_segcblist) {
-    let mut donecbs: rcu_cblist = core::mem::zeroed(); let mut pendcbs: rcu_cblist = core::mem::zeroed();
-    lockdep_assert_cpus_held(); rcu_cblist_init(&mut donecbs); rcu_cblist_init(&mut pendcbs);
-    rcu_segcblist_extract_done_cbs(src_rsclp, &mut donecbs); rcu_segcblist_extract_pend_cbs(src_rsclp, &mut pendcbs); rcu_segcblist_set_len(src_rsclp, 0);
-    rcu_segcblist_insert_count(dst_rsclp, &mut donecbs); rcu_segcblist_insert_count(dst_rsclp, &mut pendcbs); rcu_segcblist_insert_done_cbs(dst_rsclp, &mut donecbs); rcu_segcblist_insert_pend_cbs(dst_rsclp, &mut pendcbs); rcu_segcblist_init(src_rsclp);
+/// Extract only those callbacks ready to be invoked from the specified
+/// rcu_segcblist structure and place them in the specified rcu_cblist
+/// structure.
+///
+/// # Safety
+/// Both are valid, and the caller may change them.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_extract_done_cbs(rsclp: *mut SegList, rclp: *mut List) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if !rcu_segcblist_ready_cbs(rsclp) {
+            return; // Nothing to do.
+        }
+        let done = tail(rsclp, DONE_TAIL);
+        (*rclp).len = seglen(rsclp, DONE_TAIL);
+        *(*rclp).tail = (*rsclp).head;
+        (&raw mut (*rsclp).head).write_volatile(*done);
+        done.write_volatile(null_mut());
+        (*rclp).tail = done;
+        for i in (0..NSEGS).rev() {
+            if tail(rsclp, i) == done {
+                set_tail(rsclp, i, &raw mut (*rsclp).head);
+            }
+        }
+        set_seglen(rsclp, DONE_TAIL, 0);
+    }
 }
 
-pub unsafe fn srcu_segcblist_advance(rsclp: *mut rcu_segcblist, seq: u64) {
-    WARN_ON_ONCE(!rcu_segcblist_is_enabled(rsclp)); if rcu_segcblist_restempty(rsclp, RCU_DONE_TAIL) { return; }
-    let mut i = RCU_WAIT_TAIL;
-    while i < RCU_NEXT_TAIL { if ULONG_CMP_LT(seq, (*rsclp).gp_seq[i as usize].norm) { break; } WRITE_ONCE((*rsclp).tails[RCU_DONE_TAIL as usize], (*rsclp).tails[i as usize]); rcu_segcblist_move_seglen(rsclp, i, RCU_DONE_TAIL); i += 1; }
-    if i != RCU_WAIT_TAIL { rcu_segcblist_advance_compact(rsclp, i); }
+/// Extract only those callbacks still pending (not yet ready to be
+/// invoked) from the specified rcu_segcblist structure and place them in
+/// the specified rcu_cblist structure.  Note that this loses information
+/// about any callbacks that might have been partway done waiting for
+/// their grace period.  Too bad!  They will have to start over.
+///
+/// # Safety
+/// Both are valid, and the caller may change them.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_extract_pend_cbs(rsclp: *mut SegList, rclp: *mut List) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if !rcu_segcblist_pend_cbs(rsclp) {
+            return; // Nothing to do.
+        }
+        let done = tail(rsclp, DONE_TAIL);
+        (*rclp).len = 0;
+        *(*rclp).tail = *done;
+        (*rclp).tail = tail(rsclp, NEXT_TAIL);
+        done.write_volatile(null_mut());
+        for i in WAIT_TAIL..NSEGS {
+            (*rclp).len = (*rclp).len.wrapping_add(seglen(rsclp, i));
+            set_tail(rsclp, i, done);
+            set_seglen(rsclp, i, 0);
+        }
+    }
 }
 
-pub unsafe fn srcu_segcblist_accelerate(rsclp: *mut rcu_segcblist, seq: u64) -> bool {
-    let mut gs: rcu_gp_seq = core::mem::zeroed(); gs.norm = seq; gs.exp = RCU_GET_STATE_NOT_TRACKED; rcu_segcblist_accelerate(rsclp, &mut gs)
+/// Insert counts from the specified rcu_cblist structure in the
+/// specified rcu_segcblist structure.
+///
+/// # Safety
+/// Both are valid, and the caller may change them.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_insert_count(rsclp: *mut SegList, rclp: *mut List) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { rcu_segcblist_add_len(rsclp, (*rclp).len) };
 }
 
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
+/// Move callbacks from the specified rcu_cblist to the beginning of the
+/// done-callbacks segment of the specified rcu_segcblist.
+///
+/// # Safety
+/// Both are valid, and the caller may change them.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_insert_done_cbs(rsclp: *mut SegList, rclp: *mut List) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if (*rclp).head.is_null() {
+            return; // No callbacks to move.
+        }
+        add_seglen(rsclp, DONE_TAIL, (*rclp).len);
+        *(*rclp).tail = (*rsclp).head;
+        (&raw mut (*rsclp).head).write_volatile((*rclp).head);
+        for i in 0..NSEGS {
+            if tail(rsclp, i) != &raw mut (*rsclp).head {
+                break;
+            }
+            set_tail(rsclp, i, (*rclp).tail);
+        }
+        (*rclp).head = null_mut();
+        (*rclp).tail = &raw mut (*rclp).head;
+    }
+}
+
+/// Move callbacks from the specified rcu_cblist to the end of the
+/// new-callbacks segment of the specified rcu_segcblist.
+///
+/// # Safety
+/// Both are valid, and the caller may change them.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_insert_pend_cbs(rsclp: *mut SegList, rclp: *mut List) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if (*rclp).head.is_null() {
+            return; // Nothing to do.
+        }
+
+        add_seglen(rsclp, NEXT_TAIL, (*rclp).len);
+        tail(rsclp, NEXT_TAIL).write_volatile((*rclp).head);
+        set_tail(rsclp, NEXT_TAIL, (*rclp).tail);
+    }
+}
+
+/// The common part of `rcu_segcblist_advance()` and `srcu_segcblist_advance()`: `done` tells
+/// whether a grace period has ended.
+///
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+unsafe fn advance(rsclp: *mut SegList, done: impl Fn(*mut rcu_gp_seq) -> bool) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        warn_on(!is_enabled(rsclp));
+        if rest_empty(rsclp, DONE_TAIL) {
+            return;
+        }
+
+        // Find all callbacks whose grace periods have completed and put them
+        // into the RCU_DONE_TAIL segment.
+        let mut i = WAIT_TAIL;
+        while i < NEXT_TAIL && done(&raw mut (*rsclp).gp_seq[i]) {
+            set_tail(rsclp, DONE_TAIL, tail(rsclp, i));
+            move_seglen(rsclp, i, DONE_TAIL);
+            i += 1;
+        }
+
+        // If no callbacks moved, nothing more need be done.
+        if i == WAIT_TAIL {
+            return;
+        }
+
+        // Clean up tail pointers that might have been misordered above.
+        for j in WAIT_TAIL..i {
+            set_tail(rsclp, j, tail(rsclp, DONE_TAIL));
+        }
+
+        // Callbacks moved, so there might be an empty RCU_WAIT_TAIL
+        // and a non-empty RCU_NEXT_READY_TAIL.  If so, copy the
+        // RCU_NEXT_READY_TAIL segment to fill the RCU_WAIT_TAIL gap
+        // created by the now-ready-to-invoke segments.
+        for (i, j) in (i..NEXT_TAIL).zip(WAIT_TAIL..) {
+            if tail(rsclp, j) == tail(rsclp, NEXT_TAIL) {
+                break; // No more callbacks.
+            }
+            set_tail(rsclp, j, tail(rsclp, i));
+            move_seglen(rsclp, i, j);
+            (*rsclp).gp_seq[j] = (*rsclp).gp_seq[i];
+        }
+    }
+}
+
+/// Advance the callbacks in the specified rcu_segcblist structure based
+/// on the current grace-period state.  Checks both normal and expedited
+/// grace periods, advancing callbacks when either GP type completes.
+///
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_advance(rsclp: *mut SegList) {
+    // We check against the current global GP state, which includes
+    // proper memory barriers and handles special completion values.
+    // SAFETY: Guaranteed by the caller. The state is one of the list.
+    unsafe { advance(rsclp, |gsp| poll_state_synchronize_rcu_full(gsp)) };
+}
+
+/// "Accelerate" callbacks based on more-accurate grace-period information.
+/// The reason for this is that RCU does not synchronize the beginnings and
+/// ends of grace periods, and that callbacks are posted locally.  This in
+/// turn means that the callbacks must be labelled conservatively early
+/// on, as getting exact information would degrade both performance and
+/// scalability.  When more accurate grace-period information becomes
+/// available, previously posted callbacks can be "accelerated", marking
+/// them to complete at the end of the earlier grace period.
+///
+/// This function operates on an rcu_segcblist structure, and also the
+/// grace-period state gsp at which new callbacks would become
+/// ready to invoke.  Returns true if there are callbacks that won't be
+/// ready to invoke until the grace period represented by gsp, false otherwise.
+///
+/// # Safety
+/// Both are valid, and the caller may change the list.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_accelerate(
+    rsclp: *mut SegList,
+    gsp: *mut rcu_gp_seq,
+) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        warn_on(!is_enabled(rsclp));
+        if rest_empty(rsclp, DONE_TAIL) {
+            return false;
+        }
+
+        // Find the segment preceding the oldest segment of callbacks
+        // whose grace period completion is at or after that passed in via
+        // "gsp", skipping any empty segments.  This oldest segment, along
+        // with any later segments, can be merged in with any newly arrived
+        // callbacks in the RCU_NEXT_TAIL segment, and assigned "gsp"
+        // as their grace-period completion state.
+        let older = (WAIT_TAIL..=NEXT_READY_TAIL)
+            .rev()
+            .find(|&i| !segment_empty(rsclp, i) && before((*rsclp).gp_seq[i].norm, (*gsp).norm))
+            .unwrap_or(DONE_TAIL);
+
+        // If all the segments contain callbacks that correspond to
+        // earlier grace-period sequence numbers than "gsp", leave.
+        // Assuming that the rcu_segcblist structure has enough
+        // segments in its arrays, this can only happen if some of
+        // the non-done segments contain callbacks that really are
+        // ready to invoke.  This situation will get straightened
+        // out by the next call to rcu_segcblist_advance().
+        //
+        // Also advance to the oldest segment of callbacks whose
+        // ->gp_seq[] completion is at or after that passed in via "gsp",
+        // skipping any empty segments.
+        //
+        // Note that segment "older" (and any lower-numbered segments
+        // containing older callbacks) will be unaffected, and their
+        // grace-period states remain unchanged.  For example, if older ==
+        // WAIT_TAIL, then neither WAIT_TAIL nor DONE_TAIL will be touched.
+        // Instead, the CBs in NEXT_TAIL will be merged with those in
+        // NEXT_READY_TAIL and the grace-period state of NEXT_READY_TAIL
+        // would be updated.  NEXT_TAIL would then be empty.
+        let first = older + 1;
+        if rest_empty(rsclp, older) || first >= NEXT_TAIL {
+            return false;
+        }
+
+        // Accounting: everything after first is about to get merged into it.
+        for j in first + 1..NSEGS {
+            move_seglen(rsclp, j, first);
+        }
+
+        // Merge all later callbacks, including newly arrived callbacks,
+        // into the segment located above.  Assign "gsp"
+        // as the grace-period state in order to correctly handle the case
+        // where there were no pending callbacks in the rcu_segcblist
+        // structure other than in the RCU_NEXT_TAIL segment.
+        for i in first..NEXT_TAIL {
+            set_tail(rsclp, i, tail(rsclp, NEXT_TAIL));
+            (*rsclp).gp_seq[i] = *gsp;
+        }
+    }
+    true
+}
+
+/// Merge the source rcu_segcblist structure into the destination
+/// rcu_segcblist structure, then initialize the source.  Any pending
+/// callbacks from the source get to start over.  It is best to
+/// advance and accelerate both the destination and the source
+/// before merging.
+///
+/// # Safety
+/// Both are valid, and the caller may change them.
+#[no_mangle]
+pub unsafe extern "C" fn rcu_segcblist_merge(dst_rsclp: *mut SegList, src_rsclp: *mut SegList) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        lupos_segcblist_assert_cpus_held();
+
+        let mut lists: [List; 2] = array::from_fn(|_| List {
+            head: null_mut(),
+            tail: null_mut(),
+            len: 0,
+        });
+        let [done, pending] = &mut lists;
+        let (done, pending) = (&raw mut *done, &raw mut *pending);
+        rcu_cblist_init(done);
+        rcu_cblist_init(pending);
+
+        rcu_segcblist_extract_done_cbs(src_rsclp, done);
+        rcu_segcblist_extract_pend_cbs(src_rsclp, pending);
+
+        // No need smp_mb() before setting length to 0, because CPU hotplug
+        // lock excludes rcu_barrier.
+        total(src_rsclp).store(0, Relaxed);
+
+        rcu_segcblist_insert_count(dst_rsclp, done);
+        rcu_segcblist_insert_count(dst_rsclp, pending);
+        rcu_segcblist_insert_done_cbs(dst_rsclp, done);
+        rcu_segcblist_insert_pend_cbs(dst_rsclp, pending);
+
+        rcu_segcblist_init(src_rsclp);
+    }
+}
+
+/// `rcu_segcblist_advance()` for SRCU: the callbacks up to `seq` are ready.
+///
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+#[no_mangle]
+pub unsafe extern "C" fn srcu_segcblist_advance(rsclp: *mut SegList, seq: usize) {
+    // For SRCU, we only check norm.
+    // SAFETY: Guaranteed by the caller. The state is one of the list.
+    unsafe { advance(rsclp, |gsp| !before(seq, (*gsp).norm)) };
+}
+
+/// SRCU wrapper for rcu_segcblist_accelerate() - converts SRCU's unsigned
+/// long GP sequence to rcu_gp_seq format with exp set to
+/// RCU_GET_STATE_NOT_TRACKED (since SRCU does not use expedited GPs)
+/// and calls the core rcu_segcblist_accelerate().
+///
+/// # Safety
+/// `rsclp` is valid, and the caller may change it.
+#[no_mangle]
+pub unsafe extern "C" fn srcu_segcblist_accelerate(rsclp: *mut SegList, seq: usize) -> bool {
+    let mut state = rcu_gp_seq {
+        norm: seq,
+        exp: NOT_TRACKED,
+    };
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe { rcu_segcblist_accelerate(rsclp, &mut state) }
+}

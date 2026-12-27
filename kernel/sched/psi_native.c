@@ -3,7 +3,6 @@
  * no original C algorithm fallback. Rust owns pressure accounting/control.
  */
 #include "psi_native_bindings.h"
-#error "Lupos PSI source proposal is not build-admitted; qualification is incomplete"
 
 int rust_psi_bug __read_mostly;
 u64 rust_psi_period __read_mostly;

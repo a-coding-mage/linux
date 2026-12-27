@@ -12,12 +12,18 @@
 // Dependencies: linux/printk.h, linux/console.h.
 
 use core::ptr::{addr_of_mut, read_volatile, write_volatile};
-use kernel::bindings::{oops_in_progress, wake_up_klogd};
+use kernel::bindings::oops_in_progress;
+#[cfg(CONFIG_PRINTK)]
+use kernel::bindings::wake_up_klogd;
 use kernel::ffi::c_int;
 
 extern "C" {
     fn console_unblank();
 }
+
+// linux/printk.h's stub for !CONFIG_PRINTK.
+#[cfg(not(CONFIG_PRINTK))]
+unsafe fn wake_up_klogd() {}
 
 /// Enters (`yes` != 0) or leaves an oops, waking klogd on the final exit.
 #[no_mangle]

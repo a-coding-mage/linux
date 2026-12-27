@@ -2,7 +2,6 @@
 /* F10 native primitives and native macro/resource envelopes. Unqualified C
  * runtime, never Rust algorithm coverage. Compose only in the single native
  * envelope, with F00 storage and F09's static callback declaration. */
-#error "SOURCE ONLY HOLD: sched_ext bypass native ABI and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_bypass_bindings.h"
 

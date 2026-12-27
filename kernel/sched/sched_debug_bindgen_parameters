@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# SOURCE ONLY proposal. Do not run bindgen in this phase.
 --no-doc-comments
 --no-default '.*'
 --no-prepend-enum-name

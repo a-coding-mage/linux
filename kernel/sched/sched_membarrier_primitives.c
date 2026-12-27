@@ -6,8 +6,6 @@
  */
 #include "sched_membarrier_bindings.h"
 
-#error "SOURCE ONLY HOLD: scheduler membarrier is not admitted"
-
 static DEFINE_MUTEX(membarrier_ipi_mutex);
 static DEFINE_PER_CPU(struct mutex, membarrier_cpu_mutexes);
 

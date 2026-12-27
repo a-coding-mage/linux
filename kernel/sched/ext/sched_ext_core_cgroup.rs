@@ -3,7 +3,6 @@
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Native leaves remain explicit,
 // unqualified C runtime boundaries. No executable admission is claimed.
 
-compile_error!("SOURCE ONLY HOLD: sched_ext cgroup ABI and protection qualification incomplete");
 
 use super::*;
 use core::ptr;

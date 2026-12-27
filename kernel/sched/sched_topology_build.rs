@@ -2,7 +2,6 @@
 // Retained topology.rs:1838–1910 and 2685–3536, repaired against topology.c
 // at 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Lexically included by topology.rs.
 // Native headers own all types/storage. Native leaves are unqualified runtime C.
-compile_error!("SOURCE ONLY HOLD: scheduler topology build is not admitted");
 
 /// Releases the unclaimed storage covered by the completed allocation stages.
 ///

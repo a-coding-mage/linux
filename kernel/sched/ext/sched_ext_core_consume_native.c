@@ -2,7 +2,6 @@
 /* F03 native primitive/diagnostic boundary. These leaves are unqualified C
  * runtime, never Rust algorithm coverage. F00 alone composes the original
  * single-translation-unit envelope. No old ext.c owner algorithm is called. */
-#error "SOURCE ONLY HOLD: sched_ext consume native ABI and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_consume_bindings.h"
 

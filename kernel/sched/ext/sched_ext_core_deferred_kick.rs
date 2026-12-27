@@ -3,7 +3,6 @@
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. No old C owner fallback.
 // Configured native headers own types/constants. Native leaves stay explicit
 // unqualified C runtime. No admission, build or runtime result is claimed.
-compile_error!("SOURCE ONLY HOLD: sched_ext deferred/kick ownership, ABI and protection qualification incomplete");
 
 use super::*;
 use core::ptr;

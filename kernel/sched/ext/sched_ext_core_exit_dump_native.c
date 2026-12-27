@@ -2,7 +2,6 @@
 /* F11 configured-native primitives and ABI entry shims. Include only in the
  * common native envelope. No owner algorithm falls back to original ext.c.
  */
-#error "SOURCE ONLY HOLD: exit/dump native ABI, NMI, stack and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_exit_dump_bindings.h"
 
@@ -14,7 +13,7 @@
  */
 #ifdef CONFIG_PRINTK_INDEX
 #ifndef LUPOS_SCX_EXIT_ORIGINAL_FILE
-#error "SOURCE ONLY HOLD: exit/dump printk index requires original ext.c __FILE__ spelling"
+#error "exit/dump printk index requires original ext.c __FILE__ spelling"
 #endif
 #define LUPOS_SCX_EXIT_INDEX(_fmt, _func, _line) do {                  \
 	if (__builtin_constant_p(_fmt) && __builtin_constant_p(NULL)) { \

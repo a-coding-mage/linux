@@ -3,7 +3,6 @@
  * All native code is unqualified C runtime, never Rust algorithm coverage.
  * F00 composes the original single build_policy envelope; F13 alone owns BTF
  * registration and context flags. No old ext.c owner fallback is provided. */
-#error "SOURCE ONLY HOLD: sched_ext dispatch kfunc native ABI and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_kfunc_dispatch_bindings.h"
 

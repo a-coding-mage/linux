@@ -796,6 +796,11 @@ unsafe fn new_userfaultfd(flags: c_int) -> c_int {
     fd_install(fd as _, f);
     fd
 }
+// linux/capability.h's stub for !CONFIG_MULTIUSER.
+#[cfg(not(CONFIG_MULTIUSER))]
+unsafe fn capable(_cap: c_int) -> bool {
+    true
+}
 unsafe fn userfaultfd_syscall_allowed(flags: c_int) -> bool {
     flags & (RUST_UFFD_UFFD_USER_MODE_ONLY as c_int) != 0
         || capable(CAP_SYS_PTRACE as c_int)

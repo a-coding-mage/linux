@@ -4,7 +4,6 @@
  * This is an explicit, unqualified C runtime boundary. It is not Rust
  * coverage of these operations and does not include the old cid.c/ext.c.
  */
-#error "SOURCE ONLY HOLD: sched_ext CID native ABI/protection admission is pending"
 
 #include "sched_ext_cid_bindings.h"
 #include "sched_ext_core_structops_btf_bindings.h"

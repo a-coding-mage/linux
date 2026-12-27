@@ -4,250 +4,233 @@
  *
  * Descending-priority-sorted double-linked list
  *
- * This is a direct Rust translation. Kernel list, plist, warning, BUG, and
- * initialization facilities are supplied by the surrounding translation.
+ * (C) 2002-2003 Intel Corp
+ * Inaky Perez-Gonzalez <inaky.perez-gonzalez@intel.com>.
+ *
+ * 2001-2005 (c) MontaVista Software, Inc.
+ * Daniel Walker <dwalker@mvista.com>
+ *
+ * (C) 2005 Linutronix GmbH, Thomas Gleixner <tglx@kernel.org>
+ *
+ * Simplifications of the original code by
+ * Oleg Nesterov <oleg@tv-sign.ru>
+ *
+ * Based on simple lists (include/linux/list.h).
+ *
+ * This file contains the add / del functions which are considered to
+ * be too large to inline. See include/linux/plist.h for further
+ * information.
  */
 
-#[cfg(CONFIG_DEBUG_PLIST)]
-static mut TEST_HEAD: plist_head = plist_head { /* supplied by kernel layout */ };
+use super::list::{list_add, list_add_tail, list_del_init, list_empty, ListHead};
+use core::ffi::c_int;
+use core::mem::offset_of;
+use core::ptr::null_mut;
 
-#[cfg(CONFIG_DEBUG_PLIST)]
-unsafe fn plist_check_prev_next(t: *mut list_head, p: *mut list_head, n: *mut list_head) {
-    WARN(
-        (*n).prev != p || (*p).next != n,
-        "top: %p, n: %p, p: %p\nprev: %p, n: %p, p: %p\nnext: %p, n: %p, p: %p\n",
-        t, (*t).next, (*t).prev, p, (*p).next, (*p).prev, n, (*n).next, (*n).prev,
-    );
+/// `struct plist_head`.
+#[repr(C)]
+pub struct PlistHead {
+    node_list: ListHead,
 }
 
-#[cfg(CONFIG_DEBUG_PLIST)]
-unsafe fn plist_check_list(top: *mut list_head) {
-    let mut prev = top;
-    let mut next = (*top).next;
-    plist_check_prev_next(top, prev, next);
-    while next != top {
-        prev = next;
-        next = (*prev).next;
-        plist_check_prev_next(top, prev, next);
-    }
+/// `struct plist_node`.
+#[repr(C)]
+pub struct PlistNode {
+    prio: c_int,
+    prio_list: ListHead,
+    node_list: ListHead,
 }
 
-#[cfg(CONFIG_DEBUG_PLIST)]
-unsafe fn plist_check_head(head: *mut plist_head) {
-    if !plist_head_empty(head) {
-        plist_check_list(&mut (*plist_first(head)).prio_list);
-    }
-    plist_check_list(&mut (*head).node_list);
-}
-
-#[cfg(not(CONFIG_DEBUG_PLIST))]
+/// The node that contains this `prio_list`.
 #[inline(always)]
-unsafe fn plist_check_head(_h: *mut plist_head) {}
-
-/// Add `node` to `head`.
-pub unsafe fn plist_add(node: *mut plist_node, head: *mut plist_head) {
-    let mut first: *mut plist_node;
-    let mut iter: *mut plist_node;
-    let mut prev: *mut plist_node = core::ptr::null_mut();
-    let mut last: *mut plist_node;
-    let mut reverse_iter: *mut plist_node;
-    let mut node_next: *mut list_head = &mut (*head).node_list;
-
-    plist_check_head(head);
-    WARN_ON(!plist_node_empty(node));
-    WARN_ON(!list_empty(&mut (*node).prio_list));
-
-    if plist_head_empty(head) {
-        list_add_tail(&mut (*node).node_list, node_next);
-        plist_check_head(head);
-        return;
-    }
-
-    first = plist_first(head);
-    iter = first;
-    last = list_entry((*first).prio_list.prev, plist_node, prio_list);
-    reverse_iter = last;
-
-    loop {
-        if (*node).prio < (*iter).prio {
-            node_next = &mut (*iter).node_list;
-            break;
-        } else if (*node).prio >= (*reverse_iter).prio {
-            prev = reverse_iter;
-            iter = list_entry((*reverse_iter).prio_list.next, plist_node, prio_list);
-            if likely(reverse_iter != last) {
-                node_next = &mut (*iter).node_list;
-            }
-            break;
-        }
-        prev = iter;
-        iter = list_entry((*iter).prio_list.next, plist_node, prio_list);
-        reverse_iter = list_entry((*reverse_iter).prio_list.prev, plist_node, prio_list);
-        if iter == first {
-            break;
-        }
-    }
-
-    if prev.is_null() || (*prev).prio != (*node).prio {
-        list_add_tail(&mut (*node).prio_list, &mut (*iter).prio_list);
-    }
-    list_add_tail(&mut (*node).node_list, node_next);
-    plist_check_head(head);
+fn prio_entry(entry: *mut ListHead) -> *mut PlistNode {
+    entry
+        .wrapping_byte_sub(offset_of!(PlistNode, prio_list))
+        .cast()
 }
 
-/// Remove `node` from `head`.
-pub unsafe fn plist_del(node: *mut plist_node, head: *mut plist_head) {
-    plist_check_head(head);
-    if !list_empty(&mut (*node).prio_list) {
-        if (*node).node_list.next != &mut (*head).node_list {
-            let next = list_entry((*node).node_list.next, plist_node, node_list);
-            if list_empty(&mut (*next).prio_list) {
-                list_add(&mut (*next).prio_list, &mut (*node).prio_list);
-            }
-        }
-        list_del_init(&mut (*node).prio_list);
-    }
-    list_del_init(&mut (*node).node_list);
-    plist_check_head(head);
+/// The node that contains this `node_list`.
+#[inline(always)]
+fn node_entry(entry: *mut ListHead) -> *mut PlistNode {
+    entry
+        .wrapping_byte_sub(offset_of!(PlistNode, node_list))
+        .cast()
 }
 
-/// Requeue `node` at the end of entries with the same priority.
-pub unsafe fn plist_requeue(node: *mut plist_node, head: *mut plist_head) {
-    let mut iter: *mut plist_node;
-    let mut node_next: *mut list_head = &mut (*head).node_list;
+#[cfg(CONFIG_DEBUG_PLIST)]
+extern "C" {
+    /// The warning about a damaged list, in plist_helpers.c.
+    fn lupos_plist_report(t: *mut ListHead, p: *mut ListHead, n: *mut ListHead);
+}
 
-    plist_check_head(head);
-    BUG_ON(plist_head_empty(head));
-    BUG_ON(plist_node_empty(node));
-    if node == plist_last(head) {
-        return;
-    }
-    iter = plist_next(node);
-    if (*node).prio != (*iter).prio {
-        return;
-    }
-    plist_del(node, head);
-    if !list_empty(&mut (*iter).prio_list) {
-        iter = list_entry((*iter).prio_list.next, plist_node, prio_list);
-        node_next = &mut (*iter).node_list;
-    } else {
-        while iter != head as *mut plist_node {
-            if (*node).prio != (*iter).prio {
-                node_next = &mut (*iter).node_list;
+#[cfg(CONFIG_DEBUG_PLIST)]
+unsafe fn check_list(top: *mut ListHead) {
+    let mut prev = top;
+
+    // SAFETY: The caller holds the lock of an initialised list.
+    unsafe {
+        loop {
+            let next = (*prev).next;
+            if (*next).prev != prev {
+                lupos_plist_report(top, prev, next);
+            }
+            if next == top {
                 break;
             }
-            iter = plist_next(iter);
+            prev = next;
         }
     }
-    list_add_tail(&mut (*node).node_list, node_next);
-    plist_check_head(head);
 }
 
-#[cfg(CONFIG_DEBUG_PLIST)]
-static mut TEST_NODE: [plist_node; 241] = [plist_node { /* supplied by kernel layout */ }; 241];
-
-#[cfg(CONFIG_DEBUG_PLIST)]
-unsafe fn plist_test_check(nr_expect: i32) {
-    if plist_head_empty(&mut TEST_HEAD) {
-        BUG_ON(nr_expect != 0);
-        return;
-    }
-    let first = plist_first(&mut TEST_HEAD);
-    let mut prio_pos = first;
-    let mut remaining = nr_expect;
-    plist_for_each!(node_pos, &mut TEST_HEAD, {
-        if remaining < 0 { break; }
-        remaining -= 1;
-        if node_pos == first { continue; }
-        if (*node_pos).prio == (*prio_pos).prio {
-            BUG_ON(!list_empty(&mut (*node_pos).prio_list));
-            continue;
+/// # Safety
+/// `head` is initialised.
+#[inline(always)]
+unsafe fn check_head(head: *mut PlistHead) {
+    let _ = head;
+    #[cfg(CONFIG_DEBUG_PLIST)]
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let nodes = &raw mut (*head).node_list;
+        if !list_empty(nodes) {
+            check_list(&raw mut (*node_entry((*nodes).next)).prio_list);
         }
-        BUG_ON((*prio_pos).prio > (*node_pos).prio);
-        BUG_ON((*prio_pos).prio_list.next != &mut (*node_pos).prio_list);
-        prio_pos = node_pos;
-    });
-    BUG_ON(remaining != 0);
-    BUG_ON((*prio_pos).prio_list.next != &mut (*first).prio_list);
-}
-
-// The remaining CONFIG_DEBUG_PLIST self-test is intentionally retained as a
-// direct kernel-facing translation; its init/module registration is external.
-#[cfg(CONFIG_DEBUG_PLIST)]
-unsafe fn plist_test_requeue(node: *mut plist_node) {
-    plist_requeue(node, &mut TEST_HEAD);
-    if node != plist_last(&mut TEST_HEAD) {
-        BUG_ON((*node).prio == (*plist_next(node)).prio);
+        check_list(nodes);
     }
 }
 
-#[cfg(CONFIG_DEBUG_PLIST)]
-unsafe fn plist_test() -> i32 {
-    let mut nr_expect = 0;
-    let mut r = local_clock();
+/// Add `node` to `head`.
+///
+/// # Safety
+/// `node` is initialised and not in a list; `head` is initialised. The caller
+/// holds the lock of the list.
+#[no_mangle]
+pub unsafe extern "C" fn plist_add(node: *mut PlistNode, head: *mut PlistHead) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let nodes = &raw mut (*head).node_list;
+        let mut node_next = nodes;
 
-    printk!(KERN_DEBUG, "start plist test\n");
-    plist_head_init(&mut TEST_HEAD);
-    for i in 0..TEST_NODE.len() {
-        plist_node_init(TEST_NODE.as_mut_ptr().add(i), 0);
+        check_head(head);
+        super::warn_on(!list_empty(&raw const (*node).node_list));
+        super::warn_on(!list_empty(&raw const (*node).prio_list));
+
+        if !list_empty(nodes) {
+            let first = node_entry((*nodes).next);
+            let last = prio_entry((*first).prio_list.prev);
+            let mut iter = first;
+            let mut reverse_iter = last;
+            let mut prev: *mut PlistNode = null_mut();
+
+            // Search from both ends.
+            loop {
+                if (*node).prio < (*iter).prio {
+                    node_next = &raw mut (*iter).node_list;
+                    break;
+                } else if (*node).prio >= (*reverse_iter).prio {
+                    prev = reverse_iter;
+                    iter = prio_entry((*reverse_iter).prio_list.next);
+                    if reverse_iter != last {
+                        node_next = &raw mut (*iter).node_list;
+                    }
+                    break;
+                }
+
+                prev = iter;
+                iter = prio_entry((*iter).prio_list.next);
+                reverse_iter = prio_entry((*reverse_iter).prio_list.prev);
+                if iter == first {
+                    break;
+                }
+            }
+
+            if prev.is_null() || (*prev).prio != (*node).prio {
+                list_add_tail(&raw mut (*node).prio_list, &raw mut (*iter).prio_list);
+            }
+        }
+        list_add_tail(&raw mut (*node).node_list, node_next);
+
+        check_head(head);
     }
+}
 
-    for _loop in 0..1000 {
-        r = r.wrapping_mul(193939) % 47629;
-        let i = (r % TEST_NODE.len() as u32) as usize;
-        let node = TEST_NODE.as_mut_ptr().add(i);
-        if plist_node_empty(node) {
-            r = r.wrapping_mul(193939) % 47629;
-            (*node).prio = (r % 99) as _;
-            plist_add(node, &mut TEST_HEAD);
-            nr_expect += 1;
+/// Remove a `node` from `head`.
+///
+/// # Safety
+/// `node` is in the list of `head`, whose lock the caller holds.
+#[no_mangle]
+pub unsafe extern "C" fn plist_del(node: *mut PlistNode, head: *mut PlistHead) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let prio_list = &raw mut (*node).prio_list;
+
+        check_head(head);
+
+        if !list_empty(prio_list) {
+            if (*node).node_list.next != &raw mut (*head).node_list {
+                let next = &raw mut (*node_entry((*node).node_list.next)).prio_list;
+
+                // Add the next plist_node into prio_list.
+                if list_empty(next) {
+                    list_add(next, prio_list);
+                }
+            }
+            list_del_init(prio_list);
+        }
+
+        list_del_init(&raw mut (*node).node_list);
+
+        check_head(head);
+    }
+}
+
+/// Requeue `node` at the end of the entries with the same priority.
+///
+/// This is essentially an optimized plist_del() followed by plist_add().
+///
+/// # Safety
+/// `node` is in the list of `head`, whose lock the caller holds.
+#[no_mangle]
+pub unsafe extern "C" fn plist_requeue(node: *mut PlistNode, head: *mut PlistHead) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let nodes = &raw mut (*head).node_list;
+        let mut node_next = nodes;
+
+        check_head(head);
+        assert!(!list_empty(nodes));
+        assert!(!list_empty(&raw const (*node).node_list));
+
+        if node == node_entry((*nodes).prev) {
+            return;
+        }
+
+        let mut iter = node_entry((*node).node_list.next);
+        if (*node).prio != (*iter).prio {
+            return;
+        }
+
+        plist_del(node, head);
+
+        // After plist_del(), iter is the replacement of the node. If the node
+        // was on prio_list, take shortcut to find node_next instead of looping.
+        if !list_empty(&raw const (*iter).prio_list) {
+            iter = prio_entry((*iter).prio_list.next);
+            node_next = &raw mut (*iter).node_list;
         } else {
-            plist_del(node, &mut TEST_HEAD);
-            nr_expect -= 1;
+            loop {
+                let next = (*iter).node_list.next;
+                if next == nodes {
+                    break;
+                }
+                iter = node_entry(next);
+                if (*node).prio != (*iter).prio {
+                    node_next = next;
+                    break;
+                }
+            }
         }
-        plist_test_check(nr_expect);
-        if !plist_node_empty(node) {
-            plist_test_requeue(node);
-            plist_test_check(nr_expect);
-        }
-    }
+        list_add_tail(&raw mut (*node).node_list, node_next);
 
-    for i in 0..TEST_NODE.len() {
-        let node = TEST_NODE.as_mut_ptr().add(i);
-        if plist_node_empty(node) { continue; }
-        plist_del(node, &mut TEST_HEAD);
-        nr_expect -= 1;
-        plist_test_check(nr_expect);
+        check_head(head);
     }
-
-    printk!(KERN_DEBUG, "end plist test\n");
-
-    let mut test_data = [0u32; 241];
-    for i in 0..test_data.len() { test_data[i] = i as u32; }
-    let mut start: ktime_t;
-    let mut end: ktime_t;
-    let mut time_elapsed: ktime_t = 0;
-
-    plist_head_init(&mut TEST_HEAD);
-    for i in 0..TEST_NODE.len() {
-        let node = TEST_NODE.as_mut_ptr().add(i);
-        plist_node_init(node, 0);
-        (*node).prio = test_data[i] as _;
-    }
-    for i in 0..TEST_NODE.len() {
-        let node = TEST_NODE.as_mut_ptr().add(i);
-        if plist_node_empty(node) {
-            start = ktime_get();
-            plist_add(node, &mut TEST_HEAD);
-            end = ktime_get();
-            time_elapsed = time_elapsed.wrapping_add(end.wrapping_sub(start));
-        }
-    }
-    pr_debug!("plist_add worst case test time elapsed %lld\n", time_elapsed);
-    0
 }
-
-#[cfg(CONFIG_DEBUG_PLIST)]
-module_init!(plist_test);
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

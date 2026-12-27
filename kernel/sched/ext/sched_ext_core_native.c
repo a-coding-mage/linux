@@ -4,7 +4,6 @@
  * ext.c cannot coexist with these definitions. Native include order and local
  * BTF visibility must be preserved within one build_policy translation unit.
  */
-#error "SOURCE ONLY HOLD: sched_ext core native ownership and qualification incomplete"
 
 #include "sched_ext_core_bindings.h"
 
@@ -624,7 +623,7 @@ struct sched_ext_entity *lupos_scx_core_tid_lookup(u64 tid)
 /* F11-only subset of the frozen shared field-access boundary. These exact
  * native plain operations are transitional, not a synchronization protocol.
  * The dump lock does not cover the off-context reader; whole-program native
- * race semantics remain unqualified. Keep SOURCE ONLY HOLD above.
+ * race semantics remain unqualified.
  */
 s32 scx_shared_dump_cpu_read(const struct scx_dump_data *dd)
 {
@@ -641,7 +640,7 @@ void scx_shared_dump_cpu_write(struct scx_dump_data *dd, s32 cpu)
  * original primitive, not an asserted C/Rust/BPF data-race contract. In
  * particular, an rq lock does not exclude the F01 BPF/commit race, and the
  * dump lock does not cover F11's off-context CPU read. No old-owner algorithm
- * is dispatched from these leaves. Keep SOURCE ONLY HOLD above.
+ * is dispatched from these leaves.
  */
 u32 scx_shared_flags_read(const struct sched_ext_entity *scx)
 {

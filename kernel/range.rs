@@ -10,8 +10,21 @@ use core::cmp::{max, min};
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr::copy;
-use kernel::bindings::{_printk, range};
-use kernel::ffi::c_int;
+#[cfg(CONFIG_PRINTK)]
+use kernel::bindings::_printk;
+use kernel::bindings::range;
+use kernel::ffi::{c_char, c_int};
+
+// linux/printk.h's !CONFIG_PRINTK stub still evaluates its arguments.
+macro_rules! printk {
+    ($fmt:expr $(, $arg:expr)* $(,)?) => {{
+        let fmt: *const c_char = $fmt;
+        #[cfg(CONFIG_PRINTK)]
+        { _printk(fmt $(, $arg)*); }
+        #[cfg(not(CONFIG_PRINTK))]
+        { let _ = (fmt $(, $arg)*); }
+    }};
+}
 
 type CmpFn = unsafe extern "C" fn(*const c_void, *const c_void) -> c_int;
 type SwapFn = unsafe extern "C" fn(*mut c_void, *mut c_void, c_int);
@@ -149,7 +162,7 @@ pub unsafe extern "C" fn subtract_range(range: *mut range, az: c_int, start: u64
                     (*at(range, i)).end = (*r).end;
                     (*at(range, i)).start = end;
                 } else {
-                    _printk(c"\x013%s: run out of slot in ranges\n".as_ptr().cast(), c"subtract_range".as_ptr());
+                    printk!(c"\x013%s: run out of slot in ranges\n".as_ptr().cast(), c"subtract_range".as_ptr());
                 }
                 (*r).end = start;
                 continue;

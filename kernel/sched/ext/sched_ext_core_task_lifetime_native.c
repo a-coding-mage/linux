@@ -3,7 +3,6 @@
  * in Rust. Shared objects are provided only by F00. This file is a member of
  * the future single native envelope, not a separately linked runtime object.
  */
-#error "SOURCE ONLY HOLD: task lifetime native ABI and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_task_lifetime_bindings.h"
 

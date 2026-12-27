@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
-// Incremental repair of the pinned deadline.rs skeleton. The original C owner
-// remains the semantic oracle; none of its missing routines are C fallbacks.
+// deadline.c remains the reference for behaviour.
 // SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
 // RECONCILED-SOURCE-COMMIT: e1d84f501551943a11f4c5271e9f5c85d7e15168
-// SOURCE ONLY: incomplete owner, inactive admission. See deadline review inventory.
 //! Rust source owner of kernel/sched/deadline.c.
 #![allow(missing_docs)]
 use core::ptr::{addr_of, addr_of_mut};

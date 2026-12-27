@@ -1,179 +1,131 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* mpi-internal.h - Internal to the Multi Precision Integers
- *
- * This file is a source-level Rust translation of the C header.
- * C/Linux dependencies and build-time configuration are supplied externally.
- */
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Shared types and limb helpers of `mpi-internal.h`.
 
-// C includes: linux/module.h, linux/kernel.h, linux/slab.h, linux/string.h,
-// linux/mpi.h, and linux/errno.h.
+use core::ffi::{c_int, c_uint, c_ulong, c_void};
 
-/* C macros log_debug and log_bug map to printk. */
-// C: #define log_debug printk
-// C: #define log_bug printk
+pub(crate) type Limb = c_ulong;
+pub(crate) type LimbPtr = *mut Limb;
+/// `mpi_size_t`, which must be signed.
+pub(crate) type Size = c_int;
 
-#[macro_export]
-macro_rules! assert {
-    ($x:expr) => {
-        if !$x {
-            log_bug!("failed assertion\n");
-        }
-    };
+pub(crate) const BITS_PER_LIMB: c_uint = Limb::BITS;
+pub(crate) const KARATSUBA_THRESHOLD: Size = 16;
+pub(crate) const ENOMEM: c_int = 12;
+pub(crate) const EINVAL: c_int = 22;
+
+/// `struct gcry_mpi`. lib/crypto/mpi/mpi_helpers.c checks the layout.
+#[repr(C)]
+pub struct GcryMpi {
+    pub(crate) alloced: c_int,
+    pub(crate) nlimbs: c_int,
+    pub(crate) nbits: c_int,
+    pub(crate) sign: c_int,
+    pub(crate) flags: c_uint,
+    pub(crate) d: LimbPtr,
 }
 
-/* If KARATSUBA_THRESHOLD is not already defined, its usual value is 16. */
-pub const KARATSUBA_THRESHOLD: usize = 16;
+pub(crate) type Mpi = *mut GcryMpi;
 
-/* The code cannot handle KARATSUBA_THRESHOLD smaller than 2. */
-// Build-time configurations defining a smaller value must use 2 instead.
+/// `struct karatsuba_ctx`, private to this crate.
+#[repr(C)]
+pub struct KaratsubaCtx {
+    pub(crate) next: *mut KaratsubaCtx,
+    pub(crate) tspace: LimbPtr,
+    pub(crate) tspace_size: Size,
+    pub(crate) tp: LimbPtr,
+    pub(crate) tp_size: Size,
+}
 
-pub type mpi_ptr_t = *mut mpi_limb_t; /* pointer to a limb */
-pub type mpi_size_t = kernel::ffi::c_int; /* must be a signed type */
-
-#[inline]
-pub unsafe fn RESIZE_IF_NEEDED(a: MPI, b: kernel::ffi::c_uint) -> kernel::ffi::c_int {
-    if (*a).alloced < b {
-        mpi_resize(a, b)
-    } else {
-        0
+impl KaratsubaCtx {
+    pub(crate) const fn new() -> Self {
+        Self {
+            next: core::ptr::null_mut(),
+            tspace: core::ptr::null_mut(),
+            tspace_size: 0,
+            tp: core::ptr::null_mut(),
+            tp_size: 0,
+        }
     }
 }
 
-/* Copy N limbs from S to D. */
-#[macro_export]
-macro_rules! MPN_COPY {
-    ($d:expr, $s:expr, $n:expr) => {{
-        let mut _i: mpi_size_t = 0;
-        while _i < $n {
-            *$d.add(_i as usize) = *$s.add(_i as usize);
-            _i += 1;
-        }
-    }};
-}
-
-#[macro_export]
-macro_rules! MPN_COPY_DECR {
-    ($d:expr, $s:expr, $n:expr) => {{
-        let mut _i: mpi_size_t = $n - 1;
-        while _i >= 0 {
-            *$d.add(_i as usize) = *$s.add(_i as usize);
-            _i -= 1;
-        }
-    }};
-}
-
-#[macro_export]
-macro_rules! MPN_ZERO {
-    ($d:expr, $n:expr) => {{
-        let mut _i: kernel::ffi::c_int = 0;
-        while _i < $n {
-            *$d.add(_i as usize) = 0;
-            _i += 1;
-        }
-    }};
-}
-
-#[macro_export]
-macro_rules! MPN_NORMALIZE {
-    ($d:expr, $n:expr) => {{
-        while $n > 0 {
-            if *$d.add(($n - 1) as usize) != 0 { break; }
-            $n -= 1;
-        }
-    }};
-}
-
-#[macro_export]
-macro_rules! MPN_MUL_N_RECURSE {
-    ($prodp:expr, $up:expr, $vp:expr, $size:expr, $tspace:expr) => {{
-        if $size < KARATSUBA_THRESHOLD as mpi_size_t {
-            mul_n_basecase($prodp, $up, $vp, $size);
-        } else {
-            mul_n($prodp, $up, $vp, $size, $tspace);
-        }
-    }};
-}
-
-/* UDIV_QRNND_PREINV is retained as an external-operation macro. */
-// Its C implementation uses umul_ppmm and sub_ddmmss with the exact
-// two-limb quotient/remainder correction sequence.
-#[macro_export]
-macro_rules! UDIV_QRNND_PREINV {
-    ($q:expr, $r:expr, $nh:expr, $nl:expr, $d:expr, $di:expr) => {{
-        let mut _ql: mpi_limb_t = 0;
-        let mut _q: mpi_limb_t = 0;
-        let mut _r: mpi_limb_t = 0;
-        let mut _xh: mpi_limb_t = 0;
-        let mut _xl: mpi_limb_t = 0;
-        umul_ppmm!(_q, _ql, $nh, $di);
-        _q = _q.wrapping_add($nh);
-        umul_ppmm!(_xh, _xl, _q, $d);
-        sub_ddmmss!(_xh, _r, $nh, $nl, _xh, _xl);
-        if _xh != 0 {
-            sub_ddmmss!(_xh, _r, _xh, _r, 0, $d);
-            _q = _q.wrapping_add(1);
-            if _xh != 0 {
-                sub_ddmmss!(_xh, _r, _xh, _r, 0, $d);
-                _q = _q.wrapping_add(1);
-            }
-        }
-        if _r >= $d {
-            _r = _r.wrapping_sub($d);
-            _q = _q.wrapping_add(1);
-        }
-        $r = _r;
-        $q = _q;
-    }};
-}
-
 extern "C" {
-    pub fn mpi_alloc_limb_space(nlimbs: kernel::ffi::c_uint) -> mpi_ptr_t;
-    pub fn mpi_free_limb_space(a: mpi_ptr_t);
-    pub fn mpi_assign_limb_space(a: MPI, ap: mpi_ptr_t, nlimbs: kernel::ffi::c_uint);
-
-    pub fn mpihelp_add_1(res_ptr: mpi_ptr_t, s1_ptr: mpi_ptr_t, s1_size: mpi_size_t, s2_limb: mpi_limb_t) -> mpi_limb_t;
-    pub fn mpihelp_add_n(res_ptr: mpi_ptr_t, s1_ptr: mpi_ptr_t, s2_ptr: mpi_ptr_t, size: mpi_size_t) -> mpi_limb_t;
-    pub fn mpihelp_add(res_ptr: mpi_ptr_t, s1_ptr: mpi_ptr_t, s1_size: mpi_size_t, s2_ptr: mpi_ptr_t, s2_size: mpi_size_t) -> mpi_limb_t;
-    pub fn mpihelp_sub_1(res_ptr: mpi_ptr_t, s1_ptr: mpi_ptr_t, s1_size: mpi_size_t, s2_limb: mpi_limb_t) -> mpi_limb_t;
-    pub fn mpihelp_sub_n(res_ptr: mpi_ptr_t, s1_ptr: mpi_ptr_t, s2_ptr: mpi_ptr_t, size: mpi_size_t) -> mpi_limb_t;
-    pub fn mpihelp_sub(res_ptr: mpi_ptr_t, s1_ptr: mpi_ptr_t, s1_size: mpi_size_t, s2_ptr: mpi_ptr_t, s2_size: mpi_size_t) -> mpi_limb_t;
-    pub fn mpihelp_cmp(op1_ptr: mpi_ptr_t, op2_ptr: mpi_ptr_t, size: mpi_size_t) -> kernel::ffi::c_int;
-
-    pub fn mpihelp_release_karatsuba_ctx(ctx: *mut karatsuba_ctx);
-    pub fn mpihelp_addmul_1(res_ptr: mpi_ptr_t, s1_ptr: mpi_ptr_t, s1_size: mpi_size_t, s2_limb: mpi_limb_t) -> mpi_limb_t;
-    pub fn mpihelp_submul_1(res_ptr: mpi_ptr_t, s1_ptr: mpi_ptr_t, s1_size: mpi_size_t, s2_limb: mpi_limb_t) -> mpi_limb_t;
-    pub fn mpihelp_mul(prodp: mpi_ptr_t, up: mpi_ptr_t, usize_: mpi_size_t, vp: mpi_ptr_t, vsize: mpi_size_t, result: *mut mpi_limb_t) -> kernel::ffi::c_int;
-    pub fn mpih_sqr_n_basecase(prodp: mpi_ptr_t, up: mpi_ptr_t, size: mpi_size_t);
-    pub fn mpih_sqr_n(prodp: mpi_ptr_t, up: mpi_ptr_t, size: mpi_size_t, tspace: mpi_ptr_t);
-    pub fn mpihelp_mul_karatsuba_case(prodp: mpi_ptr_t, up: mpi_ptr_t, usize_: mpi_size_t, vp: mpi_ptr_t, vsize: mpi_size_t, ctx: *mut karatsuba_ctx) -> kernel::ffi::c_int;
-    pub fn mpihelp_mul_1(res_ptr: mpi_ptr_t, s1_ptr: mpi_ptr_t, s1_size: mpi_size_t, s2_limb: mpi_limb_t) -> mpi_limb_t;
-    pub fn mpihelp_mod_1(dividend_ptr: mpi_ptr_t, dividend_size: mpi_size_t, divisor_limb: mpi_limb_t) -> mpi_limb_t;
-    pub fn mpihelp_divrem(qp: mpi_ptr_t, qextra_limbs: mpi_size_t, np: mpi_ptr_t, nsize: mpi_size_t, dp: mpi_ptr_t, dsize: mpi_size_t) -> mpi_limb_t;
-    pub fn mpihelp_divmod_1(quot_ptr: mpi_ptr_t, dividend_ptr: mpi_ptr_t, dividend_size: mpi_size_t, divisor_limb: mpi_limb_t) -> mpi_limb_t;
-    pub fn mpihelp_lshift(wp: mpi_ptr_t, up: mpi_ptr_t, usize_: mpi_size_t, cnt: kernel::ffi::c_uint) -> mpi_limb_t;
-    pub fn mpihelp_rshift(wp: mpi_ptr_t, up: mpi_ptr_t, usize_: mpi_size_t, cnt: kernel::ffi::c_uint) -> mpi_limb_t;
+    /// `kmalloc(len, GFP_KERNEL)`.
+    pub(crate) fn lupos_mpi_kmalloc(len: usize) -> *mut c_void;
+    /// `kcalloc(n, size, GFP_KERNEL)`.
+    pub(crate) fn lupos_mpi_kcalloc(n: usize, size: usize) -> *mut c_void;
+    pub(crate) fn lupos_mpi_kfree(p: *mut c_void);
+    pub(crate) fn lupos_mpi_kfree_sensitive(p: *mut c_void);
+    pub(crate) fn lupos_mpi_cond_resched();
+    pub(crate) fn lupos_mpi_invalid_flag();
 }
 
-#[repr(C)]
-pub struct karatsuba_ctx {
-    pub next: *mut karatsuba_ctx,
-    pub tspace: mpi_ptr_t,
-    pub tspace_size: mpi_size_t,
-    pub tp: mpi_ptr_t,
-    pub tp_size: mpi_size_t,
+/// `RESIZE_IF_NEEDED()`.
+///
+/// # Safety
+/// `a` is a valid number.
+#[inline]
+pub(crate) unsafe fn resize_if_needed(a: Mpi, b: c_uint) -> c_int {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if (*a).alloced < b as c_int {
+            super::mpi_resize(a, b)
+        } else {
+            0
+        }
+    }
 }
 
-/* Definitions for longlong.h. */
-// C: #define W_TYPE_SIZE BITS_PER_MPI_LIMB
-pub const W_TYPE_SIZE: usize = BITS_PER_MPI_LIMB;
-pub type UWtype = mpi_limb_t;
-pub type UHWtype = kernel::ffi::c_uint;
-pub type UQItype = kernel::ffi::c_uchar;
-pub type SItype = kernel::ffi::c_int;
-pub type USItype = kernel::ffi::c_uint;
-pub type DItype = kernel::ffi::c_long;
-pub type UDItype = kernel::ffi::c_ulong;
+/// `MPN_COPY()`: copy `n` limbs upwards.
+///
+/// # Safety
+/// Both areas have `n` limbs; `d` does not start inside `s`.
+#[inline]
+pub(crate) unsafe fn mpn_copy(d: LimbPtr, s: *const Limb, n: Size) {
+    let mut i = 0;
+    while i < n as isize {
+        // SAFETY: i < n.
+        unsafe { *d.offset(i) = *s.offset(i) };
+        i += 1;
+    }
+}
 
-// GCC-only mpi-inline.h declarations are supplied by the surrounding build.
+/// `MPN_COPY_DECR()`: copy `n` limbs downwards.
+///
+/// # Safety
+/// Both areas have `n` limbs; `s` does not start inside `d`.
+#[inline]
+pub(crate) unsafe fn mpn_copy_decr(d: LimbPtr, s: *const Limb, n: Size) {
+    let mut i = n as isize;
+    while i > 0 {
+        i -= 1;
+        // SAFETY: 0 <= i < n.
+        unsafe { *d.offset(i) = *s.offset(i) };
+    }
+}
 
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
+/// `MPN_ZERO()`.
+///
+/// # Safety
+/// `d` has `n` limbs.
+#[inline]
+pub(crate) unsafe fn mpn_zero(d: LimbPtr, n: Size) {
+    let mut i = 0;
+    while i < n as isize {
+        // SAFETY: i < n.
+        unsafe { *d.offset(i) = 0 };
+        i += 1;
+    }
+}
+
+/// `MPN_NORMALIZE()`: `n` without the leading zero limbs.
+///
+/// # Safety
+/// `d` has `n` limbs.
+#[inline]
+pub(crate) unsafe fn mpn_normalize(d: *const Limb, mut n: Size) -> Size {
+    // SAFETY: 0 <= n - 1 < the original n.
+    while n > 0 && unsafe { *d.offset(n as isize - 1) } == 0 {
+        n -= 1;
+    }
+    n
+}

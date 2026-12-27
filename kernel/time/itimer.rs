@@ -5,208 +5,485 @@
 
 /* These are all the functions necessary to implement itimers */
 
-unsafe fn itimer_get_remtime(timer: *mut hrtimer) -> timespec64 {
-    let mut rem: ktime_t = __hrtimer_get_remaining(timer, true);
-    if hrtimer_active(timer) {
-        if rem <= 0 { rem = NSEC_PER_USEC; }
-    } else { rem = 0; }
-    ktime_to_timespec64(rem)
-}
+use core::ffi::{c_int, c_long, c_void};
 
-unsafe fn get_cpu_itimer(tsk: *mut task_struct, clock_id: c_uint, value: *mut itimerspec64) {
-    let mut val: u64;
-    let mut interval: u64;
-    let it: *mut cpu_itimer = &mut (*(*(*tsk).signal).it.as_mut_ptr().add(clock_id as usize));
-    spin_lock_irq((*(*tsk).sighand).siglock);
-    val = (*it).expires;
-    interval = (*it).incr;
-    if val != 0 {
-        let mut samples: [u64; CPUCLOCK_MAX as usize] = [0; CPUCLOCK_MAX as usize];
-        thread_group_sample_cputime(tsk, samples.as_mut_ptr());
-        let t = samples[clock_id as usize];
-        if val < t { val = TICK_NSEC; } else { val -= t; }
-    }
-    spin_unlock_irq((*(*tsk).sighand).siglock);
-    (*value).it_value = ns_to_timespec64(val);
-    (*value).it_interval = ns_to_timespec64(interval);
-}
+use crate::layout::{hrtimer, itimerspec64, pid, signal_struct, task_struct, timespec64};
 
-unsafe fn do_getitimer(which: c_int, value: *mut itimerspec64) -> c_int {
-    let tsk = current;
-    match which {
-        ITIMER_REAL => {
-            spin_lock_irq((*(*tsk).sighand).siglock);
-            (*value).it_value = itimer_get_remtime(&mut (*(*tsk).signal).real_timer);
-            (*value).it_interval = ktime_to_timespec64((*(*tsk).signal).it_real_incr);
-            spin_unlock_irq((*(*tsk).sighand).siglock);
-        }
-        ITIMER_VIRTUAL => get_cpu_itimer(tsk, CPUCLOCK_VIRT, value),
-        ITIMER_PROF => get_cpu_itimer(tsk, CPUCLOCK_PROF, value),
-        _ => return -EINVAL,
-    }
-    0
-}
+const EFAULT: c_int = 14;
+const EINVAL: c_int = 22;
 
-unsafe fn put_itimerval(o: *mut __kernel_old_itimerval, i: *const itimerspec64) -> c_int {
-    let mut v: __kernel_old_itimerval = core::mem::zeroed();
-    v.it_interval.tv_sec = (*i).it_interval.tv_sec;
-    v.it_interval.tv_usec = (*i).it_interval.tv_nsec / NSEC_PER_USEC;
-    v.it_value.tv_sec = (*i).it_value.tv_sec;
-    v.it_value.tv_usec = (*i).it_value.tv_nsec / NSEC_PER_USEC;
-    if copy_to_user(o as *mut c_void, &v as *const _ as *const c_void, core::mem::size_of::<__kernel_old_itimerval>()) != 0 { -EFAULT } else { 0 }
-}
+const ITIMER_REAL: c_int = 0;
+const ITIMER_VIRTUAL: c_int = 1;
+const ITIMER_PROF: c_int = 2;
 
-pub unsafe fn getitimer(which: c_int, value: *mut __kernel_old_itimerval) -> c_int {
-    let mut get_buffer: itimerspec64 = core::mem::zeroed();
-    let mut error = do_getitimer(which, &mut get_buffer);
-    if error == 0 && put_itimerval(value, &get_buffer) != 0 { error = -EFAULT; }
-    error
-}
+const CPUCLOCK_PROF: u32 = 0;
+const CPUCLOCK_VIRT: u32 = 1;
+const CPUCLOCK_MAX: usize = 3;
 
-#[cfg(any(CONFIG_COMPAT, CONFIG_ALPHA))]
+const PIDTYPE_TGID: usize = 1;
+
+const NSEC_PER_SEC: i64 = 1_000_000_000;
+const NSEC_PER_USEC: i64 = 1000;
+const USEC_PER_SEC: u64 = 1_000_000;
+
+const ZERO: itimerspec64 = itimerspec64 {
+    it_interval: timespec64 {
+        tv_sec: 0,
+        tv_nsec: 0,
+    },
+    it_value: timespec64 {
+        tv_sec: 0,
+        tv_nsec: 0,
+    },
+};
+
+/// `struct __kernel_old_timeval` and `struct old_timeval32`, for `T` = `i64` and `i32`.
 #[repr(C)]
-struct old_itimerval32 { it_interval: old_timeval32, it_value: old_timeval32 }
-
-#[cfg(any(CONFIG_COMPAT, CONFIG_ALPHA))]
-unsafe fn put_old_itimerval32(o: *mut old_itimerval32, i: *const itimerspec64) -> c_int {
-    let mut v32: old_itimerval32 = core::mem::zeroed();
-    v32.it_interval.tv_sec = (*i).it_interval.tv_sec;
-    v32.it_interval.tv_usec = (*i).it_interval.tv_nsec / NSEC_PER_USEC;
-    v32.it_value.tv_sec = (*i).it_value.tv_sec;
-    v32.it_value.tv_usec = (*i).it_value.tv_nsec / NSEC_PER_USEC;
-    if copy_to_user(o as *mut c_void, &v32 as *const _ as *const c_void, core::mem::size_of::<old_itimerval32>()) != 0 { -EFAULT } else { 0 }
+#[derive(Copy, Clone)]
+struct TimeVal<T> {
+    sec: T,
+    usec: T,
 }
 
-pub unsafe fn posixtimer_rearm_itimer(tsk: *mut task_struct) {
-    let tmr = &mut (*(*tsk).signal).real_timer;
-    if !hrtimer_is_queued(tmr) && (*(*tsk).signal).it_real_incr != 0 {
-        hrtimer_forward_now(tmr, (*(*tsk).signal).it_real_incr);
-        hrtimer_restart(tmr);
+/// `struct __kernel_old_itimerval` and `struct old_itimerval32`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct IntervalVal<T> {
+    interval: TimeVal<T>,
+    value: TimeVal<T>,
+}
+
+// Many structures of the kernel have empty ones for lockdep, which are only used behind
+// pointers here.
+#[allow(improper_ctypes)]
+extern "C" {
+    fn ns_to_timespec64(nsec: i64) -> timespec64;
+    fn __hrtimer_get_remaining(timer: *const hrtimer, adjust: bool) -> i64;
+    fn hrtimer_active(timer: *const hrtimer) -> bool;
+    fn hrtimer_try_to_cancel(timer: *mut hrtimer) -> c_int;
+    fn thread_group_sample_cputime(tsk: *mut task_struct, samples: *mut u64);
+    fn set_process_cpu_timer(tsk: *mut task_struct, clock: u32, newval: *mut u64, old: *mut u64);
+    fn _copy_to_user(to: *mut c_void, from: *const c_void, n: usize) -> usize;
+    fn _copy_from_user(to: *mut c_void, from: *const c_void, n: usize) -> usize;
+
+    // The current task, locks, inline functions of timers, the signal and tracepoints, in
+    // itimer_helpers.c.
+    static lupos_itimer_tick_nsec: u64;
+    fn lupos_itimer_current() -> *mut task_struct;
+    fn lupos_itimer_lock(tsk: *mut task_struct);
+    fn lupos_itimer_unlock(tsk: *mut task_struct);
+    fn lupos_itimer_queued(timer: *mut hrtimer) -> bool;
+    fn lupos_itimer_restart(timer: *mut hrtimer, interval: i64);
+    fn lupos_itimer_start(timer: *mut hrtimer, expires: i64);
+    fn lupos_itimer_wait_running(timer: *mut hrtimer);
+    fn lupos_itimer_expire(leader: *mut pid);
+    fn lupos_itimer_trace(which: c_int, value: *const itimerspec64, expires: u64);
+    fn lupos_itimer_warn_null(compat: bool);
+}
+
+/// `timespec64_to_ns()`.
+fn to_ns(ts: &timespec64) -> i64 {
+    // Prevent multiplication overflow / underflow
+    if ts.tv_sec >= i64::MAX / NSEC_PER_SEC {
+        return i64::MAX;
+    }
+
+    if ts.tv_sec <= i64::MIN / NSEC_PER_SEC {
+        return i64::MIN;
+    }
+
+    (ts.tv_sec * NSEC_PER_SEC).wrapping_add(ts.tv_nsec as i64)
+}
+
+/// `timespec64_to_ktime()`.
+fn to_ktime(ts: &timespec64) -> i64 {
+    if ts.tv_sec >= i64::MAX / NSEC_PER_SEC {
+        return i64::MAX;
+    }
+
+    ts.tv_sec
+        .wrapping_mul(NSEC_PER_SEC)
+        .wrapping_add(ts.tv_nsec as i64)
+}
+
+/// Get remaining time for the timer.
+///
+/// Returns the delta between the expiry time and now, which can be
+/// less than zero or 1usec for an pending expired timer
+///
+/// # Safety
+/// `timer` is valid.
+unsafe fn remaining_time(timer: *const hrtimer) -> timespec64 {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let rem = __hrtimer_get_remaining(timer, true);
+
+        // Racy but safe: if the itimer expires after the above
+        // call but before this condition
+        // then we return 0 - which is correct.
+        ns_to_timespec64(if !hrtimer_active(timer) {
+            0
+        } else if rem <= 0 {
+            NSEC_PER_USEC
+        } else {
+            rem
+        })
     }
 }
 
-pub unsafe fn it_real_fn(timer: *mut hrtimer) -> hrtimer_restart {
-    let sig = container_of!(timer, signal_struct, real_timer);
-    let leader_pid = (*sig).pids[PIDTYPE_TGID as usize];
-    trace_itimer_expire(ITIMER_REAL, leader_pid, 0);
-    kill_pid_info(SIGALRM, SEND_SIG_PRIV, leader_pid);
+/// # Safety
+/// `tsk` is the current task, and `clock` is `CPUCLOCK_VIRT` or `CPUCLOCK_PROF`.
+unsafe fn get_cpu_itimer(tsk: *mut task_struct, clock: u32) -> itimerspec64 {
+    // SAFETY: Guaranteed by the caller. The values are only used with the lock held.
+    unsafe {
+        let it = &raw mut (*(*tsk).signal).it[clock as usize];
+
+        lupos_itimer_lock(tsk);
+
+        let mut value = (*it).expires;
+        let interval = (*it).incr;
+        if value != 0 {
+            let mut samples = [0; CPUCLOCK_MAX];
+
+            thread_group_sample_cputime(tsk, samples.as_mut_ptr());
+            let now = samples[clock as usize];
+
+            value = if value < now {
+                // about to fire
+                lupos_itimer_tick_nsec
+            } else {
+                value - now
+            };
+        }
+
+        lupos_itimer_unlock(tsk);
+
+        itimerspec64 {
+            it_value: ns_to_timespec64(value as i64),
+            it_interval: ns_to_timespec64(interval as i64),
+        }
+    }
+}
+
+fn do_getitimer(which: c_int) -> Result<itimerspec64, c_int> {
+    // SAFETY: The current task has signals, and the lock protects the timer.
+    unsafe {
+        let tsk = lupos_itimer_current();
+
+        Ok(match which {
+            ITIMER_REAL => {
+                lupos_itimer_lock(tsk);
+                let signal = (*tsk).signal;
+                let value = itimerspec64 {
+                    it_value: remaining_time(&raw const (*signal).real_timer),
+                    it_interval: ns_to_timespec64((*signal).it_real_incr),
+                };
+                lupos_itimer_unlock(tsk);
+                value
+            }
+            ITIMER_VIRTUAL => get_cpu_itimer(tsk, CPUCLOCK_VIRT),
+            ITIMER_PROF => get_cpu_itimer(tsk, CPUCLOCK_PROF),
+            _ => return Err(-EINVAL),
+        })
+    }
+}
+
+/// `put_itimerval()` and `put_old_itimerval32()`.
+///
+/// # Safety
+/// Called by the system calls. `to` is any address of the user.
+unsafe fn put_itimerval(to: *mut c_void, value: &itimerspec64, compat: bool) -> c_int {
+    let (i, v) = (&value.it_interval, &value.it_value);
+    let (i_usec, v_usec) = (
+        i.tv_nsec as i64 / NSEC_PER_USEC,
+        v.tv_nsec as i64 / NSEC_PER_USEC,
+    );
+
+    // SAFETY: The structures have no padding, and the function checks the address.
+    let left = unsafe {
+        if compat {
+            let v = IntervalVal::<i32> {
+                interval: TimeVal {
+                    sec: i.tv_sec as i32,
+                    usec: i_usec as i32,
+                },
+                value: TimeVal {
+                    sec: v.tv_sec as i32,
+                    usec: v_usec as i32,
+                },
+            };
+            _copy_to_user(to, (&raw const v).cast(), size_of_val(&v))
+        } else {
+            let v = IntervalVal::<i64> {
+                interval: TimeVal {
+                    sec: i.tv_sec,
+                    usec: i_usec,
+                },
+                value: TimeVal {
+                    sec: v.tv_sec,
+                    usec: v_usec,
+                },
+            };
+            _copy_to_user(to, (&raw const v).cast(), size_of_val(&v))
+        }
+    };
+    if left != 0 {
+        -EFAULT
+    } else {
+        0
+    }
+}
+
+/// The `getitimer()` system call, also for 32-bit programs.
+///
+/// # Safety
+/// Called by the system call. `value` is any address of the user.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_getitimer(which: c_int, value: *mut c_void, compat: bool) -> c_long {
+    match do_getitimer(which) {
+        // SAFETY: Guaranteed by the caller.
+        Ok(current) => unsafe { put_itimerval(value, &current, compat) as c_long },
+        Err(error) => error as c_long,
+    }
+}
+
+/// Invoked from dequeue_signal() when SIG_ALRM is delivered.
+///
+/// Restart the ITIMER_REAL timer if it is armed as periodic timer.  Doing
+/// this in the signal delivery path instead of self rearming prevents a DoS
+/// with small increments in the high reolution timer case and reduces timer
+/// noise in general.
+///
+/// # Safety
+/// `tsk` is valid, and the caller holds the lock of its signals.
+#[no_mangle]
+pub unsafe extern "C" fn posixtimer_rearm_itimer(tsk: *mut task_struct) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let signal = (*tsk).signal;
+        let timer = &raw mut (*signal).real_timer;
+
+        if !lupos_itimer_queued(timer) && (*signal).it_real_incr != 0 {
+            lupos_itimer_restart(timer, (*signal).it_real_incr);
+        }
+    }
+}
+
+/// Interval timers are restarted in the signal delivery path.  See
+/// posixtimer_rearm_itimer().
+///
+/// # Safety
+/// `timer` is the `real_timer` of signals.
+#[no_mangle]
+pub unsafe extern "C" fn it_real_fn(timer: *mut hrtimer) -> c_int {
+    const HRTIMER_NORESTART: c_int = 0;
+
+    let signal: *mut signal_struct = timer
+        .wrapping_byte_sub(core::mem::offset_of!(signal_struct, real_timer))
+        .cast();
+    // SAFETY: Guaranteed by the caller.
+    unsafe { lupos_itimer_expire((*signal).pids[PIDTYPE_TGID]) };
+
     HRTIMER_NORESTART
 }
 
-unsafe fn set_cpu_itimer(tsk: *mut task_struct, clock_id: c_uint, value: *const itimerspec64, ovalue: *mut itimerspec64) {
-    let mut nval = timespec64_to_ns(&(*value).it_value);
-    let ninterval = timespec64_to_ns(&(*value).it_interval);
-    let it = &mut (*(*(*tsk).signal).it.as_mut_ptr().add(clock_id as usize));
-    spin_lock_irq((*(*tsk).sighand).siglock);
-    let oval = (*it).expires;
-    let ointerval = (*it).incr;
-    if oval != 0 || nval != 0 {
-        if nval > 0 { nval += TICK_NSEC; }
-        set_process_cpu_timer(tsk, clock_id, &mut nval, &mut (oval as u64));
+/// # Safety
+/// `tsk` is the current task, and `clock` is `CPUCLOCK_VIRT` or `CPUCLOCK_PROF`.
+unsafe fn set_cpu_itimer(
+    tsk: *mut task_struct,
+    clock: u32,
+    value: &itimerspec64,
+    old: Option<&mut itimerspec64>,
+) {
+    // SAFETY: Guaranteed by the caller. The values are only used with the lock held.
+    unsafe {
+        let it = &raw mut (*(*tsk).signal).it[clock as usize];
+
+        let mut new_value = to_ns(&value.it_value) as u64;
+        let new_interval = to_ns(&value.it_interval) as u64;
+
+        lupos_itimer_lock(tsk);
+
+        let mut old_value = (*it).expires;
+        let old_interval = (*it).incr;
+        if old_value != 0 || new_value != 0 {
+            if new_value > 0 {
+                new_value = new_value.wrapping_add(lupos_itimer_tick_nsec);
+            }
+            set_process_cpu_timer(tsk, clock, &mut new_value, &mut old_value);
+        }
+        (*it).expires = new_value;
+        (*it).incr = new_interval;
+        lupos_itimer_trace(
+            if clock == CPUCLOCK_VIRT {
+                ITIMER_VIRTUAL
+            } else {
+                ITIMER_PROF
+            },
+            value,
+            new_value,
+        );
+
+        lupos_itimer_unlock(tsk);
+
+        if let Some(old) = old {
+            old.it_value = ns_to_timespec64(old_value as i64);
+            old.it_interval = ns_to_timespec64(old_interval as i64);
+        }
     }
-    (*it).expires = nval; (*it).incr = ninterval;
-    trace_itimer_state(if clock_id == CPUCLOCK_VIRT { ITIMER_VIRTUAL } else { ITIMER_PROF }, value, nval);
-    spin_unlock_irq((*(*tsk).sighand).siglock);
-    if !ovalue.is_null() { (*ovalue).it_value = ns_to_timespec64(oval); (*ovalue).it_interval = ns_to_timespec64(ointerval); }
 }
 
-fn timeval_valid(t: *const timeval) -> bool { unsafe { (*t).tv_sec >= 0 && ((*t).tv_usec as c_ulong) < USEC_PER_SEC } }
+fn do_setitimer(which: c_int, value: &itimerspec64, mut old: Option<&mut itimerspec64>) -> c_int {
+    // SAFETY: The current task has signals, and the lock protects the timer.
+    unsafe {
+        let tsk = lupos_itimer_current();
 
-unsafe fn do_setitimer(which: c_int, value: *const itimerspec64, ovalue: *mut itimerspec64) -> c_int {
-    let tsk = current;
-    match which {
-        ITIMER_REAL => loop {
-            let timer = &mut (*(*tsk).signal).real_timer;
-            spin_lock_irq((*(*tsk).sighand).siglock);
-            if !ovalue.is_null() {
-                (*ovalue).it_value = itimer_get_remtime(timer);
-                (*ovalue).it_interval = ktime_to_timespec64((*(*tsk).signal).it_real_incr);
+        match which {
+            ITIMER_REAL => {
+                let signal = (*tsk).signal;
+                let timer = &raw mut (*signal).real_timer;
+                loop {
+                    lupos_itimer_lock(tsk);
+                    if let Some(old) = &mut old {
+                        old.it_value = remaining_time(timer);
+                        old.it_interval = ns_to_timespec64((*signal).it_real_incr);
+                    }
+                    // We are sharing ->siglock with it_real_fn()
+                    if hrtimer_try_to_cancel(timer) >= 0 {
+                        break;
+                    }
+                    lupos_itimer_unlock(tsk);
+                    lupos_itimer_wait_running(timer);
+                }
+                let expires = to_ktime(&value.it_value);
+                if expires != 0 {
+                    (*signal).it_real_incr = to_ktime(&value.it_interval);
+                    lupos_itimer_start(timer, expires);
+                } else {
+                    (*signal).it_real_incr = 0;
+                }
+
+                lupos_itimer_trace(ITIMER_REAL, value, 0);
+                lupos_itimer_unlock(tsk);
             }
-            if hrtimer_try_to_cancel(timer) < 0 {
-                spin_unlock_irq((*(*tsk).sighand).siglock);
-                hrtimer_cancel_wait_running(timer);
-                continue;
-            }
-            let expires = timespec64_to_ktime(&(*value).it_value);
-            if expires != 0 {
-                (*(*tsk).signal).it_real_incr = timespec64_to_ktime(&(*value).it_interval);
-                hrtimer_start(timer, expires, HRTIMER_MODE_REL);
-            } else { (*(*tsk).signal).it_real_incr = 0; }
-            trace_itimer_state(ITIMER_REAL, value, 0);
-            spin_unlock_irq((*(*tsk).sighand).siglock);
-            break;
-        },
-        ITIMER_VIRTUAL => set_cpu_itimer(tsk, CPUCLOCK_VIRT, value, ovalue),
-        ITIMER_PROF => set_cpu_itimer(tsk, CPUCLOCK_PROF, value, ovalue),
-        _ => return -EINVAL,
+            ITIMER_VIRTUAL => set_cpu_itimer(tsk, CPUCLOCK_VIRT, value, old),
+            ITIMER_PROF => set_cpu_itimer(tsk, CPUCLOCK_PROF, value, old),
+            _ => return -EINVAL,
+        }
     }
     0
 }
 
+/// Stop all interval timers of the current process.
 #[cfg(CONFIG_SECURITY_SELINUX)]
-pub unsafe fn clear_itimer() {
-    let v: itimerspec64 = core::mem::zeroed();
-    for i in 0..3 { do_setitimer(i, &v, core::ptr::null_mut()); }
+#[no_mangle]
+pub extern "C" fn clear_itimer() {
+    for which in ITIMER_REAL..=ITIMER_PROF {
+        do_setitimer(which, &ZERO, None);
+    }
 }
 
-#[cfg(feature = "__ARCH_WANT_SYS_ALARM")]
-unsafe fn alarm_setitimer(mut seconds: c_uint) -> c_uint {
-    #[cfg(target_pointer_width = "32")]
-    if seconds > INT_MAX as c_uint { seconds = INT_MAX as c_uint; }
-    let mut it_new: itimerspec64 = core::mem::zeroed();
-    let mut it_old: itimerspec64 = core::mem::zeroed();
-    it_new.it_value.tv_sec = seconds as _;
-    do_setitimer(ITIMER_REAL, &it_new, &mut it_old);
-    if (it_old.it_value.tv_sec == 0 && it_old.it_value.tv_nsec != 0) || it_old.it_value.tv_nsec >= NSEC_PER_SEC / 2 { it_old.it_value.tv_sec += 1; }
-    it_old.it_value.tv_sec as c_uint
+/// Set alarm in seconds; 0 disables the alarm.
+///
+/// Returns the remaining time in seconds of a pending timer or 0 when
+/// the timer is not active.
+#[no_mangle]
+pub extern "C" fn lupos_alarm(seconds: u32) -> u32 {
+    let (mut new, mut old) = (ZERO, ZERO);
+    new.it_value.tv_sec = seconds.into();
+
+    do_setitimer(ITIMER_REAL, &new, Some(&mut old));
+
+    // We can't return 0 if we have an alarm pending ...  And we'd
+    // better return too much than too little anyway
+    let left = &old.it_value;
+    let round_up =
+        (left.tv_sec == 0 && left.tv_nsec != 0) || left.tv_nsec as i64 >= NSEC_PER_SEC / 2;
+    left.tv_sec.wrapping_add(round_up.into()) as u32
 }
 
-unsafe fn get_itimerval(o: *mut itimerspec64, i: *const __kernel_old_itimerval) -> c_int {
-    let mut v: __kernel_old_itimerval = core::mem::zeroed();
-    if copy_from_user(&mut v as *mut _ as *mut c_void, i as *const c_void, core::mem::size_of::<__kernel_old_itimerval>()) != 0 { return -EFAULT; }
-    if !timeval_valid(&v.it_value) || !timeval_valid(&v.it_interval) { return -EINVAL; }
-    (*o).it_interval.tv_sec = v.it_interval.tv_sec; (*o).it_interval.tv_nsec = v.it_interval.tv_usec * NSEC_PER_USEC;
-    (*o).it_value.tv_sec = v.it_value.tv_sec; (*o).it_value.tv_nsec = v.it_value.tv_usec * NSEC_PER_USEC;
-    0
+/// Convert a timeval, if it is in canonical form.
+fn from_timeval(sec: i64, usec: i64) -> Option<timespec64> {
+    (sec >= 0 && (usec as u64) < USEC_PER_SEC).then(|| timespec64 {
+        tv_sec: sec,
+        tv_nsec: (usec * NSEC_PER_USEC) as _,
+    })
 }
 
-pub unsafe fn setitimer(which: c_int, value: *const __kernel_old_itimerval, ovalue: *mut __kernel_old_itimerval) -> c_int {
-    let mut set_buffer: itimerspec64 = core::mem::zeroed();
-    let mut get_buffer: itimerspec64 = core::mem::zeroed();
-    if !value.is_null() { let error = get_itimerval(&mut set_buffer, value); if error != 0 { return error; } }
-    let error = do_setitimer(which, &set_buffer, if ovalue.is_null() { core::ptr::null_mut() } else { &mut get_buffer });
-    if error != 0 || ovalue.is_null() { return error; }
-    if put_itimerval(ovalue, &get_buffer) != 0 { return -EFAULT; }
-    0
+/// `get_itimerval()` and `get_old_itimerval32()`.
+///
+/// # Safety
+/// Called by the system calls. `from` is any address of the user.
+unsafe fn get_itimerval(from: *const c_void, compat: bool) -> Result<itimerspec64, c_int> {
+    let mut v = IntervalVal::<i64> {
+        interval: TimeVal { sec: 0, usec: 0 },
+        value: TimeVal { sec: 0, usec: 0 },
+    };
+
+    // SAFETY: Any bytes are valid integers, and the function checks the address.
+    let left = unsafe {
+        if compat {
+            let mut v32 = IntervalVal::<i32> {
+                interval: TimeVal { sec: 0, usec: 0 },
+                value: TimeVal { sec: 0, usec: 0 },
+            };
+            let left = _copy_from_user((&raw mut v32).cast(), from, size_of_val(&v32));
+            v.interval.sec = v32.interval.sec.into();
+            v.interval.usec = v32.interval.usec.into();
+            v.value.sec = v32.value.sec.into();
+            v.value.usec = v32.value.usec.into();
+            left
+        } else {
+            _copy_from_user((&raw mut v).cast(), from, size_of_val(&v))
+        }
+    };
+    if left != 0 {
+        return Err(-EFAULT);
+    }
+
+    // Validate the timevals in value.
+    match (
+        from_timeval(v.interval.sec, v.interval.usec),
+        from_timeval(v.value.sec, v.value.usec),
+    ) {
+        (Some(it_interval), Some(it_value)) => Ok(itimerspec64 {
+            it_interval,
+            it_value,
+        }),
+        _ => Err(-EINVAL),
+    }
 }
 
-#[cfg(any(CONFIG_COMPAT, CONFIG_ALPHA))]
-unsafe fn get_old_itimerval32(o: *mut itimerspec64, i: *const old_itimerval32) -> c_int {
-    let mut v: old_itimerval32 = core::mem::zeroed();
-    if copy_from_user(&mut v as *mut _ as *mut c_void, i as *const c_void, core::mem::size_of::<old_itimerval32>()) != 0 { return -EFAULT; }
-    if !timeval_valid(&v.it_value) || !timeval_valid(&v.it_interval) { return -EINVAL; }
-    (*o).it_interval.tv_sec = v.it_interval.tv_sec; (*o).it_interval.tv_nsec = v.it_interval.tv_usec * NSEC_PER_USEC;
-    (*o).it_value.tv_sec = v.it_value.tv_sec; (*o).it_value.tv_nsec = v.it_value.tv_usec * NSEC_PER_USEC;
-    0
-}
+/// The `setitimer()` system call, also for 32-bit programs.
+///
+/// # Safety
+/// Called by the system call. `value` and `ovalue` are any addresses of the user.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_setitimer(
+    which: c_int,
+    value: *const c_void,
+    ovalue: *mut c_void,
+    compat: bool,
+) -> c_long {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let new = if value.is_null() {
+            lupos_itimer_warn_null(compat);
+            ZERO
+        } else {
+            match get_itimerval(value, compat) {
+                Ok(new) => new,
+                Err(error) => return error as c_long,
+            }
+        };
 
-#[cfg(any(CONFIG_COMPAT, CONFIG_ALPHA))]
-pub unsafe fn compat_getitimer(which: c_int, value: *mut old_itimerval32) -> c_int {
-    let mut get_buffer: itimerspec64 = core::mem::zeroed();
-    let mut error = do_getitimer(which, &mut get_buffer);
-    if error == 0 && put_old_itimerval32(value, &get_buffer) != 0 { error = -EFAULT; }
-    error
-}
+        let mut old = ZERO;
+        let wants_old = !ovalue.is_null();
+        let error = do_setitimer(which, &new, wants_old.then_some(&mut old));
+        if error != 0 || !wants_old {
+            return error as c_long;
+        }
 
-#[cfg(any(CONFIG_COMPAT, CONFIG_ALPHA))]
-pub unsafe fn compat_setitimer(which: c_int, value: *const old_itimerval32, ovalue: *mut old_itimerval32) -> c_int {
-    let mut set_buffer: itimerspec64 = core::mem::zeroed();
-    let mut get_buffer: itimerspec64 = core::mem::zeroed();
-    if !value.is_null() { let error = get_old_itimerval32(&mut set_buffer, value); if error != 0 { return error; } }
-    let error = do_setitimer(which, &set_buffer, if ovalue.is_null() { core::ptr::null_mut() } else { &mut get_buffer });
-    if error != 0 || ovalue.is_null() { return error; }
-    if put_old_itimerval32(ovalue, &get_buffer) != 0 { return -EFAULT; }
-    0
+        put_itimerval(ovalue, &old, compat) as c_long
+    }
 }
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

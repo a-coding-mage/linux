@@ -5,148 +5,429 @@
  * Copyright 2025 Google LLC
  */
 
-// C dependencies: <crypto/gf128hash.h>, architecture implementation headers,
-// Linux export/module/string/unaligned helpers.
+/*
+ * GHASH and POLYVAL are almost-XOR-universal hash functions.  They interpret
+ * the message as the coefficients of a polynomial in the finite field GF(2^128)
+ * and evaluate that polynomial at a secret point.
+ *
+ * Neither GHASH nor POLYVAL is a cryptographic hash function.  They should be
+ * used only by algorithms that are specifically designed to use them.
+ *
+ * GHASH is the older variant, defined as part of GCM in NIST SP 800-38D
+ * (https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-38d.pdf).
+ * GHASH is hard to implement directly, due to its backwards mapping between
+ * bits and polynomial coefficients.  GHASH implementations typically pre and
+ * post-process the inputs and outputs (mainly by byte-swapping) to convert the
+ * GHASH computation into an equivalent computation over a different,
+ * easier-to-use representation of GF(2^128).
+ *
+ * POLYVAL is a newer GF(2^128) polynomial hash, originally defined as part of
+ * AES-GCM-SIV (https://datatracker.ietf.org/doc/html/rfc8452) and also used by
+ * HCTR2 (https://eprint.iacr.org/2021/1441.pdf).  It uses that easier-to-use
+ * field representation directly, eliminating the data conversion steps.
+ *
+ * This file provides library APIs for GHASH and POLYVAL.  These APIs can
+ * delegate to either a generic implementation or an architecture-optimized
+ * implementation.  Due to the mathematical relationship between GHASH and
+ * POLYVAL, in some cases code for one is reused with the other.
+ *
+ * For the generic implementation, we don't use the traditional table approach
+ * to GF(2^128) multiplication.  That approach is not constant-time and requires
+ * a lot of memory.  Instead, we use a different approach which emulates
+ * carryless multiplication using standard multiplications by spreading the data
+ * bits apart using "holes".  This allows the carries to spill harmlessly.  This
+ * approach is borrowed from BoringSSL, which in turn credits BearSSL's
+ * documentation (https://bearssl.org/constanttime.html#ghash-for-gcm) for the
+ * "holes" trick and a presentation by Shay Gueron
+ * (https://crypto.stanford.edu/RealWorldCrypto/slides/gueron.pdf) for the
+ * 256-bit => 128-bit reduction algorithm.
+ */
 
-pub const GHASH_BLOCK_SIZE: usize = 16;
-pub const POLYVAL_BLOCK_SIZE: usize = 16;
+use super::memzero::memzero_explicit;
 
+const BLOCK_SIZE: usize = 16;
+
+/// `struct polyval_elem`: an element of the field, little endian.
 #[repr(C)]
-pub struct PolyvalElem {
-    pub lo: u64,
-    pub hi: u64,
-    pub bytes: [u8; 16],
+#[derive(Clone, Copy)]
+pub struct Elem {
+    lo: u64,
+    hi: u64,
 }
 
+/// `struct ghash_key`. Only the native leaves look inside.
 #[repr(C)]
-pub struct GhashKey { pub h: PolyvalElem }
+pub struct GhashKey {
+    _opaque: [u8; 0],
+}
+
+/// `struct polyval_key`. Only the native leaves look inside.
 #[repr(C)]
-pub struct PolyvalKey { pub h: PolyvalElem }
+pub struct PolyvalKey {
+    _opaque: [u8; 0],
+}
+
+/// `struct ghash_ctx` and `struct polyval_ctx`.
 #[repr(C)]
-pub struct GhashCtx { pub acc: PolyvalElem, pub key: *const GhashKey, pub partial: usize }
-#[repr(C)]
-pub struct PolyvalCtx { pub acc: PolyvalElem, pub key: *const PolyvalKey, pub partial: usize }
-
-#[cfg(feature = "config_arch_supports_int128")]
-unsafe fn clmul64(a: u64, b: u64, out_lo: *mut u64, out_hi: *mut u64) {
-    let a0 = a & 0x1111111111111110;
-    let a1 = a & 0x2222222222222220;
-    let a2 = a & 0x4444444444444440;
-    let a3 = a & 0x8888888888888880;
-    let b0 = b & 0x1111111111111111;
-    let b1 = b & 0x2222222222222222;
-    let b2 = b & 0x4444444444444444;
-    let b3 = b & 0x8888888888888888;
-    let c0 = (a0 as u128 * b0 as u128) ^ (a1 as u128 * b3 as u128) ^
-        (a2 as u128 * b2 as u128) ^ (a3 as u128 * b1 as u128);
-    let c1 = (a0 as u128 * b1 as u128) ^ (a1 as u128 * b0 as u128) ^
-        (a2 as u128 * b3 as u128) ^ (a3 as u128 * b2 as u128);
-    let c2 = (a0 as u128 * b2 as u128) ^ (a1 as u128 * b1 as u128) ^
-        (a2 as u128 * b0 as u128) ^ (a3 as u128 * b3 as u128);
-    let c3 = (a0 as u128 * b3 as u128) ^ (a1 as u128 * b2 as u128) ^
-        (a2 as u128 * b1 as u128) ^ (a3 as u128 * b0 as u128);
-    let e0 = 0u64.wrapping_sub(a & 1) & b;
-    let e1 = 0u64.wrapping_sub((a >> 1) & 1) & b;
-    let e2 = 0u64.wrapping_sub((a >> 2) & 1) & b;
-    let e3 = 0u64.wrapping_sub((a >> 3) & 1) & b;
-    let extra_lo = e0 ^ (e1 << 1) ^ (e2 << 2) ^ (e3 << 3);
-    let extra_hi = (e1 >> 63) ^ (e2 >> 62) ^ (e3 >> 61);
-    *out_lo = (c0 as u64 & 0x1111111111111111) ^ (c1 as u64 & 0x2222222222222222) ^
-        (c2 as u64 & 0x4444444444444444) ^ (c3 as u64 & 0x8888888888888888) ^ extra_lo;
-    *out_hi = ((c0 >> 64) as u64 & 0x1111111111111111) ^ ((c1 >> 64) as u64 & 0x2222222222222222) ^
-        ((c2 >> 64) as u64 & 0x4444444444444444) ^ ((c3 >> 64) as u64 & 0x8888888888888888) ^ extra_hi;
+pub struct Ctx<Key> {
+    key: *const Key,
+    acc: Elem,
+    partial: usize,
 }
 
-#[cfg(not(feature = "config_arch_supports_int128"))]
-unsafe fn clmul32(a: u32, b: u32) -> u64 {
-    let a0 = a & 0x11111111; let a1 = a & 0x22222222;
-    let a2 = a & 0x44444444; let a3 = a & 0x88888888;
-    let b0 = b & 0x11111111; let b1 = b & 0x22222222;
-    let b2 = b & 0x44444444; let b3 = b & 0x88888888;
-    let c0 = a0 as u64 * b0 as u64 ^ a1 as u64 * b3 as u64 ^ a2 as u64 * b2 as u64 ^ a3 as u64 * b1 as u64;
-    let c1 = a0 as u64 * b1 as u64 ^ a1 as u64 * b0 as u64 ^ a2 as u64 * b3 as u64 ^ a3 as u64 * b2 as u64;
-    let c2 = a0 as u64 * b2 as u64 ^ a1 as u64 * b1 as u64 ^ a2 as u64 * b0 as u64 ^ a3 as u64 * b3 as u64;
-    let c3 = a0 as u64 * b3 as u64 ^ a1 as u64 * b2 as u64 ^ a2 as u64 * b1 as u64 ^ a3 as u64 * b0 as u64;
-    c0 & 0x1111111111111111 ^ c1 & 0x2222222222222222 ^ c2 & 0x4444444444444444 ^ c3 & 0x8888888888888888
+extern "C" {
+    // The functions for this processor, in gf128hash_helpers.c. `nblocks` is always
+    // >= 1.
+    fn lupos_ghash_preparekey(key: *mut GhashKey, raw_key: *const u8);
+    fn lupos_ghash_mul(acc: *mut Elem, key: *const GhashKey);
+    fn lupos_ghash_blocks(acc: *mut Elem, key: *const GhashKey, data: *const u8, nblocks: usize);
+    fn lupos_polyval_preparekey(key: *mut PolyvalKey, raw_key: *const u8);
+    fn lupos_polyval_mul(acc: *mut Elem, key: *const PolyvalKey);
+    fn lupos_polyval_blocks(
+        acc: *mut Elem,
+        key: *const PolyvalKey,
+        data: *const u8,
+        nblocks: usize,
+    );
 }
 
-#[cfg(not(feature = "config_arch_supports_int128"))]
-unsafe fn clmul64(a: u64, b: u64, out_lo: *mut u64, out_hi: *mut u64) {
-    let lo = clmul32(a as u32, b as u32);
-    let hi = clmul32((a >> 32) as u32, (b >> 32) as u32);
-    let mi = clmul32((a as u32) ^ (a >> 32) as u32, (b as u32) ^ (b >> 32) as u32) ^ lo ^ hi;
-    *out_lo = lo ^ (mi << 32); *out_hi = hi ^ (mi >> 32);
+/// Every fourth bit, from bit 0 on.
+const HOLES: u64 = 0x1111_1111_1111_1111;
+
+/// Do a 64 x 64 => 128 bit carryless multiplication. Returns the low and the high
+/// half.
+#[inline(always)]
+fn clmul64(a: u64, b: u64) -> (u64, u64) {
+    // With 64-bit multiplicands and one term every 4 bits, there would be
+    // up to 64 / 4 = 16 one bits per column when each multiplication is
+    // written out as a series of additions in the schoolbook manner.
+    // Unfortunately, that doesn't work since the value 16 is 1 too large to
+    // fit in 4 bits.  Carries would sometimes overflow into the next term.
+    //
+    // Using one term every 5 bits would work.  However, that would cost
+    // 5 x 5 = 25 multiplications instead of 4 x 4 = 16.
+    //
+    // Instead, mask off 4 bits from one multiplicand, giving a max of 15
+    // one bits per column.  Then handle those 4 bits separately.
+    let mul = |i: u32, j: u32| {
+        let a = a & (HOLES << i) & !0xf;
+        let b = b & (HOLES << j);
+        u128::from(a).wrapping_mul(b.into())
+    };
+
+    // Multiply the high 60 bits of a by b.
+    let c0 = mul(0, 0) ^ mul(1, 3) ^ mul(2, 2) ^ mul(3, 1);
+    let c1 = mul(0, 1) ^ mul(1, 0) ^ mul(2, 3) ^ mul(3, 2);
+    let c2 = mul(0, 2) ^ mul(1, 1) ^ mul(2, 0) ^ mul(3, 3);
+    let c3 = mul(0, 3) ^ mul(1, 2) ^ mul(2, 1) ^ mul(3, 0);
+
+    // Multiply the low 4 bits of a by b.
+    let bit = |i: u32| ((a >> i) & 1).wrapping_neg() & b;
+    let extra_lo = bit(0) ^ (bit(1) << 1) ^ (bit(2) << 2) ^ (bit(3) << 3);
+    let extra_hi = (bit(1) >> 63) ^ (bit(2) >> 62) ^ (bit(3) >> 61);
+
+    // Add all the intermediate products together.
+    let half = |shift: u32| {
+        ((c0 >> shift) as u64 & HOLES)
+            ^ ((c1 >> shift) as u64 & (HOLES << 1))
+            ^ ((c2 >> shift) as u64 & (HOLES << 2))
+            ^ ((c3 >> shift) as u64 & (HOLES << 3))
+    };
+    (half(0) ^ extra_lo, half(64) ^ extra_hi)
 }
 
-unsafe fn polyval_mul_generic(a: *mut PolyvalElem, b: *const PolyvalElem) {
-    let (mut c0, mut c1, mut c2, mut c3, mut mi0, mut mi1) = (0, 0, 0, 0, 0, 0);
-    clmul64(u64::from_le((*a).lo), u64::from_le((*b).lo), &mut c0, &mut c1);
-    clmul64(u64::from_le((*a).hi), u64::from_le((*b).hi), &mut c2, &mut c3);
-    clmul64(u64::from_le((*a).lo ^ (*a).hi), u64::from_le((*b).lo ^ (*b).hi), &mut mi0, &mut mi1);
-    mi0 ^= c0 ^ c2; mi1 ^= c1 ^ c3; c1 ^= mi0; c2 ^= mi1;
-    c1 ^= c0 << 63 ^ c0 << 62 ^ c0 << 57;
-    c2 ^= c0 ^ c0 >> 1 ^ c0 >> 2 ^ c0 >> 7;
-    c2 ^= c1 << 63 ^ c1 << 62 ^ c1 << 57;
-    c3 ^= c1 ^ c1 >> 1 ^ c1 >> 2 ^ c1 >> 7;
-    (*a).lo = c2.to_le(); (*a).hi = c3.to_le();
-}
+impl Elem {
+    /// Compute self * b * x^-128 in the POLYVAL field.
+    #[inline(always)]
+    fn mul(self, b: Self) -> Self {
+        let (a_lo, a_hi) = (u64::from_le(self.lo), u64::from_le(self.hi));
+        let (b_lo, b_hi) = (u64::from_le(b.lo), u64::from_le(b.hi));
 
-unsafe fn ghash_key_to_polyval(input: *const u8, out: *mut PolyvalElem) {
-    let hi = u64::from_be_bytes(*(input as *const [u8; 8]));
-    let lo = u64::from_be_bytes(*(input.add(8) as *const [u8; 8]));
-    let mask = (hi as i64 >> 63) as u64;
-    let hi = (hi << 1) ^ (lo >> 63) ^ (mask & (0xc2u64 << 56));
-    let lo = (lo << 1) ^ (mask & 1);
-    (*out).lo = lo.to_le(); (*out).hi = hi.to_le();
-}
+        // Carryless-multiply a by b using Karatsuba multiplication.  Store
+        // the 256-bit product in c0 (low) through c3 (high).
+        let (c0, mut c1) = clmul64(a_lo, b_lo);
+        let (mut c2, mut c3) = clmul64(a_hi, b_hi);
+        let (mi0, mi1) = clmul64(a_lo ^ a_hi, b_lo ^ b_hi);
+        (c1, c2) = (c1 ^ mi0 ^ c0 ^ c2, c2 ^ mi1 ^ c1 ^ c3);
 
-unsafe fn polyval_acc_to_ghash(input: *const PolyvalElem, out: *mut u8) {
-    *(out as *mut [u8; 8]) = u64::from_le((*input).hi).to_be_bytes();
-    *(out.add(8) as *mut [u8; 8]) = u64::from_le((*input).lo).to_be_bytes();
-}
+        // Cancel out the low 128 bits of the product by adding multiples of
+        // G(x) = x^128 + x^127 + x^126 + x^121 + 1.  Do this in two steps, each
+        // of which cancels out 64 bits.  Note that we break G(x) into three
+        // parts: 1, x^64 * (x^63 + x^62 + x^57), and x^128 * 1.
 
-unsafe fn ghash_acc_to_polyval(input: *const u8, out: *mut PolyvalElem) {
-    (*out).lo = u64::from_be_bytes(*(input.add(8) as *const [u8; 8])).to_le();
-    (*out).hi = u64::from_be_bytes(*(input as *const [u8; 8])).to_le();
-}
+        // First, add G(x) times c0 as follows:
+        //
+        // (c0, c1, c2) = (0,
+        //                 c1 + (c0 * (x^63 + x^62 + x^57) mod x^64),
+        //                 c2 + c0 + floor((c0 * (x^63 + x^62 + x^57)) / x^64))
+        c1 ^= (c0 << 63) ^ (c0 << 62) ^ (c0 << 57);
+        c2 ^= c0 ^ (c0 >> 1) ^ (c0 >> 2) ^ (c0 >> 7);
 
-pub unsafe fn ghash_preparekey(key: *mut GhashKey, raw_key: *const u8) { ghash_key_to_polyval(raw_key, &mut (*key).h); }
+        // Second, add G(x) times the new c1:
+        //
+        // (c1, c2, c3) = (0,
+        //                 c2 + (c1 * (x^63 + x^62 + x^57) mod x^64),
+        //                 c3 + c1 + floor((c1 * (x^63 + x^62 + x^57)) / x^64))
+        c2 ^= (c1 << 63) ^ (c1 << 62) ^ (c1 << 57);
+        c3 ^= c1 ^ (c1 >> 1) ^ (c1 >> 2) ^ (c1 >> 7);
 
-unsafe fn ghash_mul(ctx: *mut GhashCtx) { polyval_mul_generic(&mut (*ctx).acc, &(*(*ctx).key).h); }
+        // Return (c2, c3).  This implicitly multiplies by x^-128.
+        Self {
+            lo: c2.to_le(),
+            hi: c3.to_le(),
+        }
+    }
 
-unsafe fn ghash_blocks(ctx: *mut GhashCtx, data: *const u8, nblocks: usize) {
-    let mut p = data;
-    for _ in 0..nblocks {
-        (*ctx).acc.lo ^= u64::from_be_bytes(*(p.add(8) as *const [u8; 8])).to_le();
-        (*ctx).acc.hi ^= u64::from_be_bytes(*(p as *const [u8; 8])).to_le();
-        ghash_mul(ctx); p = p.add(GHASH_BLOCK_SIZE);
+    /// An element from the 16 bytes at `p`, in the byte order of GHASH.
+    ///
+    /// # Safety
+    /// `p` has 16 bytes.
+    #[inline(always)]
+    unsafe fn from_ghash(p: *const u8) -> Self {
+        // SAFETY: Guaranteed by the caller.
+        let [hi, lo] = unsafe { p.cast::<[u64; 2]>().read_unaligned() };
+        Self {
+            lo: lo.swap_bytes(),
+            hi: hi.swap_bytes(),
+        }
+    }
+
+    /// An element from the 16 bytes at `p`, in the byte order of POLYVAL.
+    ///
+    /// # Safety
+    /// `p` has 16 bytes.
+    #[inline(always)]
+    unsafe fn from_polyval(p: *const u8) -> Self {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { p.cast::<Self>().read_unaligned() }
+    }
+
+    fn add(self, b: Self) -> Self {
+        Self {
+            lo: self.lo ^ b.lo,
+            hi: self.hi ^ b.hi,
+        }
     }
 }
 
-pub unsafe fn ghash_update(ctx: *mut GhashCtx, mut data: *const u8, mut len: usize) {
-    if (*ctx).partial != 0 {
-        let n = core::cmp::min(len, GHASH_BLOCK_SIZE - (*ctx).partial); len -= n;
-        for _ in 0..n { (*ctx).acc.bytes[GHASH_BLOCK_SIZE - 1 - (*ctx).partial] ^= *data; (*ctx).partial += 1; data = data.add(1); }
-        if (*ctx).partial < GHASH_BLOCK_SIZE { return; } ghash_mul(ctx);
+/// # Safety
+/// The pointers are valid.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_polyval_mul_generic(a: *mut Elem, b: *const Elem) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { *a = (*a).mul(*b) }
+}
+
+/// # Safety
+/// `data` has `nblocks` blocks and the other pointers are valid.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_ghash_blocks_generic(
+    acc: *mut Elem,
+    key: *const Elem,
+    data: *const u8,
+    nblocks: usize,
+) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        for i in 0..nblocks {
+            let block = Elem::from_ghash(data.add(i * BLOCK_SIZE));
+            *acc = (*acc).add(block).mul(*key);
+        }
     }
-    if len >= GHASH_BLOCK_SIZE { let n = len / GHASH_BLOCK_SIZE; ghash_blocks(ctx, data, n); data = data.add(len & !(GHASH_BLOCK_SIZE - 1)); len &= GHASH_BLOCK_SIZE - 1; }
-    for i in 0..len { (*ctx).acc.bytes[GHASH_BLOCK_SIZE - 1 - i] ^= *data.add(i); } (*ctx).partial = len;
 }
 
-pub unsafe fn ghash_final(ctx: *mut GhashCtx, out: *mut u8) { if (*ctx).partial != 0 { ghash_mul(ctx); } polyval_acc_to_ghash(&(*ctx).acc, out); core::ptr::write_bytes(ctx as *mut u8, 0, core::mem::size_of::<GhashCtx>()); }
-
-pub unsafe fn polyval_preparekey(key: *mut PolyvalKey, raw_key: *const u8) { core::ptr::copy_nonoverlapping(raw_key, (*key).h.bytes.as_mut_ptr(), POLYVAL_BLOCK_SIZE); (*key).h.lo = u64::from_le_bytes((*key).h.bytes[0..8].try_into().unwrap()); (*key).h.hi = u64::from_le_bytes((*key).h.bytes[8..16].try_into().unwrap()); }
-
-unsafe fn polyval_mul(ctx: *mut PolyvalCtx) { polyval_mul_generic(&mut (*ctx).acc, &(*(*ctx).key).h); }
-
-unsafe fn polyval_blocks(ctx: *mut PolyvalCtx, data: *const u8, nblocks: usize) { let mut p = data; for _ in 0..nblocks { (*ctx).acc.lo ^= u64::from_le_bytes(*(p as *const [u8; 8])); (*ctx).acc.hi ^= u64::from_le_bytes(*(p.add(8) as *const [u8; 8])); polyval_mul(ctx); p = p.add(POLYVAL_BLOCK_SIZE); } }
-
-pub unsafe fn polyval_update(ctx: *mut PolyvalCtx, mut data: *const u8, mut len: usize) {
-    if (*ctx).partial != 0 { let n = core::cmp::min(len, POLYVAL_BLOCK_SIZE - (*ctx).partial); len -= n; for _ in 0..n { (*ctx).acc.bytes[(*ctx).partial] ^= *data; (*ctx).partial += 1; data = data.add(1); } if (*ctx).partial < POLYVAL_BLOCK_SIZE { return; } polyval_mul(ctx); }
-    if len >= POLYVAL_BLOCK_SIZE { let n = len / POLYVAL_BLOCK_SIZE; polyval_blocks(ctx, data, n); data = data.add(len & !(POLYVAL_BLOCK_SIZE - 1)); len &= POLYVAL_BLOCK_SIZE - 1; }
-    for i in 0..len { (*ctx).acc.bytes[i] ^= *data.add(i); } (*ctx).partial = len;
+/// # Safety
+/// `data` has `nblocks` blocks and the other pointers are valid.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_polyval_blocks_generic(
+    acc: *mut Elem,
+    key: *const Elem,
+    data: *const u8,
+    nblocks: usize,
+) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        for i in 0..nblocks {
+            let block = Elem::from_polyval(data.add(i * BLOCK_SIZE));
+            *acc = (*acc).add(block).mul(*key);
+        }
+    }
 }
 
-pub unsafe fn polyval_final(ctx: *mut PolyvalCtx, out: *mut u8) { if (*ctx).partial != 0 { polyval_mul(ctx); } core::ptr::copy_nonoverlapping(&(*ctx).acc as *const PolyvalElem as *const u8, out, POLYVAL_BLOCK_SIZE); core::ptr::write_bytes(ctx as *mut u8, 0, core::mem::size_of::<PolyvalCtx>()); }
+/// Convert the key from GHASH format to POLYVAL format.
+///
+/// # Safety
+/// `raw_key` has 16 bytes and `out` is valid for writes.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_ghash_key_to_polyval(raw_key: *const u8, out: *mut Elem) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let key = Elem::from_ghash(raw_key);
+        let (lo, hi) = (u64::from_le(key.lo), u64::from_le(key.hi));
+        let mask = (hi as i64 >> 63) as u64;
 
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
+        *out = Elem {
+            lo: ((lo << 1) ^ (mask & 1)).to_le(),
+            hi: ((hi << 1) ^ (lo >> 63) ^ (mask & (0xc2 << 56))).to_le(),
+        };
+    }
+}
+
+/// The parts in which GHASH and POLYVAL differ.
+pub trait Hash: Sized {
+    /// The byte of the accumulator that belongs to byte `i` of a block.
+    fn index(i: usize) -> usize;
+    /// # Safety
+    /// The pointers are valid.
+    unsafe fn mul(acc: *mut Elem, key: *const Self);
+    /// # Safety
+    /// `data` has `nblocks` blocks and the other pointers are valid.
+    unsafe fn blocks(acc: *mut Elem, key: *const Self, data: *const u8, nblocks: usize);
+}
+
+impl Hash for GhashKey {
+    fn index(i: usize) -> usize {
+        BLOCK_SIZE - 1 - i
+    }
+
+    unsafe fn mul(acc: *mut Elem, key: *const Self) {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { lupos_ghash_mul(acc, key) }
+    }
+
+    unsafe fn blocks(acc: *mut Elem, key: *const Self, data: *const u8, nblocks: usize) {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { lupos_ghash_blocks(acc, key, data, nblocks) }
+    }
+}
+
+impl Hash for PolyvalKey {
+    fn index(i: usize) -> usize {
+        i
+    }
+
+    unsafe fn mul(acc: *mut Elem, key: *const Self) {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { lupos_polyval_mul(acc, key) }
+    }
+
+    unsafe fn blocks(acc: *mut Elem, key: *const Self, data: *const u8, nblocks: usize) {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { lupos_polyval_blocks(acc, key, data, nblocks) }
+    }
+}
+
+impl<Key: Hash> Ctx<Key> {
+    /// Add `n` bytes to the accumulator, from byte `at` of the block on.
+    ///
+    /// # Safety
+    /// `data` has `n` bytes and `at + n` is at most 16.
+    #[inline(always)]
+    unsafe fn absorb(&mut self, at: usize, data: *const u8, n: usize) {
+        let acc = (&raw mut self.acc).cast::<u8>();
+
+        for i in 0..n {
+            // SAFETY: Guaranteed by the caller.
+            unsafe { *acc.add(Key::index(at + i)) ^= *data.add(i) };
+        }
+    }
+
+    /// # Safety
+    /// `data` has `len` bytes and the key is valid.
+    #[inline(always)]
+    unsafe fn update(&mut self, mut data: *const u8, mut len: usize) {
+        // SAFETY: Guaranteed by the caller; `partial` is less than 16.
+        unsafe {
+            if self.partial != 0 {
+                let n = len.min(BLOCK_SIZE - self.partial);
+
+                self.absorb(self.partial, data, n);
+                self.partial += n;
+                if self.partial < BLOCK_SIZE {
+                    return;
+                }
+                data = data.add(n);
+                len -= n;
+                Key::mul(&mut self.acc, self.key);
+            }
+            if len >= BLOCK_SIZE {
+                Key::blocks(&mut self.acc, self.key, data, len / BLOCK_SIZE);
+                data = data.add(len & !(BLOCK_SIZE - 1));
+                len &= BLOCK_SIZE - 1;
+            }
+            self.absorb(0, data, len);
+            self.partial = len;
+        }
+    }
+
+    /// Finish the last block and return the accumulator.
+    ///
+    /// # Safety
+    /// The key is valid.
+    #[inline(always)]
+    unsafe fn finish(&mut self) -> Elem {
+        if self.partial != 0 {
+            // SAFETY: Guaranteed by the caller.
+            unsafe { Key::mul(&mut self.acc, self.key) };
+        }
+        self.acc
+    }
+}
+
+/// # Safety
+/// `key` is valid for writes and `raw_key` has 16 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ghash_preparekey(key: *mut GhashKey, raw_key: *const u8) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { lupos_ghash_preparekey(key, raw_key) }
+}
+
+/// # Safety
+/// `ctx` is initialised and `data` has `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ghash_update(ctx: *mut Ctx<GhashKey>, data: *const u8, len: usize) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (*ctx).update(data, len) }
+}
+
+/// # Safety
+/// `ctx` is initialised and `out` has 16 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ghash_final(ctx: *mut Ctx<GhashKey>, out: *mut u8) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let acc = (*ctx).finish();
+        // Convert the accumulator from POLYVAL format to GHASH format.
+        out.cast::<[u64; 2]>()
+            .write_unaligned([acc.hi.swap_bytes(), acc.lo.swap_bytes()]);
+        memzero_explicit(ctx);
+    }
+}
+
+/// # Safety
+/// `key` is valid for writes and `raw_key` has 16 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn polyval_preparekey(key: *mut PolyvalKey, raw_key: *const u8) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { lupos_polyval_preparekey(key, raw_key) }
+}
+
+/// # Safety
+/// `ctx` is initialised and `data` has `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn polyval_update(ctx: *mut Ctx<PolyvalKey>, data: *const u8, len: usize) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (*ctx).update(data, len) }
+}
+
+/// # Safety
+/// `ctx` is initialised and `out` has 16 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn polyval_final(ctx: *mut Ctx<PolyvalKey>, out: *mut u8) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let acc = (*ctx).finish();
+        out.cast::<Elem>().write_unaligned(acc);
+        memzero_explicit(ctx);
+    }
+}

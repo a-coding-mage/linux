@@ -178,6 +178,7 @@ extern struct static_key_false lupos_core_preempt_notifier_key;
 #include "sched_core_constants.h"
 #define LUPOS_CORE_VALUE(type, name, args, ...) type name args;
 #define LUPOS_CORE_VOID(name, args, ...) void name args;
+#define LUPOS_CORE_BUG(name) void __noreturn name(void);
 #define LUPOS_CORE_BODY(type, name, args, ...) type name args;
 #include "sched_core_native_leaves.def"
 #include "sched_core_header_leaves.def"
@@ -186,5 +187,6 @@ extern struct static_key_false lupos_core_preempt_notifier_key;
 #include "sched_core_diagnostics.def"
 #undef LUPOS_CORE_VALUE
 #undef LUPOS_CORE_VOID
+#undef LUPOS_CORE_BUG
 #undef LUPOS_CORE_BODY
 #endif

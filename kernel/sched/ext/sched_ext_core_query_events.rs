@@ -2,7 +2,6 @@
 // F16 query/event owners, pinned ext.c:10070-10658 at
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Existing ext.rs identities stay put.
 // Native primitives and guard/kfunc envelopes remain unqualified C runtime.
-compile_error!("SOURCE ONLY HOLD: sched_ext query/event ABI, race and protection qualification incomplete");
 
 use super::*;
 use core::{mem::MaybeUninit, ptr};

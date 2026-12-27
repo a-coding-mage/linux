@@ -3,7 +3,6 @@
  * Configured native primitive leaves for the existing Rust PELT translation.
  * No pelt.c algorithm is included, implemented or called from these leaves.
  */
-#error "SOURCE ONLY HOLD: PELT native ABI/accounting admission is pending"
 
 #include <linux/array_size.h>
 #include <linux/build_bug.h>

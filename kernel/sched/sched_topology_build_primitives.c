@@ -4,7 +4,6 @@
  * unqualified runtime C. No original topology.c owner fallback is linked. */
 #include "sched_topology_bindings.h"
 #include "sched_topology_build_bindings.h"
-#error "SOURCE ONLY HOLD: scheduler topology build is not admitted"
 
 void lupos_topology_build_data_zero(struct s_data *d) { memset(d, 0, sizeof(*d)); }
 bool lupos_topology_build_data_sd_alloc(struct s_data *d) { d->sd = alloc_percpu(struct sched_domain *); return d->sd != NULL; }

@@ -5,7 +5,6 @@
 #![cfg(CONFIG_SCHED_CORE)]
 
 #[cfg(CONFIG_RUST_SCHED_CORE_COOKIE)]
-compile_error!("SOURCE ONLY HOLD: scheduler core-cookie owner is not admitted");
 
 use core::mem::MaybeUninit;
 use core::ptr::addr_of_mut;

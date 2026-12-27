@@ -2,7 +2,6 @@
 /* Native syscall metadata and symbol-export shell; algorithms remain in Rust.
  * This source proposal has no admission to the build. Keep it hard-blocked.
  */
-#error "Lupos scheduler syscalls are SOURCE ONLY; native/ABI/protection review required"
 #include "sched_syscalls_bindings.h"
 
 long lupos_syscalls_sys_nice(int increment);

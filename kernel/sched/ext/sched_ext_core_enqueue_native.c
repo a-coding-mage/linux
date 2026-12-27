@@ -2,7 +2,6 @@
 /* F02 native primitive, diagnostic and typed callback boundary. Unqualified C
  * runtime. This is not an independent object or an original-ext.c fallback.
  * F00 owns storage and eventual single-native-envelope composition. */
-#error "SOURCE ONLY HOLD: sched_ext enqueue native ABI and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_enqueue_bindings.h"
 

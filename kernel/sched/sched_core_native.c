@@ -134,6 +134,7 @@ void lupos_core_context_transfer_rq(struct rq *rq)
 
 #define LUPOS_CORE_VALUE(type, name, args, ...) type name args { return (__VA_ARGS__); }
 #define LUPOS_CORE_VOID(name, args, ...) void name args { __VA_ARGS__; }
+#define LUPOS_CORE_BUG(name) void __noreturn name(void) { BUG(); }
 #define LUPOS_CORE_BODY(type, name, args, ...) type name args { __VA_ARGS__ }
 #include "sched_core_native_leaves.def"
 #include "sched_core_header_leaves.def"
@@ -142,6 +143,7 @@ void lupos_core_context_transfer_rq(struct rq *rq)
 #include "sched_core_diagnostics.def"
 #undef LUPOS_CORE_VALUE
 #undef LUPOS_CORE_VOID
+#undef LUPOS_CORE_BUG
 #undef LUPOS_CORE_BODY
 
 /* The native tracing infrastructure owns tracepoints; callback/body ownership

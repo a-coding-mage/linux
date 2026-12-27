@@ -31,7 +31,7 @@ unsafe fn tg_set_cfs_bandwidth(
             if enabled && !was_enabled {
                 cfs_bandwidth_usage_inc();
             }
-            lupos_core_raw_spin_lock_irq(addr_of_mut!((*cfs_b).lock));
+            lupos_core_raw_spin_lock_irq_disable(addr_of_mut!((*cfs_b).lock));
             (*cfs_b).period = lupos_core_ns_to_ktime(period);
             (*cfs_b).quota = quota;
             (*cfs_b).burst = burst;
@@ -39,9 +39,9 @@ unsafe fn tg_set_cfs_bandwidth(
             if enabled {
                 start_cfs_bandwidth(cfs_b);
             }
-            lupos_core_raw_spin_unlock_irq(addr_of_mut!((*cfs_b).lock));
+            lupos_core_raw_spin_unlock_irq_enable(addr_of_mut!((*cfs_b).lock));
             let mut i = lupos_core_cpu_next(-1, lupos_core_cpu_online_mask());
-            while i < nr_cpu_ids as c_int {
+            while i < lupos_core_nr_cpu_ids() as c_int {
                 let cfs = lupos_core_tg_cfs_rq(tg, i);
                 let rq = (*cfs).rq;
                 let mut rf = MaybeUninit::<rq_flags>::uninit();
@@ -182,7 +182,7 @@ pub unsafe extern "C" fn cpu_cfs_stat_show(sf: *mut seq_file, _v: *mut c_void) -
         if lupos_core_schedstat_enabled() && tg != addr_of_mut!(root_task_group) {
             let mut ws: u64 = 0;
             let mut i = lupos_core_cpu_next(-1, lupos_core_cpu_possible_mask());
-            while i < nr_cpu_ids as c_int {
+            while i < lupos_core_nr_cpu_ids() as c_int {
                 let stats = lupos_core_schedstats_from_se(lupos_core_tg_se(tg, i));
                 ws = ws.wrapping_add(lupos_core_schedstat_wait_sum(stats));
                 i = lupos_core_cpu_next(i, lupos_core_cpu_possible_mask());
@@ -205,7 +205,7 @@ unsafe fn throttled_time_self(tg: *mut task_group) -> u64 {
     unsafe {
         let mut total: u64 = 0;
         let mut i = lupos_core_cpu_next(-1, lupos_core_cpu_possible_mask());
-        while i < nr_cpu_ids as c_int {
+        while i < lupos_core_nr_cpu_ids() as c_int {
             total = total.wrapping_add(lupos_core_read_once_u64(addr_of!(
                 (*lupos_core_tg_cfs_rq(tg, i)).throttled_clock_self_time
             )));

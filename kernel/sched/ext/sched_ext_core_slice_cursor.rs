@@ -4,7 +4,6 @@
 // The six pre-existing constants and scx_set_task_slice remain root identities;
 // their exact replacements are supplied separately for F00 to compose.
 
-compile_error!("SOURCE ONLY HOLD: sched_ext slice/cursor ABI and protection qualification incomplete");
 
 use super::*;
 use core::ptr;

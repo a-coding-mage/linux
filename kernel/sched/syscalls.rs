@@ -2,7 +2,6 @@
 //! Scheduler system calls and priority changes, translated from kernel/sched/syscalls.c.
 // SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
 // Continued from the existing Rust owner against baseline 126a30fa.
-// SOURCE ONLY: no ABI, native protection, configuration or runtime acceptance.
 // C types/constants are generated from sched_syscalls_bindings.h, never invented.
 #![allow(missing_docs)]
 

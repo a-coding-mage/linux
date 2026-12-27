@@ -64,6 +64,411 @@ config RUST_LLIST
 	  in lib/llist_helpers.c. Disable this option to retain the original
 	  C implementation.
 
+config RUST_CRC_CCITT
+	bool "Rust implementation of CRC-CCITT"
+	depends on RUST && CRC_CCITT=y
+	default y
+	help
+	  Build crc_ccitt() and its table from lib/crc/crc-ccitt.rs with the
+	  original exported C interface. A modular CRC_CCITT stays in C.
+
+config RUST_CRYPTO_ARC4
+	bool "Rust implementation of the ARC4 library"
+	depends on RUST && CRYPTO_LIB_ARC4=y
+	default y
+	help
+	  Build arc4_setkey() and arc4_crypt() from lib/crypto/arc4.rs with the
+	  original exported C interface. A modular library stays in C.
+
+config RUST_CRYPTO_MEMNEQ
+	bool "Rust implementation of the constant-time comparison"
+	depends on RUST && CRYPTO_LIB_UTILS=y && (X86_64 || ARM64)
+	default y
+	help
+	  Build __crypto_memneq() from lib/crypto/memneq.rs with the original
+	  exported C interface. A modular library stays in C.
+
+config RUST_CRYPTO_SHA1
+	bool "Rust implementation of the SHA-1 library"
+	depends on RUST && CRYPTO_LIB_SHA1=y && (X86_64 || ARM64)
+	default y
+	help
+	  Build SHA-1 and HMAC-SHA1 from Rust
+	  with the original exported C interface. The choice of the assembly
+	  code for the processor stays in C.
+
+config RUST_CRYPTO_SHA256
+	bool "Rust implementation of the SHA-256 library"
+	depends on RUST && CRYPTO_LIB_SHA256=y && (X86_64 || ARM64)
+	default y
+	help
+	  Build SHA-224, SHA-256 and their HMACs from Rust
+	  with the original exported C interface. The choice of the assembly
+	  code for the processor stays in C.
+
+config RUST_CRYPTO_SHA512
+	bool "Rust implementation of the SHA-512 library"
+	depends on RUST && CRYPTO_LIB_SHA512=y && (X86_64 || ARM64)
+	default y
+	help
+	  Build SHA-384, SHA-512 and their HMACs from Rust
+	  with the original exported C interface. The choice of the assembly
+	  code for the processor stays in C.
+
+config RUST_CRYPTO_MD5
+	bool "Rust implementation of the MD5 library"
+	depends on RUST && CRYPTO_LIB_MD5=y
+	default y
+	help
+	  Build MD5 and HMAC-MD5 from Rust
+	  with the original exported C interface.
+
+config RUST_CRYPTO_BLAKE2B
+	bool "Rust implementation of the BLAKE2b library"
+	depends on RUST && CRYPTO_LIB_BLAKE2B=y && (X86_64 || ARM64)
+	default y
+	help
+	  Build BLAKE2b from Rust
+	  with the original exported C interface. The choice of the assembly
+	  code for the processor stays in C.
+
+config RUST_CRYPTO_BLAKE2S
+	bool "Rust implementation of the BLAKE2s library"
+	depends on RUST && (X86_64 || ARM64)
+	default y
+	help
+	  Build BLAKE2s from Rust
+	  with the original exported C interface. The choice of the assembly
+	  code for the processor stays in C.
+
+config RUST_CRYPTO_CHACHA_BLOCK
+	bool "Rust implementation of the ChaCha block function"
+	depends on RUST
+	default y
+	help
+	  Build chacha_block_generic() and hchacha_block_generic() from Rust
+	  with the original exported C interface.
+
+config RUST_CRYPTO_XOR
+	bool "Rust implementation of the crypto XOR helper"
+	depends on RUST && CRYPTO_LIB_UTILS=y
+	default y
+	help
+	  Build __crypto_xor() from Rust
+	  with the original exported C interface.
+
+config RUST_CRYPTO_HASH_INFO
+	bool "Rust implementation of the hash algorithm tables"
+	depends on RUST && CRYPTO_HASH_INFO=y
+	default y
+	help
+	  Build hash_algo_name[] and hash_digest_size[] from Rust
+	  with the original exported C interface.
+
+config RUST_MPILIB
+	bool "Rust implementation of the multiprecision maths library"
+	depends on RUST && MPILIB=y && 64BIT
+	default y
+	help
+	  Build the arithmetic of lib/crypto/mpi, which RSA and Diffie-Hellman
+	  use, from Rust. Reading and writing numbers (mpicoder.c) and the
+	  allocator calls (mpi_helpers.c) stay in C, as does a modular MPILIB.
+
+config RUST_CRC32
+	bool "Rust implementation of CRC32 and CRC32C"
+	depends on RUST && CRC32=y && (X86_64 || ARM64)
+	default y
+	help
+	  Build crc32_le(), crc32_be() and crc32c() from lib/crc/crc32-main.rs
+	  with the original exported C interface. The assembly code and the
+	  choice of it for the processor stay native. A modular library stays
+	  in C.
+
+config RUST_XXHASH
+	bool "Rust implementation of the xxHash functions"
+	depends on RUST && XXHASH=y
+	default y
+	help
+	  Build xxh32() and the xxh64 functions from lib/xxhash.rs with the
+	  original exported C interface. A modular library stays in C.
+
+config RUST_CLZ_TAB
+	bool "Rust implementation of the leading-zeros table"
+	depends on RUST && CLZ_TAB
+	default y
+	help
+	  Build __clz_tab[] from lib/clz_tab.rs.
+
+config RUST_UCS2_STRING
+	bool "Rust implementation of the UCS-2 string functions"
+	depends on RUST && UCS2_STRING=y
+	default y
+	help
+	  Build the UCS-2 string functions, which EFI variables use, from
+	  lib/ucs2_string.rs with the original exported C interface. A modular
+	  library stays in C.
+
+config RUST_PLIST
+	bool "Rust implementation of the priority-sorted list"
+	depends on RUST
+	default y
+	help
+	  Build plist_add(), plist_del() and plist_requeue(), which futexes and
+	  swap use, from lib/plist.rs. The boot-time test of DEBUG_PLIST stays
+	  in C.
+
+config RUST_DQL
+	bool "Rust implementation of the dynamic byte queue limits"
+	depends on RUST && DQL && SMP && X86_64 && X86_L1_CACHE_SHIFT = 6
+	default y
+	help
+	  Build the byte queue limits of network drivers from
+	  lib/dynamic_queue_limits.rs with the original exported C interface.
+	  The trace event stays native.
+
+config RUST_OID_REGISTRY
+	bool "Rust implementation of the OID registry"
+	depends on RUST && OID_REGISTRY=y
+	default y
+	help
+	  Build look_up_OID(), parse_OID() and sprint_oid() from
+	  lib/oid_registry.rs with the original exported C interface. The
+	  generated tables stay native. A modular registry stays in C.
+
+config RUST_ASN1
+	bool "Rust implementation of the ASN.1 decoder"
+	depends on RUST && ASN1=y
+	default y
+	help
+	  Build asn1_ber_decoder(), which reads certificates and keys, from
+	  lib/asn1_decoder.rs with the original exported C interface. The
+	  debugging trace of each operation exists only in the C version. A
+	  modular decoder stays in C.
+
+config RUST_KFIFO
+	bool "Rust implementation of the generic FIFO"
+	depends on RUST && 64BIT && ARCH_DMA_ADDR_T_64BIT
+	default y
+	help
+	  Build the out-of-line part of kfifo from lib/kfifo.rs with the
+	  original exported C interface. Allocation, access to user memory and
+	  the scatterlist stay native.
+
+config RUST_GENRADIX
+	bool "Rust implementation of the generic radix tree"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build lib/generic-radix-tree.rs with the original exported C
+	  interface. The allocation of a node stays native.
+
+config RUST_INTERVAL_TREE
+	bool "Rust implementation of the interval tree"
+	depends on RUST && INTERVAL_TREE
+	default y
+	help
+	  Build lib/interval_tree.rs with the original exported C interface.
+
+config RUST_CRYPTO_GF128HASH
+	bool "Rust implementation of GHASH and POLYVAL"
+	depends on RUST && CRYPTO_LIB_GF128HASH=y && (X86_64 || ARM64)
+	default y
+	help
+	  Build the hashes of AES-GCM and HCTR2 from lib/crypto/gf128hash.rs
+	  with the original exported C interface. The assembly code and the
+	  choice of it for the processor stay native. A modular library stays
+	  in C.
+
+config RUST_CRYPTO_AES
+	bool "Rust implementation of the AES library"
+	depends on RUST && CRYPTO_LIB_AES=y && (X86_64 || ARM64)
+	default y
+	help
+	  Build the AES block cipher and its ECB, CBC, CTR, XTS, GCM, CCM and
+	  MAC modes from lib/crypto/aes.rs with the original exported C
+	  interface. The assembly code and the choice of it for the processor
+	  stay native. A modular library stays in C.
+
+config RUST_FLEX_PROPORTIONS
+	bool "Rust implementation of floating proportions"
+	depends on RUST && 64BIT && SMP
+	default y
+	help
+	  Build lib/flex_proportions.rs with the original C interface. The
+	  locks stay native.
+
+config RUST_OBJPOOL
+	bool "Rust implementation of the object pool"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build lib/objpool.rs with the original exported C interface. The
+	  functions that take and return an object are inline in C callers
+	  and stay native.
+
+config RUST_IOMAP_COPY
+	bool "Rust implementation of copies to and from device memory"
+	depends on RUST && X86_64 && HAS_IOMEM
+	default y
+	help
+	  Build lib/iomap_copy.rs with the original exported C interface.
+
+config RUST_LOGIC_PIO
+	bool "Rust implementation of logical PIO"
+	depends on RUST && X86_64 && !INDIRECT_PIO
+	default y
+	help
+	  Build lib/logic_pio.rs with the original C interface. The locks
+	  and the changes of the list stay native.
+
+config RUST_PERCPU_COUNTER
+	bool "Rust implementation of per-CPU counters"
+	depends on RUST && X86_64 && SMP && !FORCE_NR_CPUS && HOTPLUG_CPU
+	default y
+	help
+	  Build lib/percpu_counter.rs with the original exported C interface.
+	  The locks, the allocator and CPU hotplug stay native.
+
+config RUST_PERCPU_REFCOUNT
+	bool "Rust implementation of per-CPU reference counts"
+	depends on RUST && X86_64 && SMP && !FORCE_NR_CPUS
+	default y
+	help
+	  Build lib/percpu-refcount.rs with the original exported C interface.
+	  The functions that get and put a reference are inline in C callers
+	  and stay native.
+
+config RUST_CPU_RMAP
+	bool "Rust implementation of CPU affinity maps"
+	depends on RUST && X86_64 && SMP && !FORCE_NR_CPUS && CPU_RMAP
+	default y
+	help
+	  Build lib/cpu_rmap.rs with the original exported C interface.
+
+config RUST_SG_POOL
+	bool "Rust implementation of scatterlist pools"
+	depends on RUST && 64BIT && SG_POOL
+	default y
+	help
+	  Build lib/sg_pool.rs with the original exported C interface.
+
+config RUST_FW_TABLE
+	bool "Rust implementation of the parser of firmware tables"
+	depends on RUST && X86_64 && FIRMWARE_TABLE
+	default y
+	help
+	  Build lib/fw_table.rs, which finds the entries of ACPI tables and
+	  the CDAT, with the original C interface.
+
+config RUST_BUCKET_LOCKS
+	bool "Rust implementation of bucket locks"
+	depends on RUST && X86_64 && SMP && !FORCE_NR_CPUS
+	default y
+	help
+	  Build lib/bucket_locks.rs with the original exported C interface.
+
+config RUST_SYS_INFO
+	bool "Rust implementation of system information"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build lib/sys_info.rs, which selects the reports for panics and
+	  lockups, with the original C interface. The reports stay native.
+
+config RUST_RADIX_TREE
+	bool "Rust implementation of the radix tree"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build lib/radix-tree.rs with the original exported C interface.
+	  The slab, the per-CPU pool with its lock and the initialisation
+	  stay native in lib/radix_tree_helpers.c.
+
+config RUST_IDR
+	bool "Rust implementation of the ID allocators"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build lib/idr.rs, the IDR and the IDA, with the original exported C
+	  interface. The lock and the bitmap allocator of the IDA stay native
+	  in lib/idr_helpers.c.
+
+config RUST_XARRAY
+	bool "Rust implementation of the XArray"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build lib/xarray.rs, which holds the page cache among others, with
+	  the original exported C interface. The slab, the lock and RCU stay
+	  native in lib/xarray_helpers.c.
+
+config RUST_SBITMAP
+	bool "Rust implementation of scalable bitmaps"
+	depends on RUST && X86_64 && SMP
+	default y
+	help
+	  Build lib/sbitmap.rs, which allocates the tags of block devices, with
+	  the original exported C interface. The allocators and the lock of a
+	  word stay native in lib/sbitmap_helpers.c.
+
+config RUST_GENERIC_ALLOCATOR
+	bool "Rust implementation of the general purpose allocator"
+	depends on RUST && 64BIT && ARCH_HAVE_NMI_SAFE_CMPXCHG
+	default y
+	help
+	  Build lib/genalloc.rs with the original exported C interface. The
+	  allocation of the pools, their lock, RCU and the lookup in the device
+	  tree stay native in lib/genalloc_helpers.c.
+
+config RUST_GROUP_CPUS
+	bool "Rust implementation of the grouping of CPUs"
+	depends on RUST && 64BIT && SMP && !CPUMASK_OFFSTACK
+	default y
+	help
+	  Build lib/group_cpus.rs, which spreads interrupts and queues over
+	  the CPUs, with the original exported C interface. The access to the
+	  topology stays native in lib/group_cpus_helpers.c.
+
+config RUST_DEVRES_IOMAP
+	bool "Rust implementation of managed I/O memory"
+	depends on RUST && 64BIT && HAS_IOMEM
+	default y
+	help
+	  Build lib/devres.rs, devm_ioremap() and similar functions, with the
+	  original exported C interface. What an architecture may define as a
+	  macro stays native in lib/devres_helpers.c.
+
+config RUST_NLATTR
+	bool "Rust implementation of netlink attributes"
+	depends on RUST && X86_64 && NET
+	default y
+	help
+	  Build lib/nlattr.rs, which validates and builds netlink messages, with
+	  the original exported C interface. The allocator, the messages and
+	  the inline functions of socket buffers stay native in
+	  lib/nlattr_helpers.c.
+
+config RUST_KOBJECT
+	bool "Rust implementation of kernel objects"
+	depends on RUST && 64BIT && SYSFS && !CFI && !DEBUG_KOBJECT_RELEASE
+	default y
+	help
+	  Build lib/kobject.rs, the objects behind sysfs, with the original
+	  exported C interface. The functions with a format, the allocator, the
+	  locks and the messages stay native in lib/kobject_helpers.c.
+
+config RUST_LWQ
+	bool "Rust implementation of the light-weight queue"
+	depends on RUST
+	depends on !LWQ_TEST
+	default y
+	help
+	  Build __lwq_dequeue() and lwq_dequeue_all() from lib/lwq.rs with the
+	  original exported C interface. The spinlock and ordered accesses stay
+	  native in lib/lwq_helpers.c. The boot-time test is part of lib/lwq.c,
+	  so LWQ_TEST selects that file. Disable this option to retain the
+	  original C implementation.
+
 config RUST_MEMCAT_P
 	bool "Rust implementation of the pointer-array merge helper"
 	depends on RUST

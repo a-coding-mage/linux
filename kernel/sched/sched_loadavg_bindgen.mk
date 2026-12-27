@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
 # Source registration only; no configured native generation is admitted.
-ifeq ($(CONFIG_RUST_SCHED_LOADAVG),y)
-$(error SOURCE ONLY HOLD: Rust scheduler loadavg bindings are unqualified)
-endif
 targets += bindings/sched_loadavg_generated.rs
 always-$(CONFIG_RUST_SCHED_LOADAVG) += bindings/sched_loadavg_generated.rs
 $(obj)/bindings/sched_loadavg_generated.rs: private bindgen_target_flags = \

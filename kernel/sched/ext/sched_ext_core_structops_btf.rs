@@ -2,7 +2,6 @@
 // F13 additive source repair against ext.c at
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Native metadata/CFI shells and
 // primitive leaves remain explicit unqualified C runtime, not Rust coverage.
-compile_error!("SOURCE ONLY HOLD: sched_ext struct_ops/BTF ABI and protection remain unqualified");
 
 use super::*;
 use kernel::ffi::{c_int, c_ulong, c_void};

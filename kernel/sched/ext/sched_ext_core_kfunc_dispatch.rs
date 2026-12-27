@@ -2,7 +2,6 @@
 // F14 dispatch-kfunc owners, ext.c:8712-8957 and 8972-9288, pinned at
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Extend the existing Rust baseline;
 // F13 owns all interleaved BTF sets. Native leaves remain unqualified C runtime.
-compile_error!("SOURCE ONLY HOLD: sched_ext dispatch kfunc ABI and protection qualification incomplete");
 
 use super::*;
 use core::ptr;

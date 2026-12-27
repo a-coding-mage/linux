@@ -18,6 +18,8 @@ LUPOS_CORE_VALUE(int, lupos_core_task_cpu, (const struct task_struct *p), task_c
 LUPOS_CORE_VALUE(int, lupos_core_smp_processor_id, (void), smp_processor_id())
 LUPOS_CORE_VALUE(int, lupos_core_raw_smp_processor_id, (void), raw_smp_processor_id())
 LUPOS_CORE_VALUE(int, lupos_core_nr_cpu_ids, (void), nr_cpu_ids)
+LUPOS_CORE_VOID(lupos_core_profile_sched, (void *ip), profile_hit(SCHED_PROFILING, ip))
+LUPOS_CORE_VALUE(const struct cpumask *, lupos_core_cpu_smt_mask, (int cpu), cpu_smt_mask(cpu))
 LUPOS_CORE_VOID(lupos_core_cpu_relax, (void), cpu_relax())
 LUPOS_CORE_VOID(lupos_core_preempt_disable, (void), preempt_disable())
 LUPOS_CORE_VOID(lupos_core_preempt_enable, (void), preempt_enable())
@@ -34,6 +36,10 @@ LUPOS_CORE_VOID(lupos_core_raw_spin_unlock, (raw_spinlock_t *lock), raw_spin_unl
 LUPOS_CORE_VALUE(bool, lupos_core_raw_spin_trylock, (raw_spinlock_t *lock), raw_spin_trylock(lock))
 LUPOS_CORE_VOID(lupos_core_raw_spin_lock_irq, (raw_spinlock_t *lock), raw_spin_lock_irq(lock))
 LUPOS_CORE_VOID(lupos_core_raw_spin_unlock_irq, (raw_spinlock_t *lock), raw_spin_unlock_irq(lock))
+/* What guard(raw_spinlock_irq) uses. The two pairs count IRQ disabling
+ * differently, so a lock taken with one must not be released with the other. */
+LUPOS_CORE_VOID(lupos_core_raw_spin_lock_irq_disable, (raw_spinlock_t *lock), raw_spin_lock_irq_disable(lock))
+LUPOS_CORE_VOID(lupos_core_raw_spin_unlock_irq_enable, (raw_spinlock_t *lock), raw_spin_unlock_irq_enable(lock))
 LUPOS_CORE_BODY(unsigned long, lupos_core_raw_spin_lock_irqsave, (raw_spinlock_t *lock), unsigned long flags; raw_spin_lock_irqsave(lock, flags); return flags;)
 LUPOS_CORE_VOID(lupos_core_raw_spin_unlock_irqrestore, (raw_spinlock_t *lock, unsigned long flags), raw_spin_unlock_irqrestore(lock, flags))
 LUPOS_CORE_BODY(unsigned long, lupos_core_raw_spin_rq_lock_irqsave, (struct rq *rq), unsigned long flags; raw_spin_rq_lock_irqsave(rq, flags); return flags;)
@@ -238,7 +244,6 @@ LUPOS_CORE_VALUE(bool, lupos_core_dl_time_before, (u64 a, u64 b), dl_time_before
 LUPOS_CORE_VALUE(bool, lupos_core_sched_core_enqueued, (struct task_struct *p), sched_core_enqueued(p))
 LUPOS_CORE_VOID(lupos_core_rb_add, (struct rb_node *node, struct rb_root *root, bool (*less)(struct rb_node *, const struct rb_node *)), rb_add(node,root,less))
 LUPOS_CORE_VALUE(struct rb_node *, lupos_core_rb_find_first, (const void *key, const struct rb_root *root, int (*cmp)(const void *, const struct rb_node *)), rb_find_first(key,root,cmp))
-LUPOS_CORE_VALUE(const struct cpumask *, lupos_core_cpu_smt_mask, (int cpu), cpu_smt_mask(cpu))
 LUPOS_CORE_VOID(lupos_core_core_key_enable, (void), static_branch_enable(&__sched_core_enabled))
 LUPOS_CORE_VOID(lupos_core_core_key_disable, (void), static_branch_disable(&__sched_core_enabled))
 #endif
@@ -382,7 +387,9 @@ LUPOS_CORE_VOID(lupos_core_trace_wakeup, (struct task_struct *p), trace_sched_wa
 LUPOS_CORE_VOID(lupos_core_trace_waking, (struct task_struct *p), trace_sched_waking(p))
 LUPOS_CORE_VOID(lupos_core_trace_wakeup_new, (struct task_struct *p), trace_sched_wakeup_new(p))
 LUPOS_CORE_VOID(lupos_core_trace_migrate_task, (struct task_struct *p, int cpu), trace_sched_migrate_task(p,cpu))
+#ifdef CONFIG_NUMA_BALANCING
 LUPOS_CORE_VOID(lupos_core_trace_swap_numa, (struct task_struct *a, int acpu, struct task_struct *b, int bcpu), trace_sched_swap_numa(a,acpu,b,bcpu))
+#endif
 LUPOS_CORE_VOID(lupos_core_trace_sched_exit, (bool preempt), trace_sched_exit_tp(preempt))
 LUPOS_CORE_VALUE(u8, lupos_core_read_once_u8, (const u8 *p), READ_ONCE(*p))
 LUPOS_CORE_VOID(lupos_core_write_once_u8, (u8 *p, u8 value), WRITE_ONCE(*p,value))
@@ -622,7 +629,9 @@ LUPOS_CORE_VOID(lupos_core_trace_sched_entry, (bool preempt), trace_sched_entry_
 LUPOS_CORE_VOID(lupos_core_trace_sched_switch, (bool preempt, struct task_struct *prev, struct task_struct *next, unsigned long state), trace_sched_switch(preempt,prev,next,state))
 LUPOS_CORE_VOID(lupos_core_trace_sched_update_nr_running, (struct rq *rq, int count), trace_sched_update_nr_running_tp(rq,count))
 LUPOS_CORE_VOID(lupos_core_trace_sched_pi_setprio, (struct task_struct *p, struct task_struct *pi), trace_sched_pi_setprio(p,pi))
+#ifdef CONFIG_NUMA_BALANCING
 LUPOS_CORE_VOID(lupos_core_trace_sched_move_numa, (struct task_struct *p, int src, int dst), trace_sched_move_numa(p,src,dst))
+#endif
 #ifdef CONFIG_UCLAMP_TASK
 LUPOS_CORE_VALUE(unsigned int, lupos_core_uclamp_bucket_id, (unsigned int value), uclamp_bucket_id(value))
 #endif

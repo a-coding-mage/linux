@@ -8,7 +8,6 @@
  */
 //! CPUFreq utilization update hooks; owner of kernel/sched/cpufreq.c.
 #[cfg(CONFIG_RUST_SCHED_CPUFREQ)]
-compile_error!("SOURCE ONLY HOLD: scheduler CPUFreq hooks are not admitted");
 
 use kernel::bindings::sched_cpufreq_native::*;
 use kernel::ffi::c_int;

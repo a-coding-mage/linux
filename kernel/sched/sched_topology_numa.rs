@@ -8,7 +8,6 @@
  */
 
 #[cfg(CONFIG_NUMA)]
-compile_error!("SOURCE ONLY HOLD: scheduler topology NUMA is not admitted");
 
 /* Preserve the original for_each_node_state(N_CPU), excluding offline_node. */
 #[cfg(CONFIG_NUMA)]

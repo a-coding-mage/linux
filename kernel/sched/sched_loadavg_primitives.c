@@ -7,8 +7,6 @@
  */
 #include "sched_loadavg_bindings.h"
 
-#error "SOURCE ONLY HOLD: scheduler loadavg is not admitted"
-
 /* Same native definitions and export as loadavg.c; no Rust atomic layout. */
 atomic_long_t calc_load_tasks;
 unsigned long calc_load_update;

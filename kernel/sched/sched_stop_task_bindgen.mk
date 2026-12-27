@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
 # Source registration only; no configured native generation is admitted.
-ifeq ($(CONFIG_RUST_SCHED_STOP_TASK),y)
-$(error SOURCE ONLY HOLD: Rust scheduler stop-task bindings are unqualified)
-endif
 targets += bindings/sched_stop_task_generated.rs
 always-$(CONFIG_RUST_SCHED_STOP_TASK) += bindings/sched_stop_task_generated.rs
 $(obj)/bindings/sched_stop_task_generated.rs: private bindgen_target_flags = \

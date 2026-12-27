@@ -1,4 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
+config RUST_REGSET
+	bool "Rust implementation of register set access"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/regset.rs with the original exported C interface.
+	  The allocator and access to user memory stay native.
+
 config RUST_RANGE
 	bool "Rust implementation of range add and subtract"
 	depends on RUST
@@ -38,3 +46,151 @@ config RUST_ELFCOREHDR
 	  in kernel/elfcorehdr.rs. The early_param() record stays native in
 	  kernel/elfcorehdr_helpers.c. Disable this option to retain the
 	  original C implementation.
+
+config RUST_OSQ_LOCK
+	bool "Rust implementation of the queue of optimistic spinners"
+	depends on RUST && X86_64 && SMP && LOCK_SPIN_ON_OWNER
+	default y
+	help
+	  Build kernel/locking/osq_lock.rs, in which mutexes and rwsems wait while
+	  the owner runs. The nodes of the CPUs stay native in
+	  kernel/locking/osq_lock_helpers.c.
+
+config RUST_QRWLOCK
+	bool "Rust implementation of the queued rwlock slow paths"
+	depends on RUST && X86_64 && QUEUED_RWLOCKS
+	default y
+	help
+	  Build kernel/locking/qrwlock.rs with the original exported C
+	  interface. The spinlock and the tracepoints stay native in
+	  kernel/locking/qrwlock_helpers.c.
+
+config RUST_SEMAPHORE
+	bool "Rust implementation of counting semaphores"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/locking/semaphore.rs with the original exported C
+	  interface. The lock, the state of the task and the tracepoints stay
+	  native in kernel/locking/semaphore_helpers.c.
+
+config RUST_RCU_SYNC
+	bool "Rust implementation of rcu_sync"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/rcu/sync.rs, with which percpu rwsems keep readers off
+	  their fast path. The wait queue stays native in
+	  kernel/rcu/sync_helpers.c.
+
+config RUST_PERCPU_RWSEM
+	bool "Rust implementation of per-CPU reader-writer semaphores"
+	depends on RUST && X86_64 && SMP && !DEBUG_LOCK_ALLOC
+	default y
+	help
+	  Build kernel/locking/percpu-rwsem.rs with the original exported C
+	  interface. Wait queues, task states and tracepoints stay native in
+	  kernel/locking/percpu-rwsem_helpers.c.
+
+config RUST_ASYNC
+	bool "Rust implementation of asynchronous function calls"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/async.rs, with which drivers are probed in parallel at
+	  boot, with the original exported C interface. The lock, the workqueue
+	  and the messages stay native in kernel/async_helpers.c.
+
+config RUST_TSACCT
+	bool "Rust implementation of system accounting"
+	depends on RUST && 64BIT && TASKSTATS && TASK_XACCT
+	default y
+	help
+	  Build kernel/tsacct.rs, which fills in the statistics of a task for
+	  taskstats and process accounting. IDs, CPU time and the counters of
+	  the memory stay native in kernel/tsacct_helpers.c.
+
+config RUST_ISA_DMA_CHANNELS
+	bool "Rust implementation of the DMA channel allocator"
+	depends on RUST && X86_64 && GENERIC_ISA_DMA
+	default y
+	help
+	  Build kernel/dma.rs with the original exported C interface. The lock
+	  for drivers and /proc/dma stay native in kernel/dma_helpers.c.
+
+config RUST_MEMREMAP
+	bool "Rust implementation of memremap()"
+	depends on RUST && X86_64 && HAS_IOMEM
+	default y
+	help
+	  Build kernel/iomem.rs with the original exported C interface. Page
+	  tables and messages stay native in kernel/iomem_helpers.c.
+
+config RUST_KCMP
+	bool "Rust implementation of kcmp()"
+	depends on RUST && 64BIT && KCMP
+	default y
+	help
+	  Build kernel/kcmp.rs, which compares what two processes have. The
+	  entry of the system call, references and permissions stay native in
+	  kernel/kcmp_helpers.c.
+
+config RUST_KERNEL_EXTABLE
+	bool "Rust implementation of the kernel text checks"
+	depends on RUST && X86_64
+	default y
+	help
+	  Build kernel/extable.rs, which looks up addresses in all exception
+	  tables and tells whether an address is kernel text. The text mutex
+	  stays native in kernel/extable_helpers.c.
+
+config RUST_UTS_NS
+	bool "Rust implementation of UTS namespaces"
+	depends on RUST && 64BIT && UTS_NS
+	default y
+	help
+	  Build kernel/utsname.rs with the original C interface. Allocation,
+	  references and permissions stay native in kernel/utsname_helpers.c.
+
+config RUST_RCU_SEGCBLIST
+	bool "Rust implementation of the callback lists of RCU"
+	depends on RUST && X86_64 && RCU_NEED_SEGCBLIST
+	default y
+	help
+	  Build kernel/rcu/rcu_segcblist.rs, the lists of callbacks that wait
+	  for a grace period of RCU or SRCU, with the original C interface.
+
+config RUST_IRQ_AFFINITY
+	bool "Rust implementation of the spreading of interrupts"
+	depends on RUST && 64BIT && SMP
+	default y
+	help
+	  Build kernel/irq/affinity.rs, which spreads the vectors of devices
+	  with many queues over the CPUs. Masks and the allocator stay native
+	  in kernel/irq/affinity_helpers.c.
+
+config RUST_IRQ_MIGRATION
+	bool "Rust implementation of the pending moves of interrupts"
+	depends on RUST && 64BIT && GENERIC_PENDING_IRQ && IRQ_DOMAIN_HIERARCHY
+	default y
+	help
+	  Build kernel/irq/migration.rs, which moves an interrupt to other CPUs
+	  when it is handled. Masks stay native in
+	  kernel/irq/migration_helpers.c.
+
+config RUST_IRQ_RESEND
+	bool "Rust implementation of the resending of interrupts"
+	depends on RUST && 64BIT && HARDIRQS_SW_RESEND && IRQ_DOMAIN_HIERARCHY
+	default y
+	help
+	  Build kernel/irq/resend.rs, which runs lost interrupts again. The
+	  lock and the tasklet stay native in kernel/irq/resend_helpers.c.
+
+config RUST_ITIMER
+	bool "Rust implementation of the interval timers"
+	depends on RUST && 64BIT && POSIX_TIMERS
+	default y
+	help
+	  Build kernel/time/itimer.rs, the system calls alarm(), getitimer() and
+	  setitimer(). Their entries, locks and tracepoints stay native in
+	  kernel/time/itimer_helpers.c.

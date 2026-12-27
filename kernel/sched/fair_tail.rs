@@ -3793,7 +3793,7 @@ unsafe fn sched_balance_rq(
             (*busiest).push_cpu = this_cpu;
             b::rust_fair_preempt_disable();
             b::rust_fair_raw_spin_rq_unlock_irqrestore(busiest, irq_flags);
-            b::stop_one_cpu_nowait(
+            b::rust_fair_stop_one_cpu_nowait(
                 b::rust_fair_cpu_of(busiest) as c_uint,
                 Some(active_load_balance_cpu_stop),
                 busiest.cast(),

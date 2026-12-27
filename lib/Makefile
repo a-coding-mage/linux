@@ -79,6 +79,14 @@ else
 llist-provider := llist.o
 endif
 
+# Keep lwq's original object slot and translation-unit identity.
+ifeq ($(CONFIG_RUST_LWQ),y)
+lwq-provider := lwq_rust.o lwq_helpers.o
+$(obj)/lwq_rust.o: modfile := lib/lwq
+else
+lwq-provider := lwq.o
+endif
+
 ifeq ($(CONFIG_RUST_MEMCAT_P),y)
 memcat-p-provider := memcat_p_rust.o memcat_p_helpers.o
 $(obj)/memcat_p_rust.o: modfile := lib/memcat_p
@@ -281,12 +289,23 @@ else
 earlycpio-provider := earlycpio.o
 endif
 
+ifeq ($(CONFIG_RUST_PLIST),y)
+plist-provider := plist_rust.o $(if $(CONFIG_DEBUG_PLIST),plist_helpers.o)
+$(obj)/plist_rust.o $(obj)/plist_helpers.o: private __modname := plist
+else
+plist-provider := plist.o
+endif
+
 # Keep the providers at their original positions in lib.a.
 lib-y += $(string-provider) vsprintf.o $(cmdline-provider) \
-	 $(rbtree-provider) radix-tree.o $(timerqueue-provider) xarray.o \
-	 maple_tree.o idr.o $(extable-provider) irq_regs.o $(argv-split-provider) \
-	 flex_proportions.o $(ratelimit-provider) \
-	 $(is-single-threaded-provider) plist.o decompress.o kobject_uevent.o \
+	 $(rbtree-provider) \
+	 $(if $(CONFIG_RUST_RADIX_TREE),radix_tree_rust.o radix_tree_helpers.o,radix-tree.o) \
+	 $(timerqueue-provider) \
+	 $(if $(CONFIG_RUST_XARRAY),xarray_rust.o xarray_helpers.o,xarray.o) \
+	 maple_tree.o $(if $(CONFIG_RUST_IDR),idr_rust.o idr_helpers.o,idr.o) $(extable-provider) irq_regs.o $(argv-split-provider) \
+	 $(if $(CONFIG_RUST_FLEX_PROPORTIONS),flex_proportions_rust.o flex_proportions_helpers.o,flex_proportions.o) \
+	 $(ratelimit-provider) \
+	 $(is-single-threaded-provider) $(plist-provider) decompress.o kobject_uevent.o \
 	 $(earlycpio-provider) $(seq-buf-provider) $(siphash-provider) $(dec-and-lock-provider) \
 	 nmi_backtrace.o
 ifeq ($(CONFIG_RUST_WIN_MINMAX),y)
@@ -295,7 +314,8 @@ else
 lib-y += win_minmax.o
 endif
 lib-y += $(memcat-p-provider) \
-	 buildid.o objpool.o iomem_copy.o sys_info.o
+	 buildid.o $(if $(CONFIG_RUST_OBJPOOL),objpool_rust.o objpool_helpers.o,objpool.o) \
+	 iomem_copy.o $(if $(CONFIG_RUST_SYS_INFO),sys_info_rust.o sys_info_helpers.o,sys_info.o)
 
 ifeq ($(CONFIG_RUST_UNION_FIND),y)
 lib-$(CONFIG_UNION_FIND) += union_find_rust.o
@@ -313,7 +333,7 @@ endif
 lib-$(CONFIG_SMP) += $(cpumask-provider)
 lib-$(CONFIG_MIN_HEAP) += min_heap.o
 
-lib-y	+= kobject.o $(klist-provider)
+lib-y	+= $(if $(CONFIG_RUST_KOBJECT),kobject_rust.o kobject_helpers.o,kobject.o) $(klist-provider)
 obj-y	+= $(lockref-provider)
 
 CONTEXT_ANALYSIS_rhashtable.o := y
@@ -364,22 +384,27 @@ RUSTFLAGS_bsearch_rust.o += --extern bindings
 else
 obj-y += bsearch.o
 endif
-obj-y += $(find-bit-provider) $(llist-provider) lwq.o
+obj-y += $(find-bit-provider) $(llist-provider) $(lwq-provider)
 ifeq ($(CONFIG_RUST_MEMWEIGHT),y)
 obj-y += memweight_rust.o
 else
 obj-y += memweight.o
 endif
-obj-y += kfifo.o \
-	 percpu-refcount.o rhashtable.o
+obj-y += $(if $(CONFIG_RUST_KFIFO),kfifo_rust.o kfifo_helpers.o,kfifo.o) \
+	 $(if $(CONFIG_RUST_PERCPU_REFCOUNT),percpu_refcount_rust.o percpu_refcount_helpers.o,percpu-refcount.o) \
+	 rhashtable.o
 ifeq ($(CONFIG_RUST_BASE64),y)
 obj-y += base64_rust.o
 RUST_ALLOWED_FEATURES_base64_rust.o := $(if $(CONFIG_PPC),asm_experimental_arch)
 else
 obj-y += base64.o
 endif
-obj-y += $(once-provider) $(refcount-provider) $(rcuref-provider) usercopy.o $(errseq-provider) bucket_locks.o \
-	 generic-radix-tree.o $(bitmap-str-provider)
+obj-y += $(once-provider) $(refcount-provider) $(rcuref-provider) usercopy.o $(errseq-provider) \
+	 $(if $(CONFIG_RUST_BUCKET_LOCKS),bucket_locks_rust.o bucket_locks_helpers.o,bucket_locks.o) \
+	 $(if $(CONFIG_RUST_GENRADIX),generic_radix_tree_rust.o generic_radix_tree_helpers.o,generic-radix-tree.o) \
+	 $(bitmap-str-provider)
+$(obj)/kfifo_rust.o $(obj)/kfifo_helpers.o: private __modname := kfifo
+$(obj)/generic_radix_tree_rust.o $(obj)/generic_radix_tree_helpers.o: private __modname := generic-radix-tree
 obj-y += $(string-helpers-provider)
 ifeq ($(CONFIG_RUST_HEXDUMP),y)
 obj-y += hexdump_rust.o
@@ -441,6 +466,7 @@ obj-y += kunit/
 
 ifeq ($(CONFIG_DEBUG_KOBJECT),y)
 CFLAGS_kobject.o += -DDEBUG
+CFLAGS_kobject_helpers.o += -DDEBUG
 CFLAGS_kobject_uevent.o += -DDEBUG
 endif
 
@@ -450,13 +476,13 @@ CFLAGS_debug_info.o += $(call cc-option, -femit-struct-debug-detailed=any)
 obj-y += math/ crc/ crypto/ tests/ vdso/ raid/
 
 obj-$(CONFIG_GENERIC_IOMAP) += iomap.o
-obj-$(CONFIG_HAS_IOMEM) += iomap_copy.o devres.o
+obj-$(CONFIG_HAS_IOMEM) += $(if $(CONFIG_RUST_IOMAP_COPY),iomap_copy_rust.o,iomap_copy.o) $(if $(CONFIG_RUST_DEVRES_IOMAP),devres_rust.o devres_helpers.o,devres.o)
 obj-$(CONFIG_CHECK_SIGNATURE) += $(check-signature-provider)
 obj-$(CONFIG_DEBUG_LOCKING_API_SELFTESTS) += locking-selftest.o
 
 obj-$(CONFIG_GENERIC_CPU_CACHE_MAINTENANCE) += cache_maint.o
 
-lib-y += logic_pio.o
+lib-y += $(if $(CONFIG_RUST_LOGIC_PIO),logic_pio_rust.o logic_pio_helpers.o,logic_pio.o)
 
 lib-$(CONFIG_INDIRECT_IOMEM) += logic_iomem.o
 
@@ -469,7 +495,8 @@ obj-$(CONFIG_GENERIC_HWEIGHT) += hweight.o
 endif
 
 obj-$(CONFIG_BTREE) += btree.o
-obj-$(CONFIG_INTERVAL_TREE) += interval_tree.o
+obj-$(CONFIG_INTERVAL_TREE) += $(if $(CONFIG_RUST_INTERVAL_TREE),interval_tree_rust.o,interval_tree.o)
+$(obj)/interval_tree_rust.o: private __modname := interval_tree
 obj-$(CONFIG_ASSOCIATIVE_ARRAY) += assoc_array.o
 obj-$(CONFIG_DEBUG_PREEMPT) += smp_processor_id.o
 obj-$(CONFIG_LIST_HARDENED) += list_debug.o
@@ -482,8 +509,9 @@ endif
 obj-$(CONFIG_LINEAR_RANGES) += linear_ranges.o
 obj-$(CONFIG_PACKING)	+= packing.o
 obj-$(CONFIG_PACKING_KUNIT_TEST) += packing_test.o
-obj-$(CONFIG_XXHASH)	+= xxhash.o
-obj-$(CONFIG_GENERIC_ALLOCATOR) += genalloc.o
+obj-$(CONFIG_XXHASH) += $(if $(CONFIG_RUST_XXHASH),xxhash_rust.o,xxhash.o)
+$(obj)/xxhash_rust.o: private __modname := xxhash
+obj-$(CONFIG_GENERIC_ALLOCATOR) += $(if $(CONFIG_RUST_GENERIC_ALLOCATOR),genalloc_rust.o genalloc_helpers.o,genalloc.o)
 
 obj-$(CONFIG_842_COMPRESS) += 842/
 obj-$(CONFIG_842_DECOMPRESS) += 842/
@@ -525,7 +553,7 @@ obj-$(CONFIG_TEXTSEARCH) += textsearch.o
 obj-$(CONFIG_TEXTSEARCH_KMP) += ts_kmp.o
 obj-$(CONFIG_TEXTSEARCH_BM) += ts_bm.o
 obj-$(CONFIG_TEXTSEARCH_FSM) += ts_fsm.o
-obj-$(CONFIG_SMP) += percpu_counter.o
+obj-$(CONFIG_SMP) += $(if $(CONFIG_RUST_PERCPU_COUNTER),percpu_counter_rust.o percpu_counter_helpers.o,percpu_counter.o)
 obj-$(CONFIG_AUDIT_GENERIC) += audit.o
 obj-$(CONFIG_AUDIT_COMPAT_GENERIC) += compat_audit.o
 
@@ -563,7 +591,7 @@ else
 obj-$(CONFIG_SYMBOLIC_ERRNAME) += errname.o
 endif
 
-obj-$(CONFIG_NLATTR) += nlattr.o
+obj-$(CONFIG_NLATTR) += $(if $(CONFIG_RUST_NLATTR),nlattr_rust.o nlattr_helpers.o,nlattr.o)
 
 obj-$(CONFIG_LRU_CACHE) += lru_cache.o
 
@@ -573,11 +601,12 @@ obj-$(CONFIG_GENERIC_ATOMIC64) += atomic64.o
 
 obj-$(CONFIG_ATOMIC64_SELFTEST) += atomic64_test.o
 
-obj-$(CONFIG_CPU_RMAP) += cpu_rmap.o
+obj-$(CONFIG_CPU_RMAP) += $(if $(CONFIG_RUST_CPU_RMAP),cpu_rmap_rust.o cpu_rmap_helpers.o,cpu_rmap.o)
 
 obj-$(CONFIG_CLOSURES) += closure.o
 
-obj-$(CONFIG_DQL) += dynamic_queue_limits.o
+obj-$(CONFIG_DQL) += $(if $(CONFIG_RUST_DQL),dynamic_queue_limits_rust.o dynamic_queue_limits_helpers.o,dynamic_queue_limits.o)
+$(obj)/dynamic_queue_limits_rust.o $(obj)/dynamic_queue_limits_helpers.o: private __modname := dynamic_queue_limits
 
 obj-$(CONFIG_GLOB) += glob.o
 ifeq ($(CONFIG_RUST_GLOB),y)
@@ -629,7 +658,8 @@ endif
 obj-$(CONFIG_DIMLIB) += dim/
 obj-$(CONFIG_SIGNATURE) += digsig.o
 
-lib-$(CONFIG_CLZ_TAB) += clz_tab.o
+lib-$(CONFIG_CLZ_TAB) += $(if $(CONFIG_RUST_CLZ_TAB),clz_tab_rust.o,clz_tab.o)
+$(obj)/clz_tab_rust.o: private __modname := clz_tab
 
 obj-$(CONFIG_GENERIC_STRNCPY_FROM_USER) += strncpy_from_user.o
 obj-$(CONFIG_GENERIC_STRNLEN_USER) += strnlen_user.o
@@ -637,7 +667,7 @@ obj-$(CONFIG_GENERIC_STRNLEN_USER) += strnlen_user.o
 obj-$(CONFIG_GENERIC_NET_UTILS) += $(net-utils-provider)
 
 obj-$(CONFIG_SG_SPLIT) += sg_split.o
-obj-$(CONFIG_SG_POOL) += sg_pool.o
+obj-$(CONFIG_SG_POOL) += $(if $(CONFIG_RUST_SG_POOL),sg_pool_rust.o sg_pool_helpers.o,sg_pool.o)
 obj-$(CONFIG_MEMREGION) += memregion.o
 obj-$(CONFIG_STMP_DEVICE) += stmp_device.o
 obj-$(CONFIG_IRQ_POLL) += irq_poll.o
@@ -693,7 +723,8 @@ obj-$(CONFIG_INTERVAL_TREE_TEST) += interval_tree_test.o
 
 obj-$(CONFIG_PERCPU_TEST) += percpu_test.o
 
-obj-$(CONFIG_ASN1) += asn1_decoder.o
+obj-$(CONFIG_ASN1) += $(if $(CONFIG_RUST_ASN1),asn1_decoder_rust.o asn1_decoder_helpers.o,asn1_decoder.o)
+$(obj)/asn1_decoder_rust.o $(obj)/asn1_decoder_helpers.o: private __modname := asn1_decoder
 obj-$(CONFIG_ASN1_ENCODER) += asn1_encoder.o
 
 obj-$(CONFIG_FONT_SUPPORT) += fonts/
@@ -701,9 +732,10 @@ obj-$(CONFIG_FONT_SUPPORT) += fonts/
 #
 # Build a fast OID lookip registry from include/linux/oid_registry.h
 #
-obj-$(CONFIG_OID_REGISTRY) += oid_registry.o
+obj-$(CONFIG_OID_REGISTRY) += $(if $(CONFIG_RUST_OID_REGISTRY),oid_registry_rust.o oid_registry_helpers.o,oid_registry.o)
+$(obj)/oid_registry_rust.o $(obj)/oid_registry_helpers.o: private __modname := oid_registry
 
-$(obj)/oid_registry.o: $(obj)/oid_registry_data.c
+$(obj)/oid_registry.o $(obj)/oid_registry_helpers.o: $(obj)/oid_registry_data.c
 
 $(obj)/oid_registry_data.c: $(srctree)/include/linux/oid_registry.h \
 			    $(src)/build_OID_registry
@@ -714,7 +746,8 @@ quiet_cmd_build_OID_registry = GEN     $@
 
 clean-files	+= oid_registry_data.c
 
-obj-$(CONFIG_UCS2_STRING) += ucs2_string.o
+obj-$(CONFIG_UCS2_STRING) += $(if $(CONFIG_RUST_UCS2_STRING),ucs2_string_rust.o,ucs2_string.o)
+$(obj)/ucs2_string_rust.o: private __modname := ucs2_string
 obj-$(CONFIG_UBSAN) += ubsan.o
 
 UBSAN_SANITIZE_ubsan.o := n
@@ -723,11 +756,11 @@ KCSAN_SANITIZE_ubsan.o := n
 KMSAN_SANITIZE_ubsan.o := n
 CFLAGS_ubsan.o := -fno-stack-protector $(DISABLE_KSTACK_ERASE)
 
-obj-$(CONFIG_SBITMAP) += sbitmap.o
+obj-$(CONFIG_SBITMAP) += $(if $(CONFIG_RUST_SBITMAP),sbitmap_rust.o sbitmap_helpers.o,sbitmap.o)
 
 obj-$(CONFIG_PARMAN) += parman.o
 
-obj-y += group_cpus.o
+obj-y += $(if $(CONFIG_RUST_GROUP_CPUS),group_cpus_rust.o group_cpus_helpers.o,group_cpus.o)
 
 # GCC library routines
 obj-$(CONFIG_GENERIC_LIB_ASHLDI3) += ashldi3.o
@@ -743,7 +776,7 @@ obj-$(CONFIG_PLDMFW) += pldmfw/
 
 obj-$(CONFIG_GENERIC_LIB_DEVMEM_IS_ALLOWED) += devmem_is_allowed.o
 
-obj-$(CONFIG_FIRMWARE_TABLE) += fw_table.o
+obj-$(CONFIG_FIRMWARE_TABLE) += $(if $(CONFIG_RUST_FW_TABLE),fw_table_rust.o fw_table_helpers.o,fw_table.o)
 
 CONTEXT_ANALYSIS_test_context-analysis.o := y
 obj-$(CONFIG_CONTEXT_ANALYSIS_TEST) += test_context-analysis.o

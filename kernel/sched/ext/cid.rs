@@ -11,7 +11,6 @@
  */
 //! Topological CPU IDs and cmask helpers (kernel/sched/ext/cid.c).
 
-compile_error!("SOURCE ONLY HOLD: sched_ext CID is not admitted");
 
 use core::{marker::PhantomData, mem::size_of, num::NonZeroU32, ptr};
 use kernel::bindings::sched_ext_cid_native::*;

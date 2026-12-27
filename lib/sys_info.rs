@@ -1,132 +1,191 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-use core::ffi::{c_char, c_int, c_ulong, c_void};
+use core::ffi::{c_char, c_int, c_ulong, c_void, CStr};
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-// Kernel headers and symbols supplied by other translation units.
+const ENOMEM: c_int = 12;
+
 extern "C" {
-    static SYS_INFO_TASKS: c_ulong;
-    static SYS_INFO_MEM: c_ulong;
-    static SYS_INFO_TIMERS: c_ulong;
-    static SYS_INFO_LOCKS: c_ulong;
-    static SYS_INFO_FTRACE: c_ulong;
-    static SYS_INFO_PANIC_CONSOLE_REPLAY: c_ulong;
-    static SYS_INFO_ALL_BT: c_ulong;
-    static SYS_INFO_BLOCKED_TASKS: c_ulong;
+    fn strsep(s: *mut *mut c_char, delimiters: *const c_char) -> *mut c_char;
 
-    fn match_string(arr: *const *const c_char, n: usize, s: *const c_char) -> c_int;
-    fn __set_bit(nr: c_int, addr: *mut c_ulong);
-    fn strsep(stringp: *mut *mut c_char, delim: *const c_char) -> *mut c_char;
-    fn strlen(s: *const c_char) -> usize;
-    fn scnprintf(buf: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
-    fn proc_dostring(
-        table: *const ctl_table,
+    // The reports, in sys_info_helpers.c.
+    fn lupos_sys_info_tasks();
+    fn lupos_sys_info_mem();
+    fn lupos_sys_info_timers();
+    fn lupos_sys_info_locks();
+    fn lupos_sys_info_ftrace();
+    fn lupos_sys_info_all_bt();
+    fn lupos_sys_info_blocked_tasks();
+}
+
+/// The name of each SYS_INFO_* bit and its report. SYS_INFO_PANIC_CONSOLE_REPLAY is
+/// only for panic().
+static REPORTS: [(&CStr, Option<unsafe extern "C" fn()>); 8] = [
+    (c"tasks", Some(lupos_sys_info_tasks)),
+    (c"mem", Some(lupos_sys_info_mem)),
+    (c"timers", Some(lupos_sys_info_timers)),
+    (c"locks", Some(lupos_sys_info_locks)),
+    (c"ftrace", Some(lupos_sys_info_ftrace)),
+    (c"", None),
+    (c"all_bt", Some(lupos_sys_info_all_bt)),
+    (c"blocked_tasks", Some(lupos_sys_info_blocked_tasks)),
+];
+
+/// Default kernel sys_info mask.
+/// If a kernel module calls sys_info() with "parameter == 0", then
+/// this mask will be used.
+#[no_mangle]
+pub static lupos_kernel_si_mask: AtomicU64 = AtomicU64::new(0);
+
+/// Expecting string like "xxx_sys_info=tasks,mem,timers,locks,ftrace,..."
+///
+/// # Safety
+/// `str` is null or a string that may be changed.
+#[no_mangle]
+pub unsafe extern "C" fn sys_info_parse_param(mut str: *mut c_char) -> c_ulong {
+    let mut si_bits = 0;
+
+    loop {
+        // SAFETY: Guaranteed by the caller; the name ends at the comma.
+        let name = unsafe {
+            let name = strsep(&mut str, c",".as_ptr());
+            if name.is_null() || *name == 0 {
+                return si_bits;
+            }
+            CStr::from_ptr(name)
+        };
+        if let Some(i) = REPORTS.iter().position(|report| report.0 == name) {
+            si_bits |= 1 << i;
+        }
+    }
+}
+
+#[cfg(CONFIG_SYSCTL)]
+pub use sysctl::*;
+
+#[cfg(CONFIG_SYSCTL)]
+mod sysctl {
+    use super::*;
+
+    /// `struct ctl_table`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Table {
+        procname: *const c_char,
+        data: *mut c_void,
+        maxlen: c_int,
+        mode: u16,
+        proc_handler: *const c_void,
+        poll: *mut c_void,
+        extra1: *mut c_void,
+        extra2: *mut c_void,
+    }
+
+    extern "C" {
+        fn kfree(p: *const c_void);
+        fn proc_dostring(
+            table: *const Table,
+            write: c_int,
+            buffer: *mut c_void,
+            lenp: *mut usize,
+            ppos: *mut i64,
+        ) -> c_int;
+        fn lupos_sys_info_alloc(size: usize) -> *mut c_void;
+    }
+
+    /// Room for all names, each with a comma or the final zero.
+    const MAXLEN: usize = {
+        let mut len = 0;
+        let mut i = 0;
+
+        while i < REPORTS_LEN.len() {
+            len += REPORTS_LEN[i] + 1;
+            i += 1;
+        }
+        len
+    };
+    /// The lengths of the names in `REPORTS`.
+    const REPORTS_LEN: [usize; 8] = [5, 3, 6, 5, 6, 0, 6, 13];
+
+    /// Write the names of the bits in `si_bits`.
+    fn format(si_bits: c_ulong, names: &mut [u8]) {
+        let mut len = 0;
+
+        for (i, (name, _)) in REPORTS.iter().enumerate() {
+            let name = name.to_bytes();
+
+            if si_bits & 1 << i == 0 || name.is_empty() {
+                continue;
+            }
+            if len != 0 {
+                names[len] = b',';
+                len += 1;
+            }
+            names[len..len + name.len()].copy_from_slice(name);
+            len += name.len();
+        }
+    }
+
+    /// # Safety
+    /// `ro_table->data` is an `unsigned long`, and the other arguments are those of
+    /// a sysctl handler.
+    #[no_mangle]
+    pub unsafe extern "C" fn sysctl_sys_info_handler(
+        ro_table: *const Table,
         write: c_int,
         buffer: *mut c_void,
         lenp: *mut usize,
         ppos: *mut i64,
-    ) -> c_int;
-    fn show_state();
-    fn show_mem();
-    fn sysrq_timer_list_show();
-    fn debug_show_all_locks();
-    fn ftrace_dump(flags: c_int);
-    fn trigger_all_cpu_backtrace();
-    fn show_state_filter(state: c_ulong);
-    fn register_sysctl_init(name: *const c_char, table: *const ctl_table);
-}
+    ) -> c_int {
+        // SAFETY: Guaranteed by the caller. The new buffer is zeroed and has `MAXLEN`
+        // bytes, and proc_dostring() ends the string in it. The access to the global
+        // value is not synchronized.
+        unsafe {
+            let names = lupos_sys_info_alloc(MAXLEN);
+            if names.is_null() {
+                return -ENOMEM;
+            }
 
-#[repr(C)]
-pub struct ctl_table {
-    pub procname: *const c_char,
-    pub data: *mut c_void,
-    pub maxlen: usize,
-    pub mode: u16,
-    pub proc_handler: Option<unsafe extern "C" fn(*const ctl_table, c_int, *mut c_void, *mut usize, *mut i64) -> c_int>,
-}
+            let table = Table {
+                data: names,
+                maxlen: MAXLEN as c_int,
+                ..*ro_table
+            };
+            let si_bits_global = &*(*ro_table).data.cast::<AtomicU64>();
 
-static SI_NAMES: [*const c_char; 8] = [
-    b"tasks\0".as_ptr() as *const c_char,
-    b"mem\0".as_ptr() as *const c_char,
-    b"timers\0".as_ptr() as *const c_char,
-    b"locks\0".as_ptr() as *const c_char,
-    b"ftrace\0".as_ptr() as *const c_char,
-    b"\0".as_ptr() as *const c_char,
-    b"all_bt\0".as_ptr() as *const c_char,
-    b"blocked_tasks\0".as_ptr() as *const c_char,
-];
+            let ret;
+            if write != 0 {
+                ret = proc_dostring(&table, 1, buffer, lenp, ppos);
+                if ret == 0 {
+                    let si_bits = sys_info_parse_param(names.cast());
+                    si_bits_global.store(si_bits as u64, Relaxed);
+                }
+            } else {
+                let si_bits = si_bits_global.load(Relaxed) as c_ulong;
+                format(
+                    si_bits,
+                    core::slice::from_raw_parts_mut(names.cast(), MAXLEN),
+                );
+                ret = proc_dostring(&table, 0, buffer, lenp, ppos);
+            }
 
-/* Default kernel sys_info mask. */
-static mut KERNEL_SI_MASK: c_ulong = 0;
-
-/* Expecting string like "xxx_sys_info=tasks,mem,timers,locks,ftrace,..." */
-#[no_mangle]
-pub unsafe extern "C" fn sys_info_parse_param(mut str_: *mut c_char) -> c_ulong {
-    let mut si_bits: c_ulong = 0;
-    let mut s = str_;
-    let comma = b",\0".as_ptr() as *const c_char;
-    loop {
-        let name = strsep(&mut s, comma);
-        if name.is_null() || *name == 0 {
-            break;
-        }
-        let i = match_string(SI_NAMES.as_ptr(), SI_NAMES.len(), name);
-        if i >= 0 {
-            __set_bit(i, &mut si_bits);
+            kfree(names);
+            ret
         }
     }
-    si_bits
 }
 
-#[cfg(CONFIG_SYSCTL)]
-unsafe extern "C" fn sys_info_write_handler(table: *const ctl_table, buffer: *mut c_void, lenp: *mut usize, ppos: *mut i64, si_bits_global: *mut c_ulong) -> c_int {
-    let ret = proc_dostring(table, 1, buffer, lenp, ppos);
-    if ret != 0 { return ret; }
-    let si_bits = sys_info_parse_param((*table).data as *mut c_char);
-    core::ptr::write_volatile(si_bits_global, si_bits);
-    0
-}
+/// Print the reports in `si_mask`, or in the default mask if that is 0.
+#[no_mangle]
+pub extern "C" fn sys_info(mut si_mask: c_ulong) {
+    if si_mask == 0 {
+        si_mask = lupos_kernel_si_mask.load(Relaxed) as c_ulong;
+    }
 
-#[cfg(CONFIG_SYSCTL)]
-unsafe extern "C" fn sys_info_read_handler(table: *const ctl_table, buffer: *mut c_void, lenp: *mut usize, ppos: *mut i64, si_bits_global: *mut c_ulong) -> c_int {
-    let si_bits = core::ptr::read_volatile(si_bits_global);
-    let mut len = 0usize;
-    let mut delim = b"\0".as_ptr() as *const c_char;
-    for i in 0..SI_NAMES.len() {
-        if (si_bits & (1 << i)) != 0 && *SI_NAMES[i] != 0 {
-            let fmt = b"%s%s\0".as_ptr() as *const c_char;
-            len += scnprintf(((*table).data as *mut c_char).add(len), (*table).maxlen - len, fmt, delim, SI_NAMES[i]) as usize;
-            delim = b",\0".as_ptr() as *const c_char;
+    for (i, (_, report)) in REPORTS.iter().enumerate() {
+        if let Some(report) = report.filter(|_| si_mask & 1 << i != 0) {
+            // SAFETY: The reports have no conditions.
+            unsafe { report() };
         }
     }
-    proc_dostring(table, 0, buffer, lenp, ppos)
 }
-
-#[cfg(CONFIG_SYSCTL)]
-#[no_mangle]
-pub unsafe extern "C" fn sysctl_sys_info_handler(ro_table: *const ctl_table, write: c_int, buffer: *mut c_void, lenp: *mut usize, ppos: *mut i64) -> c_int {
-    let mut maxlen = 0usize;
-    for name in SI_NAMES { maxlen += strlen(name) + 1; }
-    let mut names = vec![0u8; maxlen];
-    let mut table = core::ptr::read(ro_table);
-    table.data = names.as_mut_ptr() as *mut c_void;
-    table.maxlen = maxlen;
-    if write != 0 { sys_info_write_handler(&table, buffer, lenp, ppos, (*ro_table).data as *mut c_ulong) }
-    else { sys_info_read_handler(&table, buffer, lenp, ppos, (*ro_table).data as *mut c_ulong) }
-}
-
-unsafe fn __sys_info(si_mask: c_ulong) {
-    if si_mask & SYS_INFO_TASKS != 0 { show_state(); }
-    if si_mask & SYS_INFO_MEM != 0 { show_mem(); }
-    if si_mask & SYS_INFO_TIMERS != 0 { sysrq_timer_list_show(); }
-    if si_mask & SYS_INFO_LOCKS != 0 { debug_show_all_locks(); }
-    if si_mask & SYS_INFO_FTRACE != 0 { ftrace_dump(0); }
-    if si_mask & SYS_INFO_ALL_BT != 0 { trigger_all_cpu_backtrace(); }
-    if si_mask & SYS_INFO_BLOCKED_TASKS != 0 { show_state_filter(2); }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn sys_info(si_mask: c_ulong) {
-    __sys_info(if si_mask != 0 { si_mask } else { KERNEL_SI_MASK });
-}
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

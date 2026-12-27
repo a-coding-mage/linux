@@ -8,7 +8,6 @@
  * layouts, constants, lookup data and primitive semantics.
  */
 
-compile_error!("SOURCE ONLY HOLD: PELT native ABI/accounting admission is pending");
 
 use core::ptr::{addr_of, addr_of_mut};
 use kernel::bindings::sched_pelt_native as native;

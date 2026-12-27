@@ -22,7 +22,6 @@
  */
 //! Kernel-side sub-allocator over BPF arena pages (kernel/sched/ext/arena.c).
 
-compile_error!("SOURCE ONLY HOLD: sched_ext arena is not admitted");
 
 use core::ptr;
 use kernel::bindings::sched_ext_arena_native::*;

@@ -25,11 +25,19 @@
 use core::cmp::min;
 use core::ffi::VaList;
 use core::ptr::{addr_of, copy_nonoverlapping, null_mut};
+#[cfg(CONFIG_PRINTK)]
+use kernel::bindings::_printk;
 use kernel::bindings::{
-    _printk, copy_to_user, d_path, hex_dump_to_buffer, path, seq_file, seq_mangle_path, seq_write,
+    copy_to_user, d_path, hex_dump_to_buffer, path, seq_file, seq_mangle_path, seq_write,
     strchr, strlen, EBUSY, EFAULT,
 };
 use kernel::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+
+// linux/printk.h's stub for !CONFIG_PRINTK.
+#[cfg(not(CONFIG_PRINTK))]
+unsafe extern "C" fn _printk(_fmt: *const c_char, _args: ...) -> c_int {
+    0
+}
 
 /// `struct seq_buf` from linux/seq_buf.h, which the generated bindings only
 /// see as an opaque declaration; lib/seq_buf_helpers.c asserts the layout.

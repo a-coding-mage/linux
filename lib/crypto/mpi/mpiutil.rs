@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* mpiutil.ac  -  Utility functions for MPI
  * Copyright (C) 1998, 1999 Free Software Foundation, Inc.
  *
@@ -18,142 +19,149 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA
  */
 
-/* Dependencies are supplied by mpi-internal and the kernel environment. */
+use super::internal::*;
+use core::ffi::{c_int, c_uint};
+use core::mem::size_of;
+use core::ptr::null_mut;
 
-/*
- * Note: It was a bad idea to use the number of limbs to allocate
- *       because on a alpha the limbs are large but we normally need
- *       integers of n bits - So we should change this to bits (or bytes).
- *
- *       But mpi_alloc is used in a lot of places :-)
- */
+/// Allocate a number with room for `nlimbs` limbs; its value is 0.
 #[no_mangle]
-pub unsafe extern "C" fn mpi_alloc(nlimbs: ::core::ffi::c_uint) -> MPI {
-    let mut a: MPI;
-
-    a = kmalloc_obj::<mpi_t>();
-    if a.is_null() {
-        return a;
-    }
-
-    if nlimbs != 0 {
-        (*a).d = mpi_alloc_limb_space(nlimbs);
-        if (*a).d.is_null() {
-            kfree(a as *mut ::core::ffi::c_void);
-            return core::ptr::null_mut();
+pub extern "C" fn mpi_alloc(nlimbs: c_uint) -> Mpi {
+    // SAFETY: The allocation has the size of the structure and is initialised
+    // completely before use.
+    unsafe {
+        let a = lupos_mpi_kmalloc(size_of::<GcryMpi>()).cast::<GcryMpi>();
+        if a.is_null() {
+            return a;
         }
-    } else {
-        (*a).d = core::ptr::null_mut();
-    }
 
-    (*a).alloced = nlimbs;
-    (*a).nlimbs = 0;
-    (*a).sign = 0;
-    (*a).flags = 0;
-    (*a).nbits = 0;
-    a
+        let mut d = null_mut();
+        if nlimbs != 0 {
+            d = mpi_alloc_limb_space(nlimbs);
+            if d.is_null() {
+                lupos_mpi_kfree(a.cast());
+                return null_mut();
+            }
+        }
+
+        a.write(GcryMpi {
+            alloced: nlimbs as c_int,
+            nlimbs: 0,
+            nbits: 0,
+            sign: 0,
+            flags: 0,
+            d,
+        });
+        a
+    }
 }
 
-pub unsafe extern "C" fn mpi_alloc_limb_space(nlimbs: ::core::ffi::c_uint) -> mpi_ptr_t {
-    let len: usize = (nlimbs as usize).wrapping_mul(::core::mem::size_of::<mpi_limb_t>());
+/// Allocate `nlimbs` limbs without clearing them; `NULL` for no limbs.
+#[no_mangle]
+pub extern "C" fn mpi_alloc_limb_space(nlimbs: c_uint) -> LimbPtr {
+    let len = nlimbs as usize * size_of::<Limb>();
 
     if len == 0 {
-        return core::ptr::null_mut();
+        return null_mut();
     }
-
-    kmalloc(len, GFP_KERNEL)
+    // SAFETY: Allocation has no preconditions here.
+    unsafe { lupos_mpi_kmalloc(len).cast() }
 }
 
-pub unsafe extern "C" fn mpi_free_limb_space(a: mpi_ptr_t) {
-    if a.is_null() {
-        return;
+/// Clear and free limbs.
+///
+/// # Safety
+/// `a` is null or was allocated by this library.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_free_limb_space(a: LimbPtr) {
+    if !a.is_null() {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { lupos_mpi_kfree_sensitive(a.cast()) };
     }
-
-    kfree_sensitive(a);
 }
 
-pub unsafe extern "C" fn mpi_assign_limb_space(a: MPI, ap: mpi_ptr_t, nlimbs: ::core::ffi::c_uint) {
-    mpi_free_limb_space((*a).d);
-    (*a).d = ap;
-    (*a).alloced = nlimbs;
+/// Replace the limbs of `a`.
+///
+/// # Safety
+/// `a` is valid and takes ownership of `ap`, which has `nlimbs` limbs.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_assign_limb_space(a: Mpi, ap: LimbPtr, nlimbs: c_uint) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        mpi_free_limb_space((*a).d);
+        (*a).d = ap;
+        (*a).alloced = nlimbs as c_int;
+    }
 }
 
-/*
- * Resize the array of A to NLIMBS. the additional space is cleared
- * (set to 0) [done by m_realloc()]
- */
-pub unsafe extern "C" fn mpi_resize(a: MPI, nlimbs: ::core::ffi::c_uint) -> ::core::ffi::c_int {
-    let mut p: *mut ::core::ffi::c_void;
+/// Resize the array of A to NLIMBS. The additional space is cleared.
+///
+/// # Safety
+/// `a` is a valid number.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_resize(a: Mpi, nlimbs: c_uint) -> c_int {
+    // SAFETY: `a` is valid and `d`, if set, has `alloced` limbs.
+    unsafe {
+        if nlimbs <= (*a).alloced as c_uint {
+            return 0;
+        }
 
-    if nlimbs <= (*a).alloced {
-        return 0; /* no need to do it */
-    }
-
-    if !(*a).d.is_null() {
-        p = kzalloc_objs::<mpi_limb_t>(nlimbs);
+        let p = lupos_mpi_kcalloc(nlimbs as usize, size_of::<Limb>()).cast::<Limb>();
         if p.is_null() {
-            return -12; /* -ENOMEM */
+            return -ENOMEM;
         }
-        core::ptr::copy_nonoverlapping(
-            (*a).d as *const mpi_limb_t,
-            p as *mut mpi_limb_t,
-            ((*a).alloced as usize).wrapping_mul(core::mem::size_of::<mpi_limb_t>()) / core::mem::size_of::<mpi_limb_t>(),
-        );
-        kfree_sensitive((*a).d);
-        (*a).d = p as mpi_ptr_t;
-    } else {
-        (*a).d = kzalloc_objs::<mpi_limb_t>(nlimbs) as mpi_ptr_t;
-        if (*a).d.is_null() {
-            return -12; /* -ENOMEM */
+        if !(*a).d.is_null() {
+            core::ptr::copy_nonoverlapping((*a).d, p, (*a).alloced as usize);
+            lupos_mpi_kfree_sensitive((*a).d.cast());
         }
+        (*a).d = p;
+        (*a).alloced = nlimbs as c_int;
     }
-    (*a).alloced = nlimbs;
     0
 }
 
-pub unsafe extern "C" fn mpi_free(a: MPI) {
+/// Free a number.
+///
+/// # Safety
+/// `a` is null or a valid number, which is not used again.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_free(a: Mpi) {
     if a.is_null() {
         return;
     }
 
-    if (*a).flags & 4 != 0 {
-        kfree_sensitive((*a).d);
-    } else {
-        mpi_free_limb_space((*a).d);
+    // SAFETY: Guaranteed by the caller. Flag 4 only marks limbs that did not
+    // come from mpi_alloc_limb_space(); both kinds are cleared and freed alike.
+    unsafe {
+        lupos_mpi_kfree_sensitive((*a).d.cast());
+        if (*a).flags & !7 != 0 {
+            lupos_mpi_invalid_flag();
+        }
+        lupos_mpi_kfree(a.cast());
     }
-
-    if (*a).flags & !7 != 0 {
-        pr_info("invalid flag value in mpi\n");
-    }
-    kfree(a as *mut ::core::ffi::c_void);
 }
 
-/*
- * Note: This copy function should not interpret the MPI
- *       but copy it transparently.
- */
-pub unsafe extern "C" fn mpi_copy(a: MPI) -> MPI {
-    let mut b: MPI;
+/// Copy a number transparently, without interpreting it.
+///
+/// # Safety
+/// `a` is null or a valid number.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_copy(a: Mpi) -> Mpi {
+    if a.is_null() {
+        return null_mut();
+    }
 
-    if !a.is_null() {
-        b = mpi_alloc((*a).nlimbs);
+    // SAFETY: `a` is valid and `b` gets room for all its limbs.
+    unsafe {
+        let b = mpi_alloc((*a).nlimbs as c_uint);
         if b.is_null() {
-            return core::ptr::null_mut();
+            return null_mut();
         }
         (*b).nlimbs = (*a).nlimbs;
         (*b).sign = (*a).sign;
-        (*b).flags = (*a).flags;
-        (*b).flags &= !(16 | 32); /* Reset the immutable and constant flags. */
-        for i in 0..(*b).nlimbs as usize {
-            (*b).d.add(i).write((*a).d.add(i).read());
-        }
-    } else {
-        b = core::ptr::null_mut();
+        // Reset the immutable and constant flags.
+        (*b).flags = (*a).flags & !(16 | 32);
+        mpn_copy((*b).d, (*a).d, (*b).nlimbs);
+        b
     }
-    b
 }
-
-/* MODULE_DESCRIPTION("Multiprecision maths library"); */
-/* MODULE_LICENSE("GPL"); */
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

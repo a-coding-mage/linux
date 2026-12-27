@@ -1,163 +1,256 @@
 // SPDX-License-Identifier: GPL-2.0
-// Dependencies supplied by the surrounding kernel translation are intentionally external.
 
-#[repr(C)]
-pub struct optimistic_spin_node {
-    pub next: *mut optimistic_spin_node,
-    pub prev: *mut optimistic_spin_node,
-    pub locked: i32, // 1 if lock acquired
-    pub cpu: i32, // encoded CPU # + 1 value
-}
+use core::ffi::{c_int, c_uint};
+use core::hint::spin_loop;
+use core::mem::size_of;
+use core::ptr::null_mut;
+use core::sync::atomic::Ordering::{Acquire, Relaxed, Release, SeqCst};
+use core::sync::atomic::{fence, AtomicI32, AtomicPtr};
 
-#[repr(C)]
-pub struct optimistic_spin_queue {
-    pub tail: atomic_t,
-}
+use crate::layout::optimistic_spin_queue;
+use crate::percpu::{per_cpu_ptr, raw_cpu_id};
 
+/// `OSQ_UNLOCKED_VAL`.
+const UNLOCKED: c_int = 0;
+
+/// `struct optimistic_spin_node`, as in osq_lock_helpers.c.
+///
+/// An MCS like lock especially tailored for optimistic spinning for sleeping
+/// lock implementations (mutex, rwsem, etc).
 #[repr(C)]
-pub struct atomic_t {
-    pub counter: i32,
+pub(crate) struct Node {
+    next: AtomicPtr<Node>,
+    prev: AtomicPtr<Node>,
+    /// 1 if lock acquired.
+    locked: AtomicI32,
+    /// encoded CPU # + 1 value
+    cpu: AtomicI32,
 }
 
 extern "C" {
-    static mut osq_node: optimistic_spin_node;
-    fn smp_processor_id() -> i32;
-    fn atomic_read(v: *const atomic_t) -> i32;
-    fn atomic_cmpxchg_acquire(v: *mut atomic_t, old: i32, new: i32) -> i32;
-    fn atomic_xchg(v: *mut atomic_t, new: i32) -> i32;
-    fn atomic_try_cmpxchg_release(v: *mut atomic_t, old: *mut i32, new: i32) -> bool;
-    fn cpu_relax();
-    fn need_resched() -> bool;
-    fn vcpu_is_preempted(cpu: i32) -> bool;
-    fn smp_wmb();
-    fn smp_load_acquire(v: *const i32) -> i32;
-    fn cmpxchg<T>(ptr: *mut T, old: T, new: T) -> T;
-    fn xchg<T>(ptr: *mut T, new: T) -> T;
-    fn smp_cond_load_relaxed(v: *const i32, condition: bool) -> bool;
+    /// Using a single mcs node per CPU is safe because sleeping locks should not be
+    /// called from interrupt context and we have preemption disabled while
+    /// spinning.
+    static mut lupos_osq_node: Node;
+
+    /// `need_resched() || vcpu_is_preempted(cpu)`, in osq_lock_helpers.c.
+    fn lupos_osq_stop_waiting(cpu: c_int) -> bool;
 }
 
-// We use the value 0 to represent "no CPU", thus the encoded value
-// will be the CPU number incremented by 1.
-#[inline]
-unsafe fn encode_cpu(cpu_nr: i32) -> i32 {
-    cpu_nr.wrapping_add(1)
+/// We use the value 0 to represent "no CPU", thus the encoded value
+/// will be the CPU number incremented by 1.
+#[inline(always)]
+fn encoded_cpu() -> c_int {
+    raw_cpu_id() as c_int + 1
 }
 
-#[inline]
-unsafe fn node_cpu(node: *mut optimistic_spin_node) -> i32 {
-    (*node).cpu.wrapping_sub(1)
+/// `decode_cpu()`.
+///
+/// # Safety
+/// `encoded` is from `encoded_cpu()`.
+#[inline(always)]
+unsafe fn decode_cpu(encoded: c_int) -> &'static Node {
+    // SAFETY: Guaranteed by the caller. The nodes exist for ever, and all fields are atomic.
+    unsafe { &*per_cpu_ptr(&raw mut lupos_osq_node, (encoded - 1) as c_uint) }
 }
 
-#[inline]
-unsafe fn decode_cpu(encoded_cpu_val: i32) -> *mut optimistic_spin_node {
-    let cpu_nr = encoded_cpu_val.wrapping_sub(1);
-    // Equivalent to per_cpu_ptr(&osq_node, cpu_nr).
-    per_cpu_ptr(&raw mut osq_node, cpu_nr)
+/// The tail of a queue.
+///
+/// # Safety
+/// `lock` is valid.
+#[inline(always)]
+unsafe fn tail<'a>(lock: *mut optimistic_spin_queue) -> &'a AtomicI32 {
+    const { assert!(size_of::<optimistic_spin_queue>() == 4) };
+    // SAFETY: Guaranteed by the caller. The structure is one `atomic_t`.
+    unsafe { AtomicI32::from_ptr(lock.cast()) }
 }
 
-extern "C" {
-    fn per_cpu_ptr(node: *mut optimistic_spin_node, cpu: i32) -> *mut optimistic_spin_node;
-}
-
-#[inline]
-unsafe fn osq_wait_next(
-    lock: *mut optimistic_spin_queue,
-    node: *mut optimistic_spin_node,
-    old_cpu: i32,
-) -> *mut optimistic_spin_node {
-    let curr = encode_cpu(smp_processor_id());
+/// `osq_wait_next()`.
+///
+/// Get a stable `node.next` pointer, either for unlock() or unqueue() purposes.
+/// Can return null in case we were the last queued and we updated the tail instead.
+///
+/// If `osq_lock()` is being cancelled there must be a previous node
+/// and `old_cpu` is its CPU #.
+/// For `osq_unlock()` there is never a previous node and `old_cpu` is
+/// set to `UNLOCKED`.
+#[inline(always)]
+fn wait_next(tail: &AtomicI32, node: &Node, old_cpu: c_int) -> *mut Node {
+    let curr = encoded_cpu();
 
     loop {
-        if atomic_read(&(*lock).tail) == curr
-            && atomic_cmpxchg_acquire(&mut (*lock).tail, curr, old_cpu) == curr
+        if tail.load(Relaxed) == curr
+            && tail
+                .compare_exchange(curr, old_cpu, Acquire, Relaxed)
+                .is_ok()
         {
-            return core::ptr::null_mut();
+            // We were the last queued, we moved the tail back. The previous node
+            // will now observe it and will complete its unlock()/unqueue().
+            return null_mut();
         }
 
-        if !(*node).next.is_null() {
-            let next = xchg(&mut (*node).next, core::ptr::null_mut());
+        // We must swap the next pointer, because if we were to
+        // leave it in, a concurrent unlock()/unqueue() from
+        // the next node might complete Step-A and think its previous node is
+        // still valid.
+        //
+        // If the concurrent unlock()/unqueue() wins the race, we'll
+        // wait for either the tail to point to us, through its Step-B, or
+        // wait for a new next pointer from its Step-C.
+        if !node.next.load(Relaxed).is_null() {
+            let next = node.next.swap(null_mut(), SeqCst);
             if !next.is_null() {
                 return next;
             }
         }
 
-        cpu_relax();
+        spin_loop();
     }
 }
 
-pub unsafe fn osq_lock(lock: *mut optimistic_spin_queue) -> bool {
-    let node = per_cpu_ptr(&raw mut osq_node, smp_processor_id());
-    let mut prev: *mut optimistic_spin_node;
-    let mut next: *mut optimistic_spin_node;
-    let curr = encode_cpu(smp_processor_id());
-    let old;
+/// Wait for the lock in a queue; false if the task should do something else.
+///
+/// # Safety
+/// `lock` is valid and preemption is disabled.
+#[no_mangle]
+pub unsafe extern "C" fn osq_lock(lock: *mut optimistic_spin_queue) -> bool {
+    let curr = encoded_cpu();
+    // SAFETY: Guaranteed by the caller.
+    let (tail, node) = unsafe { (tail(lock), decode_cpu(curr)) };
+    let this = (&raw const *node).cast_mut();
 
-    (*node).locked = 0;
-    (*node).next = core::ptr::null_mut();
-    (*node).cpu = curr;
+    node.locked.store(0, Relaxed);
+    node.next.store(null_mut(), Relaxed);
+    node.cpu.store(curr, Relaxed);
 
-    old = atomic_xchg(&mut (*lock).tail, curr);
-    if old == OSQ_UNLOCKED_VAL {
+    // We need both ACQUIRE (pairs with corresponding RELEASE in
+    // unlock() uncontended, or fastpath) and RELEASE (to publish
+    // the node fields we just initialised) semantics when updating
+    // the lock tail.
+    let old = tail.swap(curr, SeqCst);
+    if old == UNLOCKED {
         return true;
     }
 
-    prev = decode_cpu(old);
-    (*node).prev = prev;
-    smp_wmb();
-    (*prev).next = node;
+    // SAFETY: The tail is an encoded CPU.
+    let mut prev = unsafe { decode_cpu(old) };
+    node.prev.store((&raw const *prev).cast_mut(), Relaxed);
 
-    if smp_cond_load_relaxed(&(*node).locked, (*node).locked != 0
-        || need_resched() || vcpu_is_preempted(node_cpu((*node).prev)))
-    {
-        return true;
-    }
+    // osq_lock()                   unqueue
+    //
+    // node->prev = prev            osq_wait_next()
+    // WMB                          MB
+    // prev->next = node            next->prev = prev // unqueue-C
+    //
+    // Here 'node->prev' and 'next->prev' are the same variable and we need
+    // to ensure these stores happen in-order to avoid corrupting the list.
+    fence(Release);
 
+    prev.next.store(this, Relaxed);
+
+    // Normally the previous node is untouchable after the above store; because at that
+    // moment unlock can proceed and wipe the node element from stack.
+    //
+    // However, since our nodes are static per-cpu storage, we're
+    // guaranteed their existence -- this allows us to apply
+    // cmpxchg in an attempt to undo our queueing.
+
+    // Wait to acquire the lock or cancellation. vcpu_is_preempted() relies on
+    // polling, be careful.
     loop {
-        if (*prev).next == node && cmpxchg(&mut (*prev).next, node, core::ptr::null_mut()) == node {
+        if node.locked.load(Relaxed) != 0 {
+            return true;
+        }
+        // SAFETY: The previous node is always one of the nodes.
+        unsafe {
+            let cpu = (*node.prev.load(Relaxed)).cpu.load(Relaxed) - 1;
+            if lupos_osq_stop_waiting(cpu) {
+                break;
+            }
+        }
+        spin_loop();
+    }
+
+    // unqueue
+    //
+    // Step - A  -- stabilize the previous node
+    //
+    // Undo our assignment of its next pointer; this will make its
+    // unlock()/unqueue() wait for a next pointer since the tail points to us
+    // (or later).
+    loop {
+        if prev.next.load(Relaxed) == this
+            && prev
+                .next
+                .compare_exchange(this, null_mut(), SeqCst, Relaxed)
+                .is_ok()
+        {
             break;
         }
 
-        if smp_load_acquire(&(*node).locked) != 0 {
+        // We can only fail the exchange racing against an unlock(),
+        // in which case we should observe `locked` becoming
+        // true.
+        if node.locked.load(Acquire) != 0 {
             return true;
         }
 
-        cpu_relax();
-        prev = (*node).prev;
+        spin_loop();
+
+        // Or we race against a concurrent unqueue()'s step-B, in which
+        // case its step-C will write us a new previous pointer.
+        // SAFETY: The previous node is always one of the nodes.
+        prev = unsafe { &*node.prev.load(Relaxed) };
     }
 
-    next = osq_wait_next(lock, node, (*prev).cpu);
+    // Step - B -- stabilize the next node
+    //
+    // Similar to unlock(), wait for the next pointer or move the tail from this node
+    // back to the previous one.
+    let next = wait_next(tail, node, prev.cpu.load(Relaxed));
     if next.is_null() {
         return false;
     }
 
-    (*next).prev = prev;
-    (*prev).next = next;
+    // Step - C -- unlink
+    //
+    // The previous node is stable because its still waiting for a new next
+    // pointer, the next one is stable because our next pointer is null and
+    // it will wait in Step-A.
+    // SAFETY: The pointer is to one of the nodes.
+    unsafe { &(*next).prev }.store((&raw const *prev).cast_mut(), Relaxed);
+    prev.next.store(next, Relaxed);
+
     false
 }
 
-pub unsafe fn osq_unlock(lock: *mut optimistic_spin_queue) {
-    let mut curr = encode_cpu(smp_processor_id());
+/// Pass the lock to the next CPU in the queue.
+///
+/// # Safety
+/// `lock` is valid, and this CPU has it from `osq_lock()`.
+#[no_mangle]
+pub unsafe extern "C" fn osq_unlock(lock: *mut optimistic_spin_queue) {
+    let curr = encoded_cpu();
+    // SAFETY: Guaranteed by the caller.
+    let tail = unsafe { tail(lock) };
 
-    if atomic_try_cmpxchg_release(&mut (*lock).tail, &mut curr, OSQ_UNLOCKED_VAL) {
+    // Fast path for the uncontended case.
+    if tail
+        .compare_exchange(curr, UNLOCKED, Release, Relaxed)
+        .is_ok()
+    {
         return;
     }
 
-    let node = per_cpu_ptr(&raw mut osq_node, smp_processor_id());
-    let mut next = xchg(&mut (*node).next, core::ptr::null_mut());
-    if !next.is_null() {
-        (*next).locked = 1;
-        return;
+    // Second most likely case.
+    // SAFETY: The value is an encoded CPU.
+    let node = unsafe { decode_cpu(curr) };
+    let mut next = node.next.swap(null_mut(), SeqCst);
+    if next.is_null() {
+        next = wait_next(tail, node, UNLOCKED);
     }
-
-    next = osq_wait_next(lock, node, OSQ_UNLOCKED_VAL);
     if !next.is_null() {
-        (*next).locked = 1;
+        // SAFETY: The pointer is to one of the nodes.
+        unsafe { &(*next).locked }.store(1, Relaxed);
     }
 }
-
-// Supplied by the kernel lock implementation.
-extern "C" {
-    static OSQ_UNLOCKED_VAL: i32;
-}
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

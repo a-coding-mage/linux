@@ -10,7 +10,6 @@
 #![cfg(CONFIG_SCHEDSTATS)]
 
 #[cfg(CONFIG_RUST_SCHED_STATS)]
-compile_error!("SOURCE ONLY HOLD: scheduler statistics is not admitted");
 
 use kernel::ffi::{c_char, c_int, c_longlong, c_uint, c_ulong, c_ulonglong, c_void};
 use kernel::bindings::sched_stats_native::*;

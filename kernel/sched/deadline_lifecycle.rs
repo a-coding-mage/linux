@@ -533,7 +533,7 @@ pub unsafe extern "C" fn __getparam_dl(p: *mut b::task_struct, attr: *mut b::sch
         let rq = b::rust_dl_task_rq(p);
         (*attr).sched_priority = (*p).rt_priority;
         if flags & b::SCHED_GETATTR_FLAG_DL_DYNAMIC as c_uint != 0 {
-            b::rust_dl_lifecycle_raw_spin_lock_irq(addr_of_mut!((*rq).__lock));
+            b::rust_dl_lifecycle_raw_spin_lock_irq_disable(addr_of_mut!((*rq).__lock));
             b::rust_dl_lifecycle_update_rq_clock(rq);
             if b::rust_dl_lifecycle_task_current(rq, p) != 0 {
                 update_curr_dl(rq);
@@ -542,7 +542,7 @@ pub unsafe extern "C" fn __getparam_dl(p: *mut b::task_struct, attr: *mut b::sch
             let adj_deadline = (*dl_se).deadline.wrapping_sub(b::rust_dl_rq_clock(rq))
                 .wrapping_add(b::rust_dl_lifecycle_ktime_get_ns());
             (*attr).sched_deadline = adj_deadline;
-            b::rust_dl_lifecycle_raw_spin_unlock_irq(addr_of_mut!((*rq).__lock));
+            b::rust_dl_lifecycle_raw_spin_unlock_irq_enable(addr_of_mut!((*rq).__lock));
         } else {
             (*attr).sched_runtime = (*dl_se).dl_runtime;
             (*attr).sched_deadline = (*dl_se).dl_deadline;

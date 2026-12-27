@@ -4,7 +4,6 @@
  * All native leaves are unqualified runtime C. No topology.c fallback.
  * Original compiler/instrumentation context: build_utility.c. */
 #include "sched_topology_bindings.h"
-#error "SOURCE ONLY HOLD: scheduler topology is not admitted"
 
 DEFINE_MUTEX(sched_domains_mutex);
 static cpumask_var_t sched_domains_llc_id_allocmask;

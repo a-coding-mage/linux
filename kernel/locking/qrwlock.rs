@@ -7,85 +7,116 @@
  * Authors: Waiman Long <waiman.long@hp.com>
  */
 
-// Dependencies supplied by the surrounding kernel translation.
+use core::ffi::{c_int, c_uint};
+use core::hint::spin_loop;
+use core::sync::atomic::AtomicI32;
+use core::sync::atomic::Ordering::{Acquire, Relaxed};
 
-/**
- * queued_read_lock_slowpath - acquire read lock of a queued rwlock
- * @lock: Pointer to queued rwlock structure
- */
-pub unsafe fn queued_read_lock_slowpath(lock: *mut qrwlock) {
-    /*
-     * Readers come here when they cannot get the lock without waiting
-     */
-    if unlikely(in_interrupt()) {
-        /*
-         * Readers in interrupt context will get the lock immediately
-         * if the writer is just waiting (not holding the lock yet),
-         * so spin with ACQUIRE semantics until the lock is available
-         * without waiting in the queue.
-         */
-        atomic_cond_read_acquire(&(*lock).cnts, |val| !(val & _QW_LOCKED));
-        return;
-    }
-    atomic_sub(_QR_BIAS, &(*lock).cnts);
+use crate::layout::qrwlock;
 
-    trace_contention_begin(lock, LCB_F_SPIN | LCB_F_READ);
+/// A writer is waiting.
+const WAITING: c_int = 0x100;
+/// A writer holds the lock.
+const LOCKED: c_int = 0x0ff;
+/// Reader count bias.
+const READER: c_int = 1 << 9;
 
-    /*
-     * Put the reader into the wait queue
-     */
-    arch_spin_lock(&mut (*lock).wait_lock);
-    atomic_add(_QR_BIAS, &(*lock).cnts);
+const SPIN: c_uint = 1 << 0;
+const READ: c_uint = 1 << 1;
+const WRITE: c_uint = 1 << 2;
 
-    /*
-     * The ACQUIRE semantics of the following spinning code ensure
-     * that accesses can't leak upwards out of our subsequent critical
-     * section in the case that the lock is currently held for write.
-     */
-    atomic_cond_read_acquire(&(*lock).cnts, |val| !(val & _QW_LOCKED));
-
-    /*
-     * Signal the next one in queue to become queue head
-     */
-    arch_spin_unlock(&mut (*lock).wait_lock);
-
-    trace_contention_end(lock, 0);
+// The spinlock, the interrupt state and the tracepoints, in qrwlock_helpers.c.
+extern "C" {
+    fn lupos_qrwlock_in_interrupt() -> bool;
+    fn lupos_qrwlock_lock(lock: *mut qrwlock);
+    fn lupos_qrwlock_unlock(lock: *mut qrwlock);
+    fn lupos_qrwlock_contention_begin(lock: *mut qrwlock, flags: c_uint);
+    fn lupos_qrwlock_contention_end(lock: *mut qrwlock);
 }
 
-/**
- * queued_write_lock_slowpath - acquire write lock of a queued rwlock
- * @lock : Pointer to queued rwlock structure
- */
-pub unsafe fn queued_write_lock_slowpath(lock: *mut qrwlock) {
-    let mut cnts: i32;
-
-    trace_contention_begin(lock, LCB_F_SPIN | LCB_F_WRITE);
-
-    /* Put the writer into the wait queue */
-    arch_spin_lock(&mut (*lock).wait_lock);
-
-    /* Try to acquire the lock directly if no reader is present */
-    cnts = atomic_read(&(*lock).cnts);
-    if cnts == 0 && atomic_try_cmpxchg_acquire(&(*lock).cnts, &mut cnts, _QW_LOCKED) {
-        arch_spin_unlock(&mut (*lock).wait_lock);
-        trace_contention_end(lock, 0);
-        return;
+/// Wait until no writer holds the lock.
+#[inline(always)]
+fn wait_for_writer(cnts: &AtomicI32) {
+    while cnts.load(Acquire) & LOCKED != 0 {
+        spin_loop();
     }
+}
 
-    /* Set the waiting flag to notify readers that a writer is pending */
-    atomic_or(_QW_WAITING, &(*lock).cnts);
+/// Acquire read lock of a queued rwlock, which the inline fast path did not get.
+///
+/// # Safety
+/// `lock` is valid and the caller has added its reader.
+#[no_mangle]
+#[link_section = ".spinlock.text"]
+pub unsafe extern "C" fn queued_read_lock_slowpath(lock: *mut qrwlock) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let cnts = AtomicI32::from_ptr((&raw mut (*lock).__bindgen_anon_1).cast());
 
-    /* When no more readers or writers, set the locked flag */
-    loop {
-        cnts = atomic_cond_read_relaxed(&(*lock).cnts, |val| val == _QW_WAITING);
-        if atomic_try_cmpxchg_acquire(&(*lock).cnts, &mut cnts, _QW_LOCKED) {
-            break;
+        // Readers come here when they cannot get the lock without waiting
+        if lupos_qrwlock_in_interrupt() {
+            // Readers in interrupt context will get the lock immediately
+            // if the writer is just waiting (not holding the lock yet),
+            // so spin with ACQUIRE semantics until the lock is available
+            // without waiting in the queue.
+            wait_for_writer(cnts);
+            return;
         }
+        cnts.fetch_sub(READER, Relaxed);
+
+        lupos_qrwlock_contention_begin(lock, SPIN | READ);
+
+        // Put the reader into the wait queue
+        lupos_qrwlock_lock(lock);
+        cnts.fetch_add(READER, Relaxed);
+
+        // The ACQUIRE semantics of the following spinning code ensure
+        // that accesses can't leak upwards out of our subsequent critical
+        // section in the case that the lock is currently held for write.
+        wait_for_writer(cnts);
+
+        // Signal the next one in queue to become queue head
+        lupos_qrwlock_unlock(lock);
+
+        lupos_qrwlock_contention_end(lock);
     }
-
-    arch_spin_unlock(&mut (*lock).wait_lock);
-
-    trace_contention_end(lock, 0);
 }
 
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
+/// Acquire write lock of a queued rwlock, which the inline fast path did not get.
+///
+/// # Safety
+/// `lock` is valid.
+#[no_mangle]
+#[link_section = ".spinlock.text"]
+pub unsafe extern "C" fn queued_write_lock_slowpath(lock: *mut qrwlock) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let cnts = AtomicI32::from_ptr((&raw mut (*lock).__bindgen_anon_1).cast());
+        let try_lock = |old| cnts.compare_exchange(old, LOCKED, Acquire, Relaxed).is_ok();
+
+        lupos_qrwlock_contention_begin(lock, SPIN | WRITE);
+
+        // Put the writer into the wait queue
+        lupos_qrwlock_lock(lock);
+
+        // Try to acquire the lock directly if no reader is present
+        if cnts.load(Relaxed) != 0 || !try_lock(0) {
+            // Set the waiting flag to notify readers that a writer is pending
+            cnts.fetch_or(WAITING, Relaxed);
+
+            // When no more readers or writers, set the locked flag
+            loop {
+                while cnts.load(Relaxed) != WAITING {
+                    spin_loop();
+                }
+                if try_lock(WAITING) {
+                    break;
+                }
+            }
+        }
+
+        lupos_qrwlock_unlock(lock);
+
+        lupos_qrwlock_contention_end(lock);
+    }
+}

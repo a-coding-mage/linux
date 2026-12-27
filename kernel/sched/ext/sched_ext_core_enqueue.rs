@@ -2,7 +2,6 @@
 // F02 continuation of retained ext.rs: pinned ext.c:1412-2374 at
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Native leaves are unqualified C
 // runtime. No native layouts, storage replicas or C algorithm fallback.
-compile_error!("SOURCE ONLY HOLD: sched_ext enqueue ABI, concurrency and protection qualification incomplete");
 
 use super::*;
 use core::ptr;

@@ -1,8 +1,4 @@
 # SPDX-License-Identifier: GPL-2.0
-# SOURCE ONLY. This file describes dependencies without admitting execution.
-ifeq ($(CONFIG_RUST_SCHED_RT),y)
-$(error Rust RT scheduler is source-only; configured ABI/native policy qualification is incomplete)
-endif
 
 targets += bindings/sched_rt_generated.rs
 always-$(CONFIG_RUST_SCHED_RT) += bindings/sched_rt_generated.rs

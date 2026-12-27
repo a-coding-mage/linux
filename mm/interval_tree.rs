@@ -6,154 +6,466 @@
  * Copyright (C) 2012, Michel Lespinasse <walken@google.com>
  */
 
-// Linux dependencies and INTERVAL_TREE_DEFINE are supplied by other files.
+use core::marker::PhantomData;
+use core::ptr::null_mut;
 
-use core::ffi::c_void;
+use crate::layout::{self, address_space, anon_vma, anon_vma_chain, vm_area_struct};
+use crate::rbtree::{erase_cached, insert_cached, parent, Augment, RbNode, RbRootCached};
 
-pub type pgoff_t = usize;
+/// A structure with a node of an interval tree: the parameters of
+/// `INTERVAL_TREE_DEFINE()`.
+trait Interval: Sized {
+    /// Offset of the `struct rb_node`.
+    const RB: usize;
+    /// Offset of the largest last page of this node and all below it.
+    const SUBTREE_LAST: usize;
 
-#[repr(C)]
-pub struct rb_node {
-    pub rb_left: *mut rb_node,
-    pub rb_right: *mut rb_node,
-    pub rb_parent: *mut rb_node,
+    /// First page of the interval.
+    ///
+    /// # Safety
+    /// `item` is valid.
+    unsafe fn start(item: *const Self) -> usize;
+    /// Last page of the interval.
+    ///
+    /// # Safety
+    /// `item` is valid.
+    unsafe fn last(item: *const Self) -> usize;
+
+    /// The tree node of `item`.
+    #[inline(always)]
+    fn node(item: *mut Self) -> *mut RbNode {
+        item.wrapping_byte_add(Self::RB).cast()
+    }
+
+    /// The item with this tree node; not valid if the node is null.
+    #[inline(always)]
+    fn entry(rb: *mut RbNode) -> *mut Self {
+        rb.wrapping_byte_sub(Self::RB).cast()
+    }
+
+    #[inline(always)]
+    fn subtree_last(item: *mut Self) -> *mut usize {
+        item.wrapping_byte_add(Self::SUBTREE_LAST).cast()
+    }
 }
 
-#[repr(C)]
-pub struct rb_root {
-    pub rb_node: *mut rb_node,
+/// `shared` in a VMA: the file-backed interval tree.
+impl Interval for vm_area_struct {
+    const RB: usize = layout::VMA_RB;
+    const SUBTREE_LAST: usize = layout::VMA_SUBTREE_LAST;
+
+    /// `vma_start_pgoff()`.
+    #[inline(always)]
+    unsafe fn start(vma: *const Self) -> usize {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { (*vma).vm_pgoff }
+    }
+
+    /// `vma_last_pgoff()`.
+    #[inline(always)]
+    unsafe fn last(vma: *const Self) -> usize {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { last_page(Self::start(vma), vma) }
+    }
 }
 
-#[repr(C)]
-pub struct rb_root_cached {
-    pub rb_root: rb_root,
+/// `rb` in an anon_vma_chain: the anonymous interval tree.
+impl Interval for anon_vma_chain {
+    const RB: usize = layout::AVC_RB;
+    const SUBTREE_LAST: usize = layout::AVC_SUBTREE_LAST;
+
+    /// `vma_start_anon_pgoff()`.
+    #[inline(always)]
+    unsafe fn start(avc: *const Self) -> usize {
+        // SAFETY: Guaranteed by the caller.
+        unsafe {
+            let vma = (*avc).vma;
+            ((*vma).__vm_anon_pgoff_hi as usize) << 32 | (*vma).__vm_anon_pgoff_lo as usize
+        }
+    }
+
+    /// `vma_last_anon_pgoff()`.
+    #[inline(always)]
+    unsafe fn last(avc: *const Self) -> usize {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { last_page(Self::start(avc), (*avc).vma) }
+    }
 }
 
-#[repr(C)]
-pub struct vm_area_struct {
-    pub shared: vm_area_shared,
+/// The last page of a VMA that starts at page `start`.
+///
+/// # Safety
+/// `vma` is valid.
+#[inline(always)]
+unsafe fn last_page(start: usize, vma: *const vm_area_struct) -> usize {
+    // SAFETY: Guaranteed by the caller.
+    let (vm_start, vm_end) = unsafe { layout::vma_range(vma) };
+
+    start
+        .wrapping_add(vm_end.wrapping_sub(vm_start) >> layout::PAGE_SHIFT)
+        .wrapping_sub(1)
 }
 
-#[repr(C)]
-pub struct vm_area_shared {
-    pub rb: rb_node,
-    pub rb_subtree_last: pgoff_t,
+/// `RB_DECLARE_CALLBACKS_MAX()`.
+struct Max<T>(PhantomData<T>);
+
+impl<T: Interval> Max<T> {
+    /// The largest last page of `item` and its children's subtrees.
+    ///
+    /// # Safety
+    /// `item` is in a tree.
+    #[inline(always)]
+    unsafe fn compute(item: *mut T) -> usize {
+        // SAFETY: Guaranteed by the caller.
+        unsafe {
+            let node = T::node(item);
+            let mut max = T::last(item);
+
+            for child in [(*node).left, (*node).right] {
+                if !child.is_null() {
+                    max = max.max(*T::subtree_last(T::entry(child)));
+                }
+            }
+            max
+        }
+    }
 }
 
-#[repr(C)]
-pub struct address_space {
-    pub i_mmap: rb_root_cached,
+impl<T: Interval> Augment for Max<T> {
+    #[inline(always)]
+    unsafe fn propagate(mut rb: *mut RbNode, stop: *mut RbNode) {
+        // SAFETY: Guaranteed by the caller.
+        unsafe {
+            while rb != stop {
+                let item = T::entry(rb);
+                let max = Self::compute(item);
+                if *T::subtree_last(item) == max {
+                    break;
+                }
+                *T::subtree_last(item) = max;
+                rb = parent(rb);
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn copy(old: *mut RbNode, new: *mut RbNode) {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { *T::subtree_last(T::entry(new)) = *T::subtree_last(T::entry(old)) }
+    }
+
+    unsafe extern "C" fn rotate(old: *mut RbNode, new: *mut RbNode) {
+        // SAFETY: Guaranteed by the caller.
+        unsafe {
+            Self::copy(old, new);
+            *T::subtree_last(T::entry(old)) = Self::compute(T::entry(old));
+        }
+    }
 }
 
-#[repr(C)]
-pub struct anon_vma_chain {
-    pub rb: rb_node,
-    pub rb_subtree_last: pgoff_t,
-    #[cfg(CONFIG_DEBUG_VM_RB)]
-    pub cached_vma_start: pgoff_t,
-    #[cfg(CONFIG_DEBUG_VM_RB)]
-    pub cached_vma_last: pgoff_t,
-    pub vma: *mut vm_area_struct,
+/// # Safety
+/// `item` is not in a tree and the caller may change the tree of `root`.
+#[inline(always)]
+unsafe fn insert<T: Interval>(item: *mut T, root: *mut RbRootCached) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let mut link = &raw mut (*root).node;
+        let mut above = null_mut();
+        let (start, last) = (T::start(item), T::last(item));
+        let mut leftmost = true;
+
+        while !(*link).is_null() {
+            above = *link;
+            let parent = T::entry(above);
+            if *T::subtree_last(parent) < last {
+                *T::subtree_last(parent) = last;
+            }
+            if start < T::start(parent) {
+                link = &raw mut (*above).left;
+            } else {
+                link = &raw mut (*above).right;
+                leftmost = false;
+            }
+        }
+
+        *T::subtree_last(item) = last;
+        insert_cached::<Max<T>>(T::node(item), above, link, root, leftmost);
+    }
 }
 
-#[repr(C)]
-pub struct anon_vma {
-    pub rb_root: rb_root,
+/// Iterate over intervals intersecting [start;last]
+///
+/// Note that a node's interval intersects [start;last] iff:
+///   Cond1: T::start(item) <= last
+/// and
+///   Cond2: start <= T::last(item)
+///
+/// Returns the leftmost match below `item`, whose subtree has a node with Cond2.
+///
+/// # Safety
+/// `item` is in a tree that does not change.
+unsafe fn subtree_search<T: Interval>(mut item: *mut T, start: usize, last: usize) -> *mut T {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        loop {
+            // Loop invariant: start <= subtree_last
+            // (Cond2 is satisfied by one of the subtree nodes)
+            let node = T::node(item);
+            let left = (*node).left;
+            if !left.is_null() && start <= *T::subtree_last(T::entry(left)) {
+                // Some nodes in left subtree satisfy Cond2.
+                // Iterate to find the leftmost such node N.
+                // If it also satisfies Cond1, that's the
+                // match we are looking for. Otherwise, there
+                // is no matching interval as nodes to the
+                // right of N can't satisfy Cond1 either.
+                item = T::entry(left);
+                continue;
+            }
+            if T::start(item) > last {
+                return null_mut();
+            }
+            if start <= T::last(item) {
+                return item;
+            }
+            // Cond2 is satisfied by a node in the right subtree.
+            item = T::entry((*node).right);
+        }
+    }
 }
 
-// The following declarations are generated by INTERVAL_TREE_DEFINE in the
-// kernel interval-tree generic header.
-extern "C" {
-    fn __mapping_rmap_tree_insert(vma: *mut vm_area_struct, root: *mut rb_root_cached);
-    fn __mapping_rmap_tree_remove(vma: *mut vm_area_struct, root: *mut rb_root_cached);
-    fn __mapping_rmap_tree_iter_first(root: *mut rb_root_cached, start: pgoff_t, last: pgoff_t) -> *mut vm_area_struct;
-    fn __mapping_rmap_tree_iter_next(vma: *mut vm_area_struct, start: pgoff_t, last: pgoff_t) -> *mut vm_area_struct;
-    fn __anon_rmap_tree_insert(avc: *mut anon_vma_chain, root: *mut rb_root);
-    fn __anon_rmap_tree_remove(avc: *mut anon_vma_chain, root: *mut rb_root);
-    fn __anon_rmap_tree_iter_first(root: *mut rb_root, start: pgoff_t, last: pgoff_t) -> *mut anon_vma_chain;
-    fn __anon_rmap_tree_iter_next(avc: *mut anon_vma_chain, start: pgoff_t, last: pgoff_t) -> *mut anon_vma_chain;
-    fn vma_start_pgoff(vma: *mut vm_area_struct) -> pgoff_t;
-    fn vma_last_pgoff(vma: *mut vm_area_struct) -> pgoff_t;
-    fn vma_start_anon_pgoff(vma: *mut vm_area_struct) -> pgoff_t;
-    fn vma_last_anon_pgoff(vma: *mut vm_area_struct) -> pgoff_t;
-    fn rb_link_node(node: *mut rb_node, parent: *mut rb_node, link: *mut *mut rb_node);
-    fn rb_insert_augmented(node: *mut rb_node, root: *mut rb_root, augment: *const c_void);
-    fn __mapping_rmap_tree_augment();
-    fn VM_WARN_ON_ONCE_VMA(condition: bool, vma: *mut vm_area_struct);
-    fn WARN_ON_ONCE(condition: bool);
+/// # Safety
+/// The tree of `root` does not change.
+#[inline(always)]
+unsafe fn iter_first<T: Interval>(root: *mut RbRootCached, start: usize, last: usize) -> *mut T {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let node = (*root).node;
+
+        // Fastpath: the root node holds the largest last page of the tree, and the
+        // leftmost node has the smallest start.
+        if node.is_null()
+            || *T::subtree_last(T::entry(node)) < start
+            || T::start(T::entry((*root).leftmost)) > last
+        {
+            return null_mut();
+        }
+
+        subtree_search::<T>(T::entry(node), start, last)
+    }
 }
 
-pub unsafe fn mapping_rmap_tree_insert(vma: *mut vm_area_struct, mapping: *mut address_space) {
-    __mapping_rmap_tree_insert(vma, &mut (*mapping).i_mmap);
+/// # Safety
+/// `item` is in a tree that does not change, and overlaps [start;last].
+#[inline(always)]
+unsafe fn iter_next<T: Interval>(mut item: *mut T, start: usize, last: usize) -> *mut T {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let mut node = T::node(item);
+        let mut rb = (*node).right;
+
+        loop {
+            // Loop invariants:
+            //   Cond1: T::start(item) <= last
+            //   rb == node.right
+            //
+            // First, search right subtree if suitable
+            if !rb.is_null() && start <= *T::subtree_last(T::entry(rb)) {
+                return subtree_search::<T>(T::entry(rb), start, last);
+            }
+
+            // Move up the tree until we come from a node's left child
+            loop {
+                let prev = node;
+                node = parent(prev);
+                if node.is_null() {
+                    return null_mut();
+                }
+                rb = (*node).right;
+                if prev != rb {
+                    break;
+                }
+            }
+
+            // Check if the node intersects [start;last]
+            item = T::entry(node);
+            if last < T::start(item) {
+                return null_mut();
+            }
+            if start <= T::last(item) {
+                return item;
+            }
+        }
+    }
 }
 
-/* Insert vma immediately after prev in the interval tree */
-pub unsafe fn mapping_rmap_tree_insert_after(
+// File-backed interval tree (address_space->i_mmap)
+
+/// # Safety
+/// `mapping` is valid.
+#[inline(always)]
+unsafe fn i_mmap(mapping: *mut address_space) -> *mut RbRootCached {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (&raw mut (*mapping).i_mmap).cast() }
+}
+
+/// # Safety
+/// The caller may change the tree of `mapping`, and `vma` is not in a tree.
+#[no_mangle]
+pub unsafe extern "C" fn mapping_rmap_tree_insert(
+    vma: *mut vm_area_struct,
+    mapping: *mut address_space,
+) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { insert(vma, i_mmap(mapping)) }
+}
+
+/// Insert vma immediately after prev in the interval tree
+///
+/// # Safety
+/// The caller may change the tree of `mapping`, which has `prev`. `vma` is not in a
+/// tree and starts at the same page as `prev`.
+#[no_mangle]
+pub unsafe extern "C" fn mapping_rmap_tree_insert_after(
     vma: *mut vm_area_struct,
     prev: *mut vm_area_struct,
     mapping: *mut address_space,
 ) {
-    let mut link: *mut *mut rb_node;
-    let mut parent: *mut vm_area_struct;
-    let pgoff_last = vma_last_pgoff(vma);
+    type Vma = vm_area_struct;
 
-    VM_WARN_ON_ONCE_VMA(vma_start_pgoff(vma) != vma_start_pgoff(prev), vma);
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let last = Vma::last(vma);
 
-    if (*prev).shared.rb.rb_right.is_null() {
-        parent = prev;
-        link = &mut (*prev).shared.rb.rb_right;
-    } else {
-        parent = (*((*prev).shared.rb.rb_right as *mut vm_area_struct));
-        if (*parent).shared.rb_subtree_last < pgoff_last {
-            (*parent).shared.rb_subtree_last = pgoff_last;
+        #[cfg(CONFIG_DEBUG_VM)]
+        if Vma::start(vma) != Vma::start(prev) {
+            layout::warn_vma(vma);
         }
-        while !(*parent).shared.rb.rb_left.is_null() {
-            parent = (*((*parent).shared.rb.rb_left as *mut vm_area_struct));
-            if (*parent).shared.rb_subtree_last < pgoff_last {
-                (*parent).shared.rb_subtree_last = pgoff_last;
+
+        let raise = |rb| {
+            let subtree_last = Vma::subtree_last(Vma::entry(rb));
+            if *subtree_last < last {
+                *subtree_last = last;
             }
+        };
+        let mut above = Vma::node(prev);
+        let mut link = &raw mut (*above).right;
+        if !(*link).is_null() {
+            above = *link;
+            raise(above);
+            while !(*above).left.is_null() {
+                above = (*above).left;
+                raise(above);
+            }
+            link = &raw mut (*above).left;
         }
-        link = &mut (*parent).shared.rb.rb_left;
+
+        *Vma::subtree_last(vma) = last;
+        // It comes after `prev`, so it is never the leftmost.
+        insert_cached::<Max<Vma>>(Vma::node(vma), above, link, i_mmap(mapping), false);
     }
-
-    (*vma).shared.rb_subtree_last = pgoff_last;
-    rb_link_node(&mut (*vma).shared.rb, &mut (*parent).shared.rb, link);
-    rb_insert_augmented(&mut (*vma).shared.rb, &mut (*mapping).i_mmap.rb_root, __mapping_rmap_tree_augment as *const c_void);
 }
 
-pub unsafe fn mapping_rmap_tree_remove(vma: *mut vm_area_struct, mapping: *mut address_space) {
-    __mapping_rmap_tree_remove(vma, &mut (*mapping).i_mmap);
+/// # Safety
+/// The caller may change the tree of `mapping`, which has `vma`.
+#[no_mangle]
+pub unsafe extern "C" fn mapping_rmap_tree_remove(
+    vma: *mut vm_area_struct,
+    mapping: *mut address_space,
+) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { erase_cached::<Max<vm_area_struct>>(vm_area_struct::node(vma), i_mmap(mapping)) }
 }
 
-pub unsafe fn mapping_rmap_tree_iter_first(mapping: *mut address_space, start: pgoff_t, last: pgoff_t) -> *mut vm_area_struct {
-    __mapping_rmap_tree_iter_first(&mut (*mapping).i_mmap, start, last)
+/// # Safety
+/// The tree of `mapping` does not change.
+#[no_mangle]
+pub unsafe extern "C" fn mapping_rmap_tree_iter_first(
+    mapping: *mut address_space,
+    pgoff_start: usize,
+    pgoff_last: usize,
+) -> *mut vm_area_struct {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { iter_first(i_mmap(mapping), pgoff_start, pgoff_last) }
 }
 
-pub unsafe fn mapping_rmap_tree_iter_next(vma: *mut vm_area_struct, start: pgoff_t, last: pgoff_t) -> *mut vm_area_struct {
-    __mapping_rmap_tree_iter_next(vma, start, last)
+/// # Safety
+/// `vma` comes from this iteration and the tree has not changed.
+#[no_mangle]
+pub unsafe extern "C" fn mapping_rmap_tree_iter_next(
+    vma: *mut vm_area_struct,
+    pgoff_start: usize,
+    pgoff_last: usize,
+) -> *mut vm_area_struct {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { iter_next(vma, pgoff_start, pgoff_last) }
 }
 
-/* Anonymous interval tree (anon_vma->rb_root) */
-unsafe fn avc_start_pgoff(avc: *mut anon_vma_chain) -> pgoff_t { vma_start_anon_pgoff((*avc).vma) }
-unsafe fn avc_last_pgoff(avc: *mut anon_vma_chain) -> pgoff_t { vma_last_anon_pgoff((*avc).vma) }
+// Anonymous interval tree (anon_vma->rb_root)
 
-pub unsafe fn anon_rmap_tree_insert(avc: *mut anon_vma_chain, anon_vma: *mut anon_vma) {
-    #[cfg(CONFIG_DEBUG_VM_RB)]
-    {
-        (*avc).cached_vma_start = avc_start_pgoff(avc);
-        (*avc).cached_vma_last = avc_last_pgoff(avc);
+/// # Safety
+/// `anon_vma` is valid.
+#[inline(always)]
+unsafe fn rb_root(anon_vma: *mut anon_vma) -> *mut RbRootCached {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (&raw mut (*anon_vma).rb_root).cast() }
+}
+
+/// # Safety
+/// The caller may change the tree of `anon_vma`, and `avc` is not in a tree.
+#[no_mangle]
+pub unsafe extern "C" fn anon_rmap_tree_insert(avc: *mut anon_vma_chain, anon_vma: *mut anon_vma) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        #[cfg(CONFIG_DEBUG_VM_RB)]
+        {
+            (*avc).cached_vma_start = anon_vma_chain::start(avc);
+            (*avc).cached_vma_last = anon_vma_chain::last(avc);
+        }
+        insert(avc, rb_root(anon_vma));
     }
-    __anon_rmap_tree_insert(avc, &mut (*anon_vma).rb_root);
 }
 
-pub unsafe fn anon_rmap_tree_remove(avc: *mut anon_vma_chain, anon_vma: *mut anon_vma) { __anon_rmap_tree_remove(avc, &mut (*anon_vma).rb_root); }
-pub unsafe fn anon_rmap_tree_iter_first(anon_vma: *mut anon_vma, start: pgoff_t, last: pgoff_t) -> *mut anon_vma_chain { __anon_rmap_tree_iter_first(&mut (*anon_vma).rb_root, start, last) }
-pub unsafe fn anon_rmap_tree_iter_next(avc: *mut anon_vma_chain, start: pgoff_t, last: pgoff_t) -> *mut anon_vma_chain { __anon_rmap_tree_iter_next(avc, start, last) }
+/// # Safety
+/// The caller may change the tree of `anon_vma`, which has `avc`.
+#[no_mangle]
+pub unsafe extern "C" fn anon_rmap_tree_remove(avc: *mut anon_vma_chain, anon_vma: *mut anon_vma) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { erase_cached::<Max<anon_vma_chain>>(anon_vma_chain::node(avc), rb_root(anon_vma)) }
+}
 
+/// # Safety
+/// The tree of `anon_vma` does not change.
+#[no_mangle]
+pub unsafe extern "C" fn anon_rmap_tree_iter_first(
+    anon_vma: *mut anon_vma,
+    pgoff_start: usize,
+    pgoff_last: usize,
+) -> *mut anon_vma_chain {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { iter_first(rb_root(anon_vma), pgoff_start, pgoff_last) }
+}
+
+/// # Safety
+/// `avc` comes from this iteration and the tree has not changed.
+#[no_mangle]
+pub unsafe extern "C" fn anon_rmap_tree_iter_next(
+    avc: *mut anon_vma_chain,
+    pgoff_start: usize,
+    pgoff_last: usize,
+) -> *mut anon_vma_chain {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { iter_next(avc, pgoff_start, pgoff_last) }
+}
+
+/// # Safety
+/// `avc` is in a tree that does not change.
 #[cfg(CONFIG_DEBUG_VM_RB)]
-pub unsafe fn anon_rmap_tree_verify(avc: *mut anon_vma_chain) {
-    WARN_ON_ONCE((*avc).cached_vma_start != avc_start_pgoff(avc));
-    WARN_ON_ONCE((*avc).cached_vma_last != avc_last_pgoff(avc));
+#[no_mangle]
+pub unsafe extern "C" fn anon_rmap_tree_verify(avc: *mut anon_vma_chain) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        layout::warn_once((*avc).cached_vma_start != anon_vma_chain::start(avc));
+        layout::warn_once((*avc).cached_vma_last != anon_vma_chain::last(avc));
+    }
 }
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

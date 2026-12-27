@@ -133,14 +133,14 @@ pub unsafe extern "C" fn sched_init() {
         #[cfg(CONFIG_RT_GROUP_SCHED)]
         {
             let bytes = (2 as c_ulong)
-                .wrapping_mul(nr_cpu_ids as c_ulong)
+                .wrapping_mul(lupos_core_nr_cpu_ids() as c_ulong)
                 .wrapping_mul(core::mem::size_of::<*mut *mut c_void>() as c_ulong);
             let ptr = lupos_core_kzalloc(bytes as usize, LUPOS_CORE_GFP_NOWAIT);
             root_task_group.rt_se = ptr.cast();
             root_task_group.rt_rq = ptr
                 .cast::<u8>()
                 .wrapping_add(
-                    (nr_cpu_ids as usize).wrapping_mul(core::mem::size_of::<*mut *mut c_void>()),
+                    (lupos_core_nr_cpu_ids() as usize).wrapping_mul(core::mem::size_of::<*mut *mut c_void>()),
                 )
                 .cast();
         }
@@ -160,7 +160,7 @@ pub unsafe extern "C" fn sched_init() {
             lupos_core_header_autogroup_init(addr_of_mut!(init_task));
         }
         let mut i = lupos_core_cpu_next(-1, lupos_core_cpu_possible_mask());
-        while i < nr_cpu_ids as c_int {
+        while i < lupos_core_nr_cpu_ids() as c_int {
             let rq = lupos_core_cpu_rq(i);
             lupos_core_raw_spin_lock_init_rq(addr_of_mut!((*rq).__lock));
             (*rq).nr_running = 0;

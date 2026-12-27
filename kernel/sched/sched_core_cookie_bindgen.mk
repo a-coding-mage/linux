@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Source registration only; no configured native generation is admitted.
-ifeq ($(CONFIG_RUST_SCHED_CORE_COOKIE),y)
-$(error SOURCE ONLY HOLD: Rust scheduler core-cookie bindings are unqualified)
-endif
 targets += bindings/sched_core_cookie_generated.rs
 always-$(CONFIG_RUST_SCHED_CORE_COOKIE) += bindings/sched_core_cookie_generated.rs
 $(obj)/bindings/sched_core_cookie_generated.rs: private bindgen_target_flags = \

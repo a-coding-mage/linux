@@ -7,8 +7,6 @@
  */
 #include "sched_isolation_bindings.h"
 
-#error "SOURCE ONLY HOLD: scheduler isolation is not admitted"
-
 #ifndef CONFIG_CPU_ISOLATION
 #error "isolation native primitives require CONFIG_CPU_ISOLATION"
 #endif

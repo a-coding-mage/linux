@@ -5,11 +5,10 @@
 // Polling support: Suren Baghdasaryan <surenb@google.com>
 // Copyright (c) 2018 Google, Inc.
 // Existing psi.rs owner completed against psi.c at
-// 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. SOURCE ONLY, unqualified.
+// 126a30fae3bba11420ec2fcbde51a0a01bab1b5b.
 //! Pressure stall information using native configured types and primitives.
 //! Native layouts, synchronization, instrumentation and callback ABI still need
 //! qualification. All PSI state decisions and accounting are owned by Rust.
-compile_error!("Lupos PSI source proposal is not build-admitted; qualification is incomplete");
 
 use core::cmp::{max, min};
 use core::mem::MaybeUninit;

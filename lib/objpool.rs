@@ -1,217 +1,299 @@
 // SPDX-License-Identifier: GPL-2.0
-
-// Dependencies supplied by the Linux/kernel interfaces and other translation units.
-
 /*
  * objpool: ring-array based lockless MPMC/FIFO queues
  *
  * Copyright: wuqiang.matt@bytedance.com,mhiramat@kernel.org
  */
 
-/* initialize percpu objpool_slot */
-unsafe fn objpool_init_percpu_slot(
-    pool: *mut objpool_head,
-    slot: *mut objpool_slot,
-    nodes: i32,
-    context: *mut core::ffi::c_void,
-    objinit: objpool_init_obj_cb,
-) -> i32 {
-    let mut obj = (*slot).entries.as_mut_ptr().add((*pool).capacity as usize) as *mut u8;
-    let mut i = 0;
+use core::ffi::{c_int, c_uint, c_ulong, c_void};
+use core::mem::size_of;
+use core::ptr::null_mut;
 
-    /* initialize elements of percpu objpool_slot */
-    (*slot).mask = (*pool).capacity - 1;
+type Gfp = c_uint;
+type InitObj = Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>;
+type Release = Option<unsafe extern "C" fn(*mut Pool, *mut c_void) -> c_int>;
 
-    while i < nodes {
-        if let Some(init) = objinit {
-            let rc = init(obj as *mut core::ffi::c_void, context);
-            if rc != 0 {
-                return rc;
+const ENOMEM: c_int = 12;
+const EAGAIN: c_int = 11;
+const EINVAL: c_int = 22;
+
+/// maximum numbers of total objects
+const NR_OBJECT_MAX: c_int = 1 << 24;
+/// maximum size of an object
+const OBJECT_SIZE_MAX: c_int = 1 << 16;
+
+/// `struct objpool_slot`: percpu ring array of objpool. The entries and then the
+/// objects follow it.
+#[repr(C)]
+pub struct Slot {
+    head: u32,
+    tail: u32,
+    last: u32,
+    mask: u32,
+}
+
+/// `struct objpool_head`.
+#[repr(C)]
+pub struct Pool {
+    obj_size: c_int,
+    nr_objs: c_int,
+    nr_possible_cpus: c_int,
+    capacity: c_int,
+    gfp: Gfp,
+    /// `refcount_t`, only for the native leaves.
+    refs: c_int,
+    flags: c_ulong,
+    cpu_slots: *mut *mut Slot,
+    release: Release,
+    context: *mut c_void,
+}
+
+extern "C" {
+    fn kfree(p: *const c_void);
+    fn kvfree(p: *const c_void);
+
+    // CPU masks, the allocator, the reference count and objpool_pop(), in
+    // objpool_helpers.c.
+    fn lupos_objpool_cpu_possible(cpu: c_uint) -> bool;
+    fn lupos_objpool_nr_cpus() -> c_uint;
+    fn lupos_objpool_nr_possible_cpus() -> c_uint;
+    fn lupos_objpool_gfp(gfp: Gfp) -> Gfp;
+    fn lupos_objpool_alloc_array(size: usize, gfp: Gfp) -> *mut c_void;
+    fn lupos_objpool_alloc_slot(size: usize, gfp: Gfp, cpu: c_uint) -> *mut c_void;
+    fn lupos_objpool_ref_set(pool: *mut Pool, n: c_int);
+    fn lupos_objpool_ref_sub_and_test(pool: *mut Pool, n: c_int) -> bool;
+    fn lupos_objpool_pop(pool: *mut Pool) -> *mut c_void;
+}
+
+/// Initialize percpu objpool_slot.
+///
+/// # Safety
+/// `slot` is zeroed and has room for the entries and `nodes` objects.
+unsafe fn init_slot(
+    pool: &mut Pool,
+    slot: *mut Slot,
+    nodes: usize,
+    context: *mut c_void,
+    objinit: InitObj,
+) -> c_int {
+    // SAFETY: Guaranteed by the caller. The entries begin right after the header,
+    // and the objects right after the entries.
+    unsafe {
+        let entries = slot.add(1).cast::<*mut c_void>();
+        let mut obj = entries.add(pool.capacity as usize).cast::<u8>();
+
+        // initialize elements of percpu objpool_slot
+        (*slot).mask = pool.capacity as u32 - 1;
+
+        for _ in 0..nodes {
+            if let Some(objinit) = objinit {
+                let rc = objinit(obj.cast(), context);
+                if rc != 0 {
+                    return rc;
+                }
             }
+            let tail = (*slot).tail;
+            *entries.add((tail & (*slot).mask) as usize) = obj.cast();
+            obj = obj.add(pool.obj_size as usize);
+            (*slot).tail = tail + 1;
+            (*slot).last = tail + 1;
+            pool.nr_objs += 1;
         }
-        let index = ((*slot).tail & (*slot).mask) as usize;
-        *(*slot).entries.as_mut_ptr().add(index) = obj as *mut core::ffi::c_void;
-        obj = obj.add((*pool).obj_size as usize);
-        (*slot).tail += 1;
-        (*slot).last = (*slot).tail;
-        (*pool).nr_objs += 1;
-        i += 1;
     }
-
     0
 }
 
-/* allocate and initialize percpu slots */
-unsafe fn objpool_init_percpu_slots(
-    pool: *mut objpool_head,
-    nr_objs: i32,
-    context: *mut core::ffi::c_void,
-    objinit: objpool_init_obj_cb,
-) -> i32 {
-    let mut i = 0;
+/// Allocate and initialize percpu slots.
+///
+/// # Safety
+/// `pool.cpu_slots` has a zeroed pointer for each CPU.
+unsafe fn init_slots(
+    pool: &mut Pool,
+    nr_objs: c_int,
+    context: *mut c_void,
+    objinit: InitObj,
+) -> c_int {
     let mut cpu_count = 0;
 
-    while i < nr_cpu_ids {
-        /* skip the cpu node which could never be present */
-        if !cpu_possible(i) {
-            i += 1;
+    // SAFETY: No conditions.
+    for cpu in 0..unsafe { lupos_objpool_nr_cpus() } {
+        // skip the cpu node which could never be present
+        // SAFETY: `cpu` is less than the number of CPUs.
+        if !unsafe { lupos_objpool_cpu_possible(cpu) } {
             continue;
         }
 
-        /* compute how many objects to be allocated with this slot */
-        let mut nodes = nr_objs / (*pool).nr_possible_cpus;
-        if cpu_count < (nr_objs % (*pool).nr_possible_cpus) {
+        // compute how many objects to be allocated with this slot
+        let mut nodes = nr_objs / pool.nr_possible_cpus;
+        if cpu_count < nr_objs % pool.nr_possible_cpus {
             nodes += 1;
         }
         cpu_count += 1;
+        let nodes = nodes as usize;
 
-        let size = core::mem::size_of::<objpool_slot>()
-            + (*pool).capacity as usize * core::mem::size_of::<*mut core::ffi::c_void>()
-            + (*pool).obj_size as usize * nodes as usize;
+        // here we allocate percpu-slot & objs together in a single
+        // allocation to make it more compact, taking advantage of
+        // warm caches and TLB hits.
+        let size = size_of::<Slot>()
+            + pool.capacity as usize * size_of::<*mut c_void>()
+            + pool.obj_size as usize * nodes;
 
-        /*
-         * here we allocate percpu-slot & objs together in a single
-         * allocation to make it more compact, taking advantage of
-         * warm caches and TLB hits. in default vmalloc is used
-         * to reduce the pressure of kernel slab system. as we know,
-         * mimimal size of vmalloc is one page since vmalloc would
-         * always align the requested size to page size.
-         * but if vmalloc fails or it is not available (e.g. GFP_ATOMIC)
-         * allocate percpu slot with kmalloc.
-         */
-        let mut slot: *mut objpool_slot = core::ptr::null_mut();
-
-        if ((*pool).gfp & (GFP_ATOMIC | GFP_KERNEL)) != GFP_ATOMIC {
-            slot = __vmalloc_node(
-                size,
-                core::mem::size_of::<*mut core::ffi::c_void>(),
-                (*pool).gfp,
-                cpu_to_node(i),
-                __builtin_return_address(0),
-            ) as *mut objpool_slot;
-        }
-
-        if slot.is_null() {
-            slot = kmalloc_node(size, (*pool).gfp, cpu_to_node(i)) as *mut objpool_slot;
+        // SAFETY: The array has a place for `cpu`, and the slot is zeroed and has
+        // the size that init_slot() needs.
+        let rc = unsafe {
+            let slot = lupos_objpool_alloc_slot(size, pool.gfp, cpu).cast::<Slot>();
             if slot.is_null() {
                 return -ENOMEM;
             }
-        }
-        memset(slot as *mut core::ffi::c_void, 0, size);
-        *(*pool).cpu_slots.add(i as usize) = slot;
+            slot.cast::<u8>().write_bytes(0, size);
+            *pool.cpu_slots.add(cpu as usize) = slot;
 
-        /* initialize the objpool_slot of cpu node i */
-        let rc = objpool_init_percpu_slot(pool, slot, nodes, context, objinit);
+            // initialize the objpool_slot of cpu node i
+            init_slot(pool, slot, nodes, context, objinit)
+        };
         if rc != 0 {
             return rc;
         }
-        i += 1;
     }
 
     0
 }
 
-/* cleanup all percpu slots of the object pool */
-unsafe fn objpool_fini_percpu_slots(pool: *mut objpool_head) {
-    if (*pool).cpu_slots.is_null() {
+/// Cleanup all percpu slots of the object pool.
+///
+/// # Safety
+/// `cpu_slots` is null or belongs to a pool that is not in use.
+unsafe fn fini_slots(cpu_slots: *mut *mut Slot) {
+    if cpu_slots.is_null() {
         return;
     }
 
-    let mut i = 0;
-    while i < nr_cpu_ids {
-        kvfree(*(*pool).cpu_slots.add(i as usize) as *mut core::ffi::c_void);
-        i += 1;
+    // SAFETY: Guaranteed by the caller. The array has a pointer for each CPU, null
+    // if there is no slot.
+    unsafe {
+        for cpu in 0..lupos_objpool_nr_cpus() {
+            kvfree((*cpu_slots.add(cpu as usize)).cast());
+        }
+        kfree(cpu_slots.cast());
     }
-    kfree((*pool).cpu_slots as *mut core::ffi::c_void);
 }
 
-/* initialize object pool and pre-allocate objects */
+/// Initialize object pool and pre-allocate objects.
+///
+/// # Safety
+/// `pool` is valid for writes, and the callbacks can be called.
 #[no_mangle]
 pub unsafe extern "C" fn objpool_init(
-    pool: *mut objpool_head,
-    nr_objs: i32,
-    mut object_size: i32,
-    gfp: gfp_t,
-    context: *mut core::ffi::c_void,
-    objinit: objpool_init_obj_cb,
-    release: objpool_fini_cb,
-) -> i32 {
-    /* check input parameters */
-    if nr_objs <= 0 || nr_objs > OBJPOOL_NR_OBJECT_MAX || object_size <= 0 || object_size > OBJPOOL_OBJECT_SIZE_MAX {
+    pool: *mut Pool,
+    nr_objs: c_int,
+    object_size: c_int,
+    gfp: Gfp,
+    context: *mut c_void,
+    objinit: InitObj,
+    release: Release,
+) -> c_int {
+    // check input parameters
+    if !(1..=NR_OBJECT_MAX).contains(&nr_objs) || !(1..=OBJECT_SIZE_MAX).contains(&object_size) {
         return -EINVAL;
     }
 
-    /* align up to unsigned long size */
-    object_size = ALIGN(object_size, core::mem::size_of::<c_long>() as i32);
+    // SAFETY: Guaranteed by the caller. A pool of zeroes is valid.
+    let pool = unsafe {
+        pool.write_bytes(0, 1);
+        &mut *pool
+    };
 
-    /* calculate capacity of percpu objpool_slot */
-    let capacity = roundup_pow_of_two(nr_objs);
-    if capacity == 0 {
-        return -EINVAL;
+    // SAFETY: These have no conditions.
+    unsafe {
+        pool.nr_possible_cpus = lupos_objpool_nr_possible_cpus() as c_int;
+        pool.gfp = lupos_objpool_gfp(gfp);
     }
+    // align up to unsigned long size
+    pool.obj_size = (object_size + 7) & !7;
+    // capacity of percpu objpool_slot
+    pool.capacity = (nr_objs as u32).next_power_of_two() as c_int;
+    pool.context = context;
+    pool.release = release;
 
-    /* initialize objpool pool */
-    memset(pool as *mut core::ffi::c_void, 0, core::mem::size_of::<objpool_head>());
-    (*pool).nr_possible_cpus = num_possible_cpus();
-    (*pool).obj_size = object_size;
-    (*pool).capacity = capacity;
-    (*pool).gfp = gfp & !__GFP_ZERO;
-    (*pool).context = context;
-    (*pool).release = release;
-    let slot_size = nr_cpu_ids as usize * core::mem::size_of::<*mut objpool_slot>();
-    (*pool).cpu_slots = kzalloc(slot_size, (*pool).gfp) as *mut *mut objpool_slot;
-    if (*pool).cpu_slots.is_null() {
-        return -ENOMEM;
-    }
+    // SAFETY: The array has a pointer for each CPU, and nobody else uses the pool.
+    unsafe {
+        let slots_size = lupos_objpool_nr_cpus() as usize * size_of::<*mut Slot>();
+        pool.cpu_slots = lupos_objpool_alloc_array(slots_size, pool.gfp).cast();
+        if pool.cpu_slots.is_null() {
+            return -ENOMEM;
+        }
 
-    /* initialize per-cpu slots */
-    let rc = objpool_init_percpu_slots(pool, nr_objs, context, objinit);
-    if rc != 0 {
-        objpool_fini_percpu_slots(pool);
-    } else {
-        refcount_set(&mut (*pool).refcount, (*pool).nr_objs + 1);
-    }
-    rc
-}
-
-/* release whole objpool forcely */
-#[no_mangle]
-pub unsafe extern "C" fn objpool_free(pool: *mut objpool_head) {
-    if (*pool).cpu_slots.is_null() {
-        return;
-    }
-    objpool_fini_percpu_slots(pool);
-    if let Some(release) = (*pool).release {
-        release(pool, (*pool).context);
+        // initialize per-cpu slots
+        let rc = init_slots(pool, nr_objs, context, objinit);
+        if rc != 0 {
+            fini_slots(pool.cpu_slots);
+        } else {
+            lupos_objpool_ref_set(pool, pool.nr_objs + 1);
+        }
+        rc
     }
 }
 
-/* drop the allocated object, rather reclaim it to objpool */
+/// Release whole objpool forcely.
+///
+/// # Safety
+/// `pool` is initialized and nobody uses it or its objects.
 #[no_mangle]
-pub unsafe extern "C" fn objpool_drop(obj: *mut core::ffi::c_void, pool: *mut objpool_head) -> i32 {
+pub unsafe extern "C" fn objpool_free(pool: *mut Pool) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if (*pool).cpu_slots.is_null() {
+            return;
+        }
+
+        // release percpu slots
+        fini_slots((*pool).cpu_slots);
+
+        // call user's cleanup callback if provided
+        if let Some(release) = (*pool).release {
+            release(pool, (*pool).context);
+        }
+    }
+}
+
+/// Drop the allocated object, rather reclaim it to objpool.
+///
+/// # Safety
+/// `pool` is null or initialized, and `obj` is null or one of its objects.
+#[no_mangle]
+pub unsafe extern "C" fn objpool_drop(obj: *mut c_void, pool: *mut Pool) -> c_int {
     if obj.is_null() || pool.is_null() {
         return -EINVAL;
     }
-    if refcount_dec_and_test(&mut (*pool).refcount) {
-        objpool_free(pool);
-        return 0;
+
+    // SAFETY: Guaranteed by the caller. Without references nobody uses the pool.
+    unsafe {
+        if lupos_objpool_ref_sub_and_test(pool, 1) {
+            objpool_free(pool);
+            return 0;
+        }
     }
+
     -EAGAIN
 }
 
-/* drop unused objects and defref objpool for releasing */
+/// Drop unused objects and defref objpool for releasing.
+///
+/// # Safety
+/// `pool` is initialized and nobody returns objects to it.
 #[no_mangle]
-pub unsafe extern "C" fn objpool_fini(pool: *mut objpool_head) {
-    let mut count = 1; /* extra ref for objpool itself */
+pub unsafe extern "C" fn objpool_fini(pool: *mut Pool) {
+    let mut count = 1; // extra ref for objpool itself
 
-    /* drop all remained objects from objpool */
-    while !objpool_pop(pool).is_null() {
-        count += 1;
-    }
+    // SAFETY: Guaranteed by the caller. Without references nobody uses the pool.
+    unsafe {
+        // drop all remained objects from objpool
+        while lupos_objpool_pop(pool) != null_mut() {
+            count += 1;
+        }
 
-    if refcount_sub_and_test(count, &mut (*pool).refcount) {
-        objpool_free(pool);
+        if lupos_objpool_ref_sub_and_test(pool, count) {
+            objpool_free(pool);
+        }
     }
 }
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

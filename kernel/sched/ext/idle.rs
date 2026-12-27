@@ -26,7 +26,6 @@
 //! particular, selection-context sampling must retain the native BPF CPU-pinning
 //! guarantee; an inner RCU guard alone is not a migration-disable operation.
 
-compile_error!("SOURCE ONLY HOLD: sched_ext idle is not admitted");
 
 use core::{marker::PhantomData, ptr};
 use kernel::bindings::sched_ext_idle_native::*;

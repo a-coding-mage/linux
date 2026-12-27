@@ -6,8 +6,6 @@
  * The original compiler/instrumentation owner is build_utility.c.
  */
 #include "sched_cpuacct_bindings.h"
-
-#error "SOURCE ONLY HOLD: scheduler cpuacct is not admitted"
 #ifndef CONFIG_CGROUP_CPUACCT
 #error "cpuacct native primitives require CONFIG_CGROUP_CPUACCT"
 #endif

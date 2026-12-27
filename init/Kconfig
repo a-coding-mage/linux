@@ -2641,32 +2641,27 @@ config RUST_INIT_MM
 	  a saved configuration with this option disabled remains untranslated.
 
 source "kernel/sched/sched_idle_clock.Kconfig"
-source "kernel/sched/sched_core_rust.Kconfig"
-source "kernel/sched/fair.Kconfig"
-source "kernel/sched/rt_rust.Kconfig"
-source "kernel/sched/sched_support_rust.Kconfig"
-source "kernel/sched/deadline.Kconfig"
-source "kernel/sched/psi_rust.Kconfig"
-source "kernel/sched/cputime_rust.Kconfig"
-source "kernel/sched/sched_waiting_rust.Kconfig"
-source "kernel/sched/sched_syscalls_rust.Kconfig"
-source "kernel/sched/sched_loadavg_rust.Kconfig"
-source "kernel/sched/sched_autogroup_rust.Kconfig"
-source "kernel/sched/sched_pelt_rust.Kconfig"
-source "kernel/sched/sched_membarrier_rust.Kconfig"
-source "kernel/sched/sched_debug_rust.Kconfig"
-source "kernel/sched/sched_cpuacct_rust.Kconfig"
-source "kernel/sched/sched_isolation_rust.Kconfig"
-source "kernel/sched/sched_stats_rust.Kconfig"
-source "kernel/sched/sched_cpufreq_rust.Kconfig"
-source "kernel/sched/sched_core_cookie_rust.Kconfig"
-source "kernel/sched/sched_stop_task_rust.Kconfig"
-source "kernel/sched/sched_topology_rust.Kconfig"
-source "kernel/sched/ext/sched_ext_cid_rust.Kconfig"
-source "kernel/sched/ext/sched_ext_arena_rust.Kconfig"
-source "kernel/sched/ext/sched_ext_idle_rust.Kconfig"
-source "kernel/sched/ext/sched_ext_sub_rust.Kconfig"
-source "kernel/sched/ext/sched_ext_core_rust.Kconfig"
+config RUST_BPF_RANGES
+	bool "Rust implementation of the BPF verifier's number ranges"
+	depends on RUST && BPF_SYSCALL
+	default y
+	help
+	  Build kernel/bpf/tnum.c and kernel/bpf/cnum.c from their Rust versions
+	  with the original C interface. The verifier uses them to track the
+	  possible values of a register.
+
+config RUST_PRINTK_SAFE
+	bool "Rust implementation of printk in deadlock-prone contexts"
+	depends on RUST && PRINTK
+	depends on X86_64 || ARM64
+	default y
+	help
+	  Build kernel/printk/printk_safe.c from printk_safe.rs with the original
+	  C interface. The counters and context checks stay native in
+	  printk_safe_helpers.c. Disable this option to retain the original C
+	  implementation.
+
+source "kernel/sched/rust_scheduler.Kconfig"
 source "kernel/task_work_rust.Kconfig"
 source "kernel/nsproxy_rust.Kconfig"
 source "kernel/cred_rust.Kconfig"

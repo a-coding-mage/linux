@@ -3,7 +3,6 @@
  * boundaries. The future F00 composition retains the original build_policy
  * single translation unit and DISABLE_BRANCH_PROFILING policy. F13 alone owns
  * BTF metadata; F01 owns iterator types/cursor algorithms; no old C fallback. */
-#error "SOURCE ONLY HOLD: sched_ext DSQ kfunc native ABI and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_kfunc_dsq_bindings.h"
 

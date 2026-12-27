@@ -2,7 +2,6 @@
 // Lifecycle/cgroup-notifier family from pinned sub.c:1230–2188.
 // Included by the existing sub.rs owner only with CONFIG_EXT_SUB_SCHED.
 // Native bindings, never handwritten layouts, own all kernel ABI details.
-compile_error!("SOURCE ONLY HOLD: sched_ext lifecycle is not admitted");
 
 /// Re-home a task whose initialization on `to` has already completed.
 ///

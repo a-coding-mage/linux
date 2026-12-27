@@ -1,70 +1,77 @@
-// Dependencies supplied by the surrounding kernel translation unit:
-// spinlock_t, gfp_t, lock_class_key, num_possible_cpus, kvmalloc_objs,
-// kvfree, spin_lock_init, lockdep_init_map, and ENOMEM.
+// SPDX-License-Identifier: GPL-2.0
 
-/* Allocate an array of spinlocks to be accessed by a hash. Two arguments
- * indicate the number of elements to allocate in the array. max_size
- * gives the maximum number of elements to allocate. cpu_mult gives the
- * number of locks per CPU to allocate. The size is rounded up
- * to a power of 2 to be suitable as a hash table.
- */
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
-#[allow(non_camel_case_types)]
-pub unsafe fn __alloc_bucket_spinlocks(
-    locks: *mut *mut spinlock_t,
-    locks_mask: *mut ::kernel::ffi::c_uint,
+use crate::percpu::possible_cpus;
+
+type Gfp = c_uint;
+
+const ENOMEM: c_int = 12;
+
+extern "C" {
+    fn kvfree(p: *const c_void);
+
+    // The type of the locks, in bucket_locks_helpers.c.
+    fn lupos_bucket_locks_alloc(n: usize, gfp: Gfp) -> *mut c_void;
+    fn lupos_bucket_locks_init(
+        locks: *mut c_void,
+        i: c_uint,
+        name: *const c_char,
+        key: *mut c_void,
+    );
+}
+
+/// Allocate an array of spinlocks to be accessed by a hash. Two arguments indicate
+/// the number of elements to allocate in the array. `max_size` gives the maximum
+/// number of elements to allocate. `cpu_mult` gives the number of locks per CPU to
+/// allocate. The size is rounded up to a power of 2 to be suitable as a hash table.
+///
+/// # Safety
+/// `locks` and `locks_mask` are valid for writes, `name` is a string that is never
+/// freed, and `key` is a lock class.
+#[no_mangle]
+pub unsafe extern "C" fn __alloc_bucket_spinlocks(
+    locks: *mut *mut c_void,
+    locks_mask: *mut c_uint,
     max_size: usize,
-    cpu_mult: ::kernel::ffi::c_uint,
-    gfp: gfp_t,
-    name: *const ::kernel::ffi::c_char,
-    key: *mut lock_class_key,
-) -> ::kernel::ffi::c_int {
-    let mut tlocks: *mut spinlock_t = core::ptr::null_mut();
-    let mut i: ::kernel::ffi::c_uint;
-    let size: ::kernel::ffi::c_uint;
-
-    // CONFIG_PROVE_LOCKING selects the fixed value in the original build.
-    #[cfg(CONFIG_PROVE_LOCKING)]
-    let mut nr_pcpus: ::kernel::ffi::c_uint = 2;
-    #[cfg(not(CONFIG_PROVE_LOCKING))]
-    let mut nr_pcpus: ::kernel::ffi::c_uint = num_possible_cpus();
-
-    if cpu_mult != 0 {
-        nr_pcpus = core::cmp::min(nr_pcpus, 64u32);
-        size = core::cmp::min(
-            nr_pcpus.wrapping_mul(cpu_mult),
-            max_size as ::kernel::ffi::c_uint,
-        );
+    cpu_mult: c_uint,
+    gfp: Gfp,
+    name: *const c_char,
+    key: *mut c_void,
+) -> c_int {
+    let nr_pcpus = if cfg!(CONFIG_PROVE_LOCKING) {
+        2
     } else {
-        size = max_size as ::kernel::ffi::c_uint;
-    }
+        possible_cpus().count() as c_uint
+    };
+    // C compares `unsigned int`s, too.
+    let max_size = max_size as c_uint;
+    let size = if cpu_mult != 0 {
+        nr_pcpus.min(64).wrapping_mul(cpu_mult).min(max_size)
+    } else {
+        max_size
+    };
 
-    if core::mem::size_of::<spinlock_t>() != 0 {
-        tlocks = kvmalloc_objs::<spinlock_t>(size, gfp);
+    // SAFETY: Guaranteed by the caller. The array has `size` locks.
+    unsafe {
+        let tlocks = lupos_bucket_locks_alloc(size as usize, gfp);
         if tlocks.is_null() {
             return -ENOMEM;
         }
-        i = 0;
-        while i < size {
-            spin_lock_init(tlocks.add(i as usize));
-            lockdep_init_map(
-                &mut (*tlocks.add(i as usize)).dep_map,
-                name,
-                key,
-                0,
-            );
-            i = i.wrapping_add(1);
+        for i in 0..size {
+            lupos_bucket_locks_init(tlocks, i, name, key);
         }
+
+        *locks = tlocks;
+        *locks_mask = size.wrapping_sub(1);
     }
-
-    *locks = tlocks;
-    *locks_mask = size.wrapping_sub(1);
-
     0
 }
 
-pub unsafe fn free_bucket_spinlocks(locks: *mut spinlock_t) {
-    kvfree(locks);
+/// # Safety
+/// `locks` comes from __alloc_bucket_spinlocks(), and nobody uses it.
+#[no_mangle]
+pub unsafe extern "C" fn free_bucket_spinlocks(locks: *mut c_void) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { kvfree(locks) }
 }
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

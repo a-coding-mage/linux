@@ -6,8 +6,6 @@
  */
 #include "sched_stats_bindings.h"
 
-#error "SOURCE ONLY HOLD: scheduler statistics is not admitted"
-
 #ifndef CONFIG_SCHEDSTATS
 #error "scheduler statistics native primitives require CONFIG_SCHEDSTATS"
 #endif

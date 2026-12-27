@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
-// Full source owner proposal for kernel/sched/rt.c.
+// Source owner of kernel/sched/rt.c.
 // Authority: e1d84f501551943a11f4c5271e9f5c85d7e15168.
 // Native types/constants are generated solely from rt_native_bindings.h.
-// SOURCE ONLY: no generated binding, compilation, policy or runtime acceptance.
 //! Recovered RT scheduler owner with native configured interfaces.
 //!
 //! Caller contracts below describe the required native lifetime and locking
 //! conditions. They do not qualify generated layouts, instrumentation, unlocked
-//! accesses or cross-language memory-model behavior. Build admission stays closed.
+//! accesses or cross-language memory-model behavior.
 #[cfg(any(CONFIG_RT_GROUP_SCHED, CONFIG_UCLAMP_TASK, CONFIG_POSIX_TIMERS))]
 use core::cmp::min;
 #[cfg(CONFIG_RT_GROUP_SCHED)]

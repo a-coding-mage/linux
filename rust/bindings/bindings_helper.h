@@ -98,6 +98,7 @@
 #include <linux/reciprocal_div.h>
 #include <linux/refcount.h>
 #include <linux/regulator/consumer.h>
+#include <linux/rmap.h>
 #include <linux/sched.h>
 #include <linux/sort.h>
 #include <linux/security.h>

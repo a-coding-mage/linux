@@ -43,230 +43,367 @@ asynchronous and synchronous parts of the kernel.
 
 */
 
-// C headers: linux/async.h, linux/atomic.h, linux/export.h, linux/ktime.h,
-// linux/pid.h, linux/sched.h, linux/slab.h, linux/wait.h,
-// linux/workqueue.h, and workqueue_internal.h.
+use core::ffi::{c_int, c_uint, c_void};
+use core::mem::{offset_of, size_of};
+use core::ptr::null_mut;
+use core::sync::atomic::AtomicI32;
+use core::sync::atomic::Ordering::Relaxed;
 
-static mut next_cookie: async_cookie_t = 1;
+use crate::layout::{device, work_struct, workqueue_struct, GFP_ATOMIC, GFP_KERNEL};
+use crate::list::{list_add_tail, list_del_init, list_empty, ListHead};
 
-const MAX_WORK: i32 = 32768;
-const ASYNC_COOKIE_MAX: async_cookie_t = u64::MAX; // infinity cookie
+/// `async_cookie_t`.
+type Cookie = u64;
+/// `async_func_t`.
+type Function = unsafe extern "C" fn(data: *mut c_void, cookie: Cookie);
+type WorkFunction = unsafe extern "C" fn(work: *mut work_struct);
 
-static mut async_global_pending: list_head = LIST_HEAD_INIT;
-static mut async_dfl_domain: async_domain = ASYNC_DOMAIN_INIT;
-static mut async_lock: spinlock = DEFINE_SPINLOCK_INIT;
-static mut async_wq: *mut workqueue_struct = core::ptr::null_mut();
+const MAX_WORK: c_int = 32768;
+/// infinity cookie
+const COOKIE_MAX: Cookie = Cookie::MAX;
 
+/// `struct async_domain`.
 #[repr(C)]
-struct async_entry {
-    domain_list: list_head,
-    global_list: list_head,
+pub struct Domain {
+    pending: ListHead,
+    /// Bit 0: async_synchronize_full() waits for this domain too.
+    registered: c_uint,
+}
+
+/// `struct async_entry`.
+#[repr(C)]
+struct Entry {
+    domain_list: ListHead,
+    global_list: ListHead,
     work: work_struct,
-    cookie: async_cookie_t,
-    func: async_func_t,
-    data: *mut core::ffi::c_void,
-    domain: *mut async_domain,
+    cookie: Cookie,
+    func: Function,
+    data: *mut c_void,
 }
 
-static mut async_done: wait_queue_head = DECLARE_WAIT_QUEUE_HEAD_INIT;
-static mut entry_count: atomic_t = ATOMIC_INIT(0);
+// A work has empty structures without lockdep.
+#[allow(improper_ctypes)]
+extern "C" {
+    fn kfree(p: *const c_void);
+    fn queue_work_node(node: c_int, wq: *mut workqueue_struct, work: *mut work_struct) -> bool;
 
-unsafe fn microseconds_since(start: ktime_t) -> i64 {
-    let now: ktime_t = ktime_get();
-    ktime_to_ns(ktime_sub(now, start)) >> 10
+    // The allocator, the lock, the wait queue, the workqueue and the messages, in
+    // async_helpers.c.
+    fn lupos_async_zalloc(size: usize, gfp: c_uint) -> *mut c_void;
+    fn lupos_async_lock() -> usize;
+    fn lupos_async_unlock(flags: usize);
+    fn lupos_async_init_work(work: *mut work_struct, func: WorkFunction);
+    fn lupos_async_wake();
+    fn lupos_async_wait(cookie: Cookie, domain: *mut Domain);
+    fn lupos_async_node(dev: *mut device) -> c_int;
+    fn lupos_async_worker_function() -> Option<WorkFunction>;
+    fn lupos_async_alloc_workqueue() -> *mut workqueue_struct;
+    fn lupos_async_debug_call(cookie: Cookie, func: Function) -> i64;
+    fn lupos_async_debug_return(cookie: Cookie, func: Function, start: i64);
 }
 
-unsafe fn lowest_in_progress(domain: *mut async_domain) -> async_cookie_t {
-    let mut first: *mut async_entry = core::ptr::null_mut();
-    let mut ret: async_cookie_t = ASYNC_COOKIE_MAX;
-    let mut flags: ulong = 0;
+// The lock protects these three.
+static mut NEXT_COOKIE: Cookie = 1;
+/// pending from all registered doms
+static mut GLOBAL_PENDING: ListHead = ListHead {
+    next: &raw mut GLOBAL_PENDING,
+    prev: &raw mut GLOBAL_PENDING,
+};
+static mut DEFAULT_DOMAIN: Domain = Domain {
+    pending: ListHead {
+        next: (&raw mut DEFAULT_DOMAIN).cast(),
+        prev: (&raw mut DEFAULT_DOMAIN).cast(),
+    },
+    registered: 1,
+};
 
-    spin_lock_irqsave(&raw mut async_lock, &mut flags);
+/// Only written by `async_init()`.
+static mut WORKQUEUE: *mut workqueue_struct = null_mut();
 
-    if !domain.is_null() {
-        if !list_empty(&(*domain).pending) {
-            first = list_first_entry(&(*domain).pending, async_entry, domain_list);
+static ENTRY_COUNT: AtomicI32 = AtomicI32::new(0);
+
+/// `lowest_in_progress()`, for the loop in async_helpers.c.
+///
+/// # Safety
+/// `domain` is null or valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn lupos_async_lowest(domain: *mut Domain) -> Cookie {
+    let mut ret = COOKIE_MAX;
+
+    // SAFETY: Guaranteed by the caller. The lock keeps the entries on the lists.
+    unsafe {
+        let flags = lupos_async_lock();
+
+        let (list, offset) = if domain.is_null() {
+            (&raw mut GLOBAL_PENDING, offset_of!(Entry, global_list))
+        } else {
+            (&raw mut (*domain).pending, offset_of!(Entry, domain_list))
+        };
+        if !list_empty(list) {
+            let first = (*list).next.wrapping_byte_sub(offset).cast::<Entry>();
+            ret = (*first).cookie;
         }
-    } else if !list_empty(&raw mut async_global_pending) {
-        first = list_first_entry(&raw mut async_global_pending, async_entry, global_list);
-    }
 
-    if !first.is_null() {
-        ret = (*first).cookie;
+        lupos_async_unlock(flags);
     }
-
-    spin_unlock_irqrestore(&raw mut async_lock, flags);
     ret
 }
 
-/*
- * pick the first pending entry and run it
- */
-unsafe extern "C" fn async_run_entry_fn(work: *mut work_struct) {
-    let entry: *mut async_entry = container_of!(work, async_entry, work);
-    let mut flags: ulong = 0;
-    let calltime: ktime_t;
+/// `async_run_entry_fn()`: pick the first pending entry and run it
+unsafe extern "C" fn run_entry(work: *mut work_struct) {
+    let entry = work
+        .wrapping_byte_sub(offset_of!(Entry, work))
+        .cast::<Entry>();
 
-    /* 1) run (and print duration) */
-    pr_debug!("calling  %lli_%pS @ %i\n", (*entry).cookie as i64,
-        (*entry).func, task_pid_nr(current));
-    calltime = ktime_get();
+    // SAFETY: The work belongs to an entry, which only this function frees.
+    unsafe {
+        // 1) run (and print duration)
+        let start = lupos_async_debug_call((*entry).cookie, (*entry).func);
 
-    ((*entry).func)((*entry).data, (*entry).cookie);
+        ((*entry).func)((*entry).data, (*entry).cookie);
 
-    pr_debug!("initcall %lli_%pS returned after %lld usecs\n",
-        (*entry).cookie as i64, (*entry).func, microseconds_since(calltime));
+        lupos_async_debug_return((*entry).cookie, (*entry).func, start);
 
-    /* 2) remove self from the pending queues */
-    spin_lock_irqsave(&raw mut async_lock, &mut flags);
-    list_del_init(&mut (*entry).domain_list);
-    list_del_init(&mut (*entry).global_list);
+        // 2) remove self from the pending queues
+        let flags = lupos_async_lock();
+        list_del_init(&raw mut (*entry).domain_list);
+        list_del_init(&raw mut (*entry).global_list);
 
-    /* 3) free the entry */
-    kfree(entry as *mut core::ffi::c_void);
-    atomic_dec(&raw mut entry_count);
+        // 3) free the entry
+        kfree(entry.cast());
+        ENTRY_COUNT.fetch_sub(1, Relaxed);
 
-    spin_unlock_irqrestore(&raw mut async_lock, flags);
+        lupos_async_unlock(flags);
 
-    /* 4) wake up any waiters */
-    wake_up(&raw mut async_done);
-}
-
-unsafe fn __async_schedule_node_domain(
-    func: async_func_t,
-    data: *mut core::ffi::c_void,
-    node: i32,
-    domain: *mut async_domain,
-    entry: *mut async_entry,
-) -> async_cookie_t {
-    let newcookie: async_cookie_t;
-    let mut flags: ulong = 0;
-
-    INIT_LIST_HEAD(&mut (*entry).domain_list);
-    INIT_LIST_HEAD(&mut (*entry).global_list);
-    INIT_WORK(&mut (*entry).work, Some(async_run_entry_fn));
-    (*entry).func = func;
-    (*entry).data = data;
-    (*entry).domain = domain;
-
-    spin_lock_irqsave(&raw mut async_lock, &mut flags);
-
-    /* allocate cookie and queue */
-    newcookie = next_cookie;
-    (*entry).cookie = newcookie;
-    next_cookie = next_cookie.wrapping_add(1);
-
-    list_add_tail(&mut (*entry).domain_list, &mut (*domain).pending);
-    if (*domain).registered {
-        list_add_tail(&mut (*entry).global_list, &raw mut async_global_pending);
+        // 4) wake up any waiters
+        lupos_async_wake();
     }
-
-    atomic_inc(&raw mut entry_count);
-    spin_unlock_irqrestore(&raw mut async_lock, flags);
-
-    /* schedule for execution */
-    queue_work_node(node, async_wq, &mut (*entry).work);
-
-    newcookie
 }
 
-/**
- * async_schedule_node_domain - NUMA specific version of async_schedule_domain
- * @func: function to execute asynchronously
- * @data: data pointer to pass to the function
- * @node: NUMA node that we want to schedule this on or close to
- * @domain: the domain
- *
- * Returns an async_cookie_t that may be used for checkpointing later.
- * @domain may be used in the async_synchronize_*_domain() functions to
- * wait within a certain synchronization domain rather than globally.
- *
- * Note: This function may be called from atomic or non-atomic contexts.
- *
- * The node requested will be honored on a best effort basis. If the node
- * has no CPUs associated with it then the work is distributed among all
- * available CPUs.
- */
-#[no_mangle]
-pub unsafe extern "C" fn async_schedule_node_domain(func: async_func_t, data: *mut core::ffi::c_void,
-    node: i32, domain: *mut async_domain) -> async_cookie_t {
-    let entry = kzalloc_obj::<async_entry>(GFP_ATOMIC);
-    if entry.is_null() || atomic_read(&raw mut entry_count) > MAX_WORK {
-        kfree(entry as *mut core::ffi::c_void);
-        let mut flags: ulong = 0;
-        spin_lock_irqsave(&raw mut async_lock, &mut flags);
-        let newcookie = next_cookie;
-        next_cookie = next_cookie.wrapping_add(1);
-        spin_unlock_irqrestore(&raw mut async_lock, flags);
-        func(data, newcookie);
-        return newcookie;
+/// The next cookie.
+///
+/// # Safety
+/// The caller holds the lock.
+unsafe fn new_cookie() -> Cookie {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let cookie = NEXT_COOKIE;
+        NEXT_COOKIE = cookie.wrapping_add(1);
+        cookie
     }
-    __async_schedule_node_domain(func, data, node, domain, entry)
 }
 
-/** async_schedule_node - NUMA specific version of async_schedule */
-#[no_mangle]
-pub unsafe extern "C" fn async_schedule_node(func: async_func_t, data: *mut core::ffi::c_void,
-    node: i32) -> async_cookie_t {
-    async_schedule_node_domain(func, data, node, &raw mut async_dfl_domain)
+/// `__async_schedule_node_domain()`.
+///
+/// # Safety
+/// `entry` is new, `domain` is valid and `func` takes `data`.
+unsafe fn schedule_entry(
+    func: Function,
+    data: *mut c_void,
+    node: c_int,
+    domain: *mut Domain,
+    entry: *mut Entry,
+) -> Cookie {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        for list in [&raw mut (*entry).domain_list, &raw mut (*entry).global_list] {
+            (*list).next = list;
+            (*list).prev = list;
+        }
+        lupos_async_init_work(&raw mut (*entry).work, run_entry);
+        (*entry).func = func;
+        (*entry).data = data;
+
+        let flags = lupos_async_lock();
+
+        // allocate cookie and queue
+        let cookie = new_cookie();
+        (*entry).cookie = cookie;
+
+        list_add_tail(&raw mut (*entry).domain_list, &raw mut (*domain).pending);
+        if (*domain).registered & 1 != 0 {
+            list_add_tail(&raw mut (*entry).global_list, &raw mut GLOBAL_PENDING);
+        }
+
+        ENTRY_COUNT.fetch_add(1, Relaxed);
+        lupos_async_unlock(flags);
+
+        // schedule for execution
+        queue_work_node(node, WORKQUEUE, &raw mut (*entry).work);
+
+        cookie
+    }
 }
 
-/** async_schedule_dev_nocall - A simplified variant of async_schedule_dev() */
+/// A new entry, or null if we're out of memory or if there's too much work pending already.
+fn new_entry(gfp: c_uint) -> *mut Entry {
+    // SAFETY: These functions have no requirements.
+    unsafe {
+        let entry = lupos_async_zalloc(size_of::<Entry>(), gfp).cast::<Entry>();
+
+        if !entry.is_null() && ENTRY_COUNT.load(Relaxed) > MAX_WORK {
+            kfree(entry.cast());
+            return null_mut();
+        }
+        entry
+    }
+}
+
+/// NUMA specific version of async_schedule_domain.
+///
+/// Returns an async_cookie_t that may be used for checkpointing later.
+/// `domain` may be used in the async_synchronize_*_domain() functions to
+/// wait within a certain synchronization domain rather than globally.
+///
+/// Note: This function may be called from atomic or non-atomic contexts.
+///
+/// The node requested will be honored on a best effort basis. If the node
+/// has no CPUs associated with it then the work is distributed among all
+/// available CPUs.
+///
+/// # Safety
+/// `domain` stays valid until the function has run, and `func` takes `data`.
 #[no_mangle]
-pub unsafe extern "C" fn async_schedule_dev_nocall(func: async_func_t, dev: *mut device) -> bool {
-    let entry = kzalloc_obj::<async_entry>(GFP_KERNEL);
-    if entry.is_null() || atomic_read(&raw mut entry_count) > MAX_WORK {
-        kfree(entry as *mut core::ffi::c_void);
+pub unsafe extern "C" fn async_schedule_node_domain(
+    func: Function,
+    data: *mut c_void,
+    node: c_int,
+    domain: *mut Domain,
+) -> Cookie {
+    // allow irq-off callers
+    let entry = new_entry(GFP_ATOMIC);
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        // If we're out of memory or if there's too much work
+        // pending already, we execute synchronously.
+        if entry.is_null() {
+            let flags = lupos_async_lock();
+            let cookie = new_cookie();
+            lupos_async_unlock(flags);
+
+            // low on memory.. run synchronously
+            func(data, cookie);
+            return cookie;
+        }
+
+        schedule_entry(func, data, node, domain, entry)
+    }
+}
+
+/// NUMA specific version of async_schedule.
+///
+/// Returns an async_cookie_t that may be used for checkpointing later.
+/// Note: This function may be called from atomic or non-atomic contexts.
+///
+/// The node requested will be honored on a best effort basis. If the node
+/// has no CPUs associated with it then the work is distributed among all
+/// available CPUs.
+///
+/// # Safety
+/// `func` takes `data`.
+#[no_mangle]
+pub unsafe extern "C" fn async_schedule_node(
+    func: Function,
+    data: *mut c_void,
+    node: c_int,
+) -> Cookie {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { async_schedule_node_domain(func, data, node, &raw mut DEFAULT_DOMAIN) }
+}
+
+/// A simplified variant of async_schedule_dev().
+///
+/// `dev` is used as both the argument for the function and to provide NUMA
+/// context for where to run the function.
+///
+/// If the asynchronous execution of `func` is scheduled successfully, return
+/// true. Otherwise, do nothing and return false, unlike async_schedule_dev()
+/// that will run the function synchronously then.
+///
+/// # Safety
+/// `dev` is valid and `func` takes it.
+#[no_mangle]
+pub unsafe extern "C" fn async_schedule_dev_nocall(func: Function, dev: *mut device) -> bool {
+    let entry = new_entry(GFP_KERNEL);
+
+    // Give up if there is no memory or too much work.
+    if entry.is_null() {
         return false;
     }
-    __async_schedule_node_domain(func, dev as *mut core::ffi::c_void,
-        dev_to_node(dev), &raw mut async_dfl_domain, entry);
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let node = lupos_async_node(dev);
+        schedule_entry(func, dev.cast(), node, &raw mut DEFAULT_DOMAIN, entry);
+    }
     true
 }
 
+/// Synchronize all asynchronous function calls.
+///
+/// This function waits until all asynchronous function calls have been done.
 #[no_mangle]
-pub unsafe extern "C" fn async_synchronize_full() {
-    async_synchronize_full_domain(core::ptr::null_mut());
+pub extern "C" fn async_synchronize_full() {
+    // SAFETY: Null is for all registered domains.
+    unsafe { async_synchronize_full_domain(null_mut()) };
 }
 
+/// Synchronize all asynchronous function within a certain domain.
+///
+/// This function waits until all asynchronous function calls for the
+/// synchronization domain specified by `domain` have been done.
+///
+/// # Safety
+/// `domain` is null or valid.
 #[no_mangle]
-pub unsafe extern "C" fn async_synchronize_full_domain(domain: *mut async_domain) {
-    async_synchronize_cookie_domain(ASYNC_COOKIE_MAX, domain);
+pub unsafe extern "C" fn async_synchronize_full_domain(domain: *mut Domain) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { async_synchronize_cookie_domain(COOKIE_MAX, domain) };
 }
 
+/// Synchronize asynchronous function calls within a certain domain with cookie checkpointing.
+///
+/// This function waits until all asynchronous function calls for the
+/// synchronization domain specified by `domain` (null for all registered domains)
+/// submitted prior to `cookie` have been done.
+///
+/// # Safety
+/// `domain` is null or valid.
 #[no_mangle]
-pub unsafe extern "C" fn async_synchronize_cookie_domain(cookie: async_cookie_t,
-    domain: *mut async_domain) {
-    let starttime: ktime_t;
-    pr_debug!("async_waiting @ %i\n", task_pid_nr(current));
-    starttime = ktime_get();
-    wait_event!(&raw mut async_done, lowest_in_progress(domain) >= cookie);
-    pr_debug!("async_continuing @ %i after %lli usec\n", task_pid_nr(current),
-        microseconds_since(starttime));
+pub unsafe extern "C" fn async_synchronize_cookie_domain(cookie: Cookie, domain: *mut Domain) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { lupos_async_wait(cookie, domain) };
 }
 
+/// Synchronize asynchronous function calls with cookie checkpointing.
+///
+/// This function waits until all asynchronous function calls prior to `cookie`
+/// have been done.
 #[no_mangle]
-pub unsafe extern "C" fn async_synchronize_cookie(cookie: async_cookie_t) {
-    async_synchronize_cookie_domain(cookie, &raw mut async_dfl_domain);
+pub extern "C" fn async_synchronize_cookie(cookie: Cookie) {
+    // SAFETY: The domain is always valid.
+    unsafe { async_synchronize_cookie_domain(cookie, &raw mut DEFAULT_DOMAIN) };
 }
 
+/// Is the current task an async worker task?
 #[no_mangle]
-pub unsafe extern "C" fn current_is_async() -> bool {
-    let worker = current_wq_worker();
-    !worker.is_null() && (*worker).current_func == Some(async_run_entry_fn)
+pub extern "C" fn current_is_async() -> bool {
+    // SAFETY: The function has no requirements.
+    let func = unsafe { lupos_async_worker_function() };
+
+    func.is_some_and(|func| func as usize == run_entry as WorkFunction as usize)
 }
 
-pub unsafe extern "C" fn async_init() {
-    /*
-     * Async can schedule a number of interdependent work items. However,
-     * unbound workqueues can handle only upto min_active interdependent
-     * work items. The default min_active of 8 isn't sufficient for async
-     * and can lead to stalls. Let's use a dedicated workqueue with raised
-     * min_active.
-     */
-    async_wq = alloc_workqueue(c"async".as_ptr(), WQ_UNBOUND, 0);
-    BUG_ON(async_wq.is_null());
-    workqueue_set_min_active(async_wq, WQ_DFL_ACTIVE);
+/// Allocate the workqueue at boot.
+#[no_mangle]
+#[link_section = ".init.text"]
+pub extern "C" fn async_init() {
+    // Async can schedule a number of interdependent work items. However,
+    // unbound workqueues can handle only upto min_active interdependent
+    // work items. The default min_active of 8 isn't sufficient for async
+    // and can lead to stalls. Let's use a dedicated workqueue with raised
+    // min_active.
+    // SAFETY: Called once at boot, before anyone uses the workqueue.
+    unsafe { WORKQUEUE = lupos_async_alloc_workqueue() };
 }
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

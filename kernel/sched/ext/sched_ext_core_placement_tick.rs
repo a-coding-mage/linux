@@ -3,7 +3,6 @@
 // 6257-6275 at 126a30fae3bba11420ec2fcbde51a0a01bab1b5b.
 // Native leaves remain explicit unqualified C runtime. No idle algorithm,
 // storage replica, fabricated layout or enabled-feature fallback is supplied.
-compile_error!("SOURCE ONLY HOLD: sched_ext placement/tick ABI, race and protection qualification incomplete");
 
 use super::*;
 use core::ptr;

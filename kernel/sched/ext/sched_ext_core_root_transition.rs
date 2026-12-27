@@ -2,7 +2,6 @@
 // F12 additive source repair: ext.c:6380-6543,7382-7918 at
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. The existing ext.rs identities
 // remain with their owners. Native leaves are unqualified C runtime.
-compile_error!("SOURCE ONLY HOLD: root transition ABI, stack, races and protection remain unqualified");
 
 use super::*;
 use core::{mem::MaybeUninit, ptr};

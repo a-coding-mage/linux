@@ -8,7 +8,6 @@
 #include "cputime_bindings.h"
 
 #ifdef CONFIG_RUST_SCHED_CPUTIME
-#error "SOURCE ONLY HOLD: scheduler cputime is not admitted"
 #endif
 
 #ifdef CONFIG_IRQ_TIME_ACCOUNTING

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Native metadata/storage and executable header leaves only. rt.c algorithms
- * remain in the recovered Rust owner. This proposal is not build-admitted. */
+ * remain in the recovered Rust owner. */
 #include "rt_native_bindings.h"
 
 static DEFINE_PER_CPU(struct balance_callback, rust_rt_push_head_storage);

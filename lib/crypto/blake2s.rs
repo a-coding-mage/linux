@@ -5,13 +5,29 @@
  * This is an implementation of the BLAKE2s hash and PRF functions.
  *
  * Information: https://blake2.net/
+ *
  */
 
-// Dependencies supplied by the surrounding kernel translation:
-// blake2s_ctx, BLAKE2S_BLOCK_SIZE, BLAKE2S_IV0..BLAKE2S_IV7,
-// ror32, le32_to_cpu_array, cpu_to_le32_array, memzero_explicit.
+use super::memzero::memzero_explicit;
+use core::ffi::c_uint;
 
-static blake2s_sigma: [[u8; 16]; 10] = [
+const BLOCK_SIZE: usize = 64;
+const IV: [u32; 8] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
+
+/// `struct blake2s_ctx`.
+#[repr(C)]
+pub struct Blake2sCtx {
+    h: [u32; 8],
+    t: [u32; 2],
+    f: [u32; 2],
+    buf: [u8; BLOCK_SIZE],
+    buflen: c_uint,
+    outlen: c_uint,
+}
+
+const SIGMA: [[u8; 16]; 10] = [
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
     [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
     [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
@@ -24,88 +40,149 @@ static blake2s_sigma: [[u8; 16]; 10] = [
     [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
 ];
 
-#[inline]
-unsafe fn blake2s_increment_counter(ctx: *mut blake2s_ctx, inc: u32) {
-    (*ctx).t[0] = (*ctx).t[0].wrapping_add(inc);
-    (*ctx).t[1] = (*ctx).t[1].wrapping_add(((*ctx).t[0] < inc) as u32);
+extern "C" {
+    /// The compression function for this processor, in blake2s_helpers.c.
+    fn lupos_blake2s_compress(ctx: *mut Blake2sCtx, data: *const u8, nblocks: usize, inc: u32);
 }
 
-unsafe fn blake2s_compress_generic(
-    ctx: *mut blake2s_ctx,
-    mut data: *const u8,
-    mut nblocks: usize,
+/// The compression function without special instructions.
+///
+/// # Safety
+/// `ctx` is initialised and `data`, which may be its buffer, has `nblocks`
+/// blocks.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_blake2s_compress_generic(
+    ctx: *mut Blake2sCtx,
+    data: *const u8,
+    nblocks: usize,
     inc: u32,
 ) {
-    let mut m = [0u32; 16];
-    let mut v = [0u32; 16];
+    // SAFETY: Guaranteed by the caller. The buffer is not in these fields.
+    let (h, t, f) = unsafe { (&mut (*ctx).h, &mut (*ctx).t, &(*ctx).f) };
 
-    while nblocks > 0 {
-        blake2s_increment_counter(ctx, inc);
-        core::ptr::copy_nonoverlapping(data, m.as_mut_ptr() as *mut u8, BLAKE2S_BLOCK_SIZE);
-        le32_to_cpu_array(m.as_mut_ptr(), m.len());
-        core::ptr::copy_nonoverlapping((*ctx).h.as_ptr(), v.as_mut_ptr(), 8);
-        v[8] = BLAKE2S_IV0;
-        v[9] = BLAKE2S_IV1;
-        v[10] = BLAKE2S_IV2;
-        v[11] = BLAKE2S_IV3;
-        v[12] = BLAKE2S_IV4 ^ (*ctx).t[0];
-        v[13] = BLAKE2S_IV5 ^ (*ctx).t[1];
-        v[14] = BLAKE2S_IV6 ^ (*ctx).f[0];
-        v[15] = BLAKE2S_IV7 ^ (*ctx).f[1];
+    for block in 0..nblocks {
+        let mut m = [0; 16];
+        // SAFETY: Guaranteed by the caller.
+        let bytes = unsafe { &*data.add(block * BLOCK_SIZE).cast::<[u8; BLOCK_SIZE]>() };
+        for (word, bytes) in m.iter_mut().zip(bytes.chunks_exact(4)) {
+            *word = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        }
+
+        let (count, carry) = t[0].overflowing_add(inc);
+        t[0] = count;
+        t[1] = t[1].wrapping_add(carry.into());
+
+        let mut v = [
+            h[0],
+            h[1],
+            h[2],
+            h[3],
+            h[4],
+            h[5],
+            h[6],
+            h[7],
+            IV[0],
+            IV[1],
+            IV[2],
+            IV[3],
+            IV[4] ^ t[0],
+            IV[5] ^ t[1],
+            IV[6] ^ f[0],
+            IV[7] ^ f[1],
+        ];
 
         macro_rules! g {
-            ($r:expr, $i:expr, $a:expr, $b:expr, $c:expr, $d:expr) => {{
-                $a = $a.wrapping_add($b).wrapping_add(m[blake2s_sigma[$r][$i * 2] as usize]);
-                $d = ror32($d ^ $a, 16);
-                $c = $c.wrapping_add($d);
-                $b = ror32($b ^ $c, 12);
-                $a = $a.wrapping_add($b).wrapping_add(m[blake2s_sigma[$r][$i * 2 + 1] as usize]);
-                $d = ror32($d ^ $a, 8);
-                $c = $c.wrapping_add($d);
-                $b = ror32($b ^ $c, 7);
-            }};
+            ($r:literal, $i:literal, $a:literal, $b:literal, $c:literal, $d:literal) => {
+                v[$a] = v[$a]
+                    .wrapping_add(v[$b])
+                    .wrapping_add(m[SIGMA[$r][2 * $i] as usize]);
+                v[$d] = (v[$d] ^ v[$a]).rotate_right(16);
+                v[$c] = v[$c].wrapping_add(v[$d]);
+                v[$b] = (v[$b] ^ v[$c]).rotate_right(12);
+                v[$a] = v[$a]
+                    .wrapping_add(v[$b])
+                    .wrapping_add(m[SIGMA[$r][2 * $i + 1] as usize]);
+                v[$d] = (v[$d] ^ v[$a]).rotate_right(8);
+                v[$c] = v[$c].wrapping_add(v[$d]);
+                v[$b] = (v[$b] ^ v[$c]).rotate_right(7);
+            };
         }
-
-        for r in 0..10 {
-            g!(r, 0, v[0], v[4], v[8], v[12]); g!(r, 1, v[1], v[5], v[9], v[13]);
-            g!(r, 2, v[2], v[6], v[10], v[14]); g!(r, 3, v[3], v[7], v[11], v[15]);
-            g!(r, 4, v[0], v[5], v[10], v[15]); g!(r, 5, v[1], v[6], v[11], v[12]);
-            g!(r, 6, v[2], v[7], v[8], v[13]); g!(r, 7, v[3], v[4], v[9], v[14]);
+        // Unrolled, so that the SIGMA values are constants.
+        macro_rules! rounds {
+            ($($r:literal)*) => {$(
+                g!($r, 0, 0, 4, 8, 12);
+                g!($r, 1, 1, 5, 9, 13);
+                g!($r, 2, 2, 6, 10, 14);
+                g!($r, 3, 3, 7, 11, 15);
+                g!($r, 4, 0, 5, 10, 15);
+                g!($r, 5, 1, 6, 11, 12);
+                g!($r, 6, 2, 7, 8, 13);
+                g!($r, 7, 3, 4, 9, 14);
+            )*};
         }
-        for i in 0..8 { (*ctx).h[i] ^= v[i] ^ v[i + 8]; }
-        data = data.add(BLAKE2S_BLOCK_SIZE);
-        nblocks -= 1;
+        rounds!(0 1 2 3 4 5 6 7 8 9);
+
+        for i in 0..8 {
+            h[i] ^= v[i] ^ v[i + 8];
+        }
     }
 }
 
-#[inline]
-unsafe fn blake2s_set_lastblock(ctx: *mut blake2s_ctx) { (*ctx).f[0] = u32::MAX; }
+/// # Safety
+/// `ctx` is initialised and `input` has `inlen` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn blake2s_update(
+    ctx: *mut Blake2sCtx,
+    mut input: *const u8,
+    mut inlen: usize,
+) {
+    if inlen == 0 {
+        return;
+    }
 
-pub unsafe fn blake2s_update(ctx: *mut blake2s_ctx, mut input: *const u8, mut inlen: usize) {
-    let fill = BLAKE2S_BLOCK_SIZE - (*ctx).buflen;
-    if inlen == 0 { return; }
-    if inlen > fill {
-        core::ptr::copy_nonoverlapping(input, (*ctx).buf.as_mut_ptr().add((*ctx).buflen), fill);
-        blake2s_compress_generic(ctx, (*ctx).buf.as_ptr(), 1, BLAKE2S_BLOCK_SIZE as u32);
-        (*ctx).buflen = 0; input = input.add(fill); inlen -= fill;
+    // SAFETY: Guaranteed by the caller; the buffer always holds the last data,
+    // because its block is marked.
+    unsafe {
+        let buf = (&raw mut (*ctx).buf).cast::<u8>();
+        let fill = BLOCK_SIZE - (*ctx).buflen as usize;
+
+        if inlen > fill {
+            buf.add((*ctx).buflen as usize)
+                .copy_from_nonoverlapping(input, fill);
+            lupos_blake2s_compress(ctx, buf, 1, BLOCK_SIZE as u32);
+            (*ctx).buflen = 0;
+            input = input.add(fill);
+            inlen -= fill;
+        }
+        if inlen > BLOCK_SIZE {
+            let nblocks = inlen.div_ceil(BLOCK_SIZE) - 1;
+
+            lupos_blake2s_compress(ctx, input, nblocks, BLOCK_SIZE as u32);
+            input = input.add(BLOCK_SIZE * nblocks);
+            inlen -= BLOCK_SIZE * nblocks;
+        }
+        buf.add((*ctx).buflen as usize)
+            .copy_from_nonoverlapping(input, inlen);
+        (*ctx).buflen += inlen as c_uint;
     }
-    if inlen > BLAKE2S_BLOCK_SIZE {
-        let nblocks = (inlen + BLAKE2S_BLOCK_SIZE - 1) / BLAKE2S_BLOCK_SIZE;
-        blake2s_compress_generic(ctx, input, nblocks - 1, BLAKE2S_BLOCK_SIZE as u32);
-        input = input.add(BLAKE2S_BLOCK_SIZE * (nblocks - 1));
-        inlen -= BLAKE2S_BLOCK_SIZE * (nblocks - 1);
-    }
-    core::ptr::copy_nonoverlapping(input, (*ctx).buf.as_mut_ptr().add((*ctx).buflen), inlen);
-    (*ctx).buflen += inlen;
 }
 
-pub unsafe fn blake2s_final(ctx: *mut blake2s_ctx, out: *mut u8) {
-    blake2s_set_lastblock(ctx);
-    core::ptr::write_bytes((*ctx).buf.as_mut_ptr().add((*ctx).buflen), 0, BLAKE2S_BLOCK_SIZE - (*ctx).buflen);
-    blake2s_compress_generic(ctx, (*ctx).buf.as_ptr(), 1, (*ctx).buflen as u32);
-    cpu_to_le32_array((*ctx).h.as_mut_ptr(), (*ctx).h.len());
-    core::ptr::copy_nonoverlapping((*ctx).h.as_ptr() as *const u8, out, (*ctx).outlen);
-    memzero_explicit(ctx as *mut u8, core::mem::size_of::<blake2s_ctx>());
-}
+/// # Safety
+/// `ctx` is initialised and `out` has room for the digest.
+#[no_mangle]
+pub unsafe extern "C" fn blake2s_final(ctx: *mut Blake2sCtx, out: *mut u8) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let buf = (&raw mut (*ctx).buf).cast::<u8>();
+        let buflen = (*ctx).buflen as usize;
 
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
+        (*ctx).f[0] = u32::MAX; // The last block.
+        buf.add(buflen).write_bytes(0, BLOCK_SIZE - buflen); // Padding
+        lupos_blake2s_compress(ctx, buf, 1, (*ctx).buflen);
+        for word in &mut (*ctx).h {
+            *word = word.to_le();
+        }
+        out.copy_from_nonoverlapping((&raw const (*ctx).h).cast(), (*ctx).outlen as usize);
+        memzero_explicit(ctx);
+    }
+}

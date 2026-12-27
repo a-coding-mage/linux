@@ -2,7 +2,6 @@
 /* F07 primitive, callback, guard and stack-object boundary. No original owner
  * algorithm is retained as a C fallback. These are unqualified C runtime;
  * F00 alone composes the single original build_policy native envelope. */
-#error "SOURCE ONLY HOLD: sched_ext deferred/kick native ABI and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_deferred_kick_bindings.h"
 

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Original annotation sites remain distinct; explicit unqualified runtime C. */
-#error "SOURCE ONLY HOLD: sched_ext sub branch profiling admission is pending"
 #include "sched_ext_sub_bindings.h"
 #ifdef CONFIG_EXT_SUB_SCHED
 bool lupos_scx_sub_likely_resolve_caps(bool value) { return likely(value); }

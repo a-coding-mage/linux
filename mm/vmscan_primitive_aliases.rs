@@ -337,7 +337,7 @@ use b::rust_vs___update_lru_size as __update_lru_size;
 use b::rust_vs_lruvec_live_lock_irq as lruvec_live_lock_irq;
 #[cfg(CONFIG_LRU_GEN)]
 use b::rust_vs_mapping_unevictable as mapping_unevictable;
-#[cfg(CONFIG_LRU_GEN)]
+#[cfg(all(CONFIG_LRU_GEN, CONFIG_MEMCG))]
 use b::rust_vs_mem_cgroup_from_task as mem_cgroup_from_task;
 #[cfg(CONFIG_LRU_GEN)]
 use b::rust_vs_mem_cgroup_get_from_id as mem_cgroup_get_from_id;

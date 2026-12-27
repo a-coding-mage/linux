@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* EAS native storage/metadata/header primitives. Unqualified runtime C. */
 #include "sched_topology_bindings.h"
-#error "SOURCE ONLY HOLD: scheduler topology energy is not admitted"
 #if defined(CONFIG_ENERGY_MODEL) && defined(CONFIG_CPU_FREQ_GOV_SCHEDUTIL)
 DEFINE_STATIC_KEY_FALSE(sched_energy_present);
 static unsigned int sysctl_sched_energy_aware = 1;

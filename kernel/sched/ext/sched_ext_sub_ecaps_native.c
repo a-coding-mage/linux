@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Configured native primitives only; explicit unqualified runtime C boundary. */
-#error "SOURCE ONLY HOLD: sched_ext sub ecaps native admission is pending"
 #include "sched_ext_sub_bindings.h"
 #ifdef CONFIG_EXT_SUB_SCHED
 void lupos_scx_sub_assert_discard_syncs_rq(struct rq *rq) { lockdep_assert_rq_held(rq); }

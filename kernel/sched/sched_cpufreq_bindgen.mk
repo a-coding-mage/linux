@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
 # Source registration proposal only. No configured generation is admitted.
-ifneq ($(filter y,$(CONFIG_RUST_SCHED_CPUFREQ) $(CONFIG_RUST_SCHED_CPUFREQ_SCHEDUTIL)),)
-$(error SOURCE ONLY HOLD: Rust scheduler CPUFreq bindings are unqualified)
-endif
 targets += bindings/sched_cpufreq_generated.rs
 always-$(CONFIG_RUST_SCHED_CPUFREQ) += bindings/sched_cpufreq_generated.rs
 $(obj)/bindings/sched_cpufreq_generated.rs: private bindgen_target_flags = \

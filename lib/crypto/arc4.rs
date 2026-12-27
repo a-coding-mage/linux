@@ -7,36 +7,47 @@
  * Jon Oberheide <jon@oberheide.org>
  */
 
-// The corresponding C implementation includes <crypto/arc4.h>, which
-// supplies this context type.
+use core::ffi::{c_int, c_uint};
+
+/// `struct arc4_ctx`. Every element of `s`, `x` and `y` is below 256.
 #[repr(C)]
 pub struct arc4_ctx {
-    pub x: u32,
-    pub y: u32,
-    pub S: [u32; 256],
+    s: [u32; 256],
+    x: u32,
+    y: u32,
 }
 
-pub unsafe fn arc4_setkey(
+/// Sets the key.
+///
+/// # Safety
+/// `ctx` is writable, and `in_key` is readable for `key_len` bytes, at least 1.
+#[no_mangle]
+pub unsafe extern "C" fn arc4_setkey(
     ctx: *mut arc4_ctx,
     in_key: *const u8,
-    key_len: u32,
-) -> i32 {
-    let mut j: u32 = 0;
-    let mut k: u32 = 0;
+    key_len: c_uint,
+) -> c_int {
+    // SAFETY: ctx is valid and owned by the caller. Its fields are plain
+    // integers, so any previous contents are valid.
+    let ctx = unsafe { &mut *ctx };
+    let mut j = 0u32;
+    let mut k = 0u32;
 
-    (*ctx).x = 1;
-    (*ctx).y = 0;
+    ctx.x = 1;
+    ctx.y = 0;
 
-    for i in 0..256usize {
-        (*ctx).S[i] = i as u32;
+    for (i, s) in ctx.s.iter_mut().enumerate() {
+        *s = i as u32;
     }
 
-    for i in 0..256usize {
-        let a: u32 = (*ctx).S[i];
+    for i in 0..256 {
+        let a = ctx.s[i];
 
-        j = (j + *in_key.add(k as usize) as u32 + a) & 0xff;
-        (*ctx).S[i] = (*ctx).S[j as usize];
-        (*ctx).S[j as usize] = a;
+        // SAFETY: k < key_len, or k is 0.
+        let key = u32::from(unsafe { *in_key.add(k as usize) });
+        j = j.wrapping_add(key).wrapping_add(a) & 0xff;
+        ctx.s[i] = ctx.s[j as usize];
+        ctx.s[j as usize] = a;
         k += 1;
         if k >= key_len {
             k = 0;
@@ -46,34 +57,48 @@ pub unsafe fn arc4_setkey(
     0
 }
 
-pub unsafe fn arc4_crypt(
+/// Encrypts or decrypts `len` bytes.
+///
+/// # Safety
+/// `ctx` was set up by arc4_setkey(). `input` is readable and `out` writable for
+/// `len` bytes; they may be the same buffer.
+#[no_mangle]
+pub unsafe extern "C" fn arc4_crypt(
     ctx: *mut arc4_ctx,
     mut out: *mut u8,
     mut input: *const u8,
-    mut len: u32,
+    mut len: c_uint,
 ) {
     if len == 0 {
         return;
     }
 
-    let mut x: u32 = (*ctx).x;
-    let mut y: u32 = (*ctx).y;
+    // SAFETY: ctx is valid and owned by the caller.
+    let ctx = unsafe { &mut *ctx };
+    let s = &mut ctx.s;
+    // The masks only show the compiler that no index is out of range.
+    let at = |i: u32| (i & 0xff) as usize;
+    let mut x = ctx.x;
+    let mut y = ctx.y;
 
-    let mut a: u32 = (*ctx).S[x as usize];
-    y = (y + a) & 0xff;
-    let mut b: u32 = (*ctx).S[y as usize];
+    let mut a = s[at(x)];
+    y = y.wrapping_add(a) & 0xff;
+    let mut b = s[at(y)];
 
     loop {
-        (*ctx).S[y as usize] = a;
-        a = (a + b) & 0xff;
-        (*ctx).S[x as usize] = b;
-        x = (x + 1) & 0xff;
-        let ta: u32 = (*ctx).S[x as usize];
-        let ty: u32 = (y + ta) & 0xff;
-        let tb: u32 = (*ctx).S[ty as usize];
-        *out = *input ^ (*ctx).S[a as usize] as u8;
-        out = out.add(1);
-        input = input.add(1);
+        s[at(y)] = a;
+        a = a.wrapping_add(b) & 0xff;
+        s[at(x)] = b;
+        x = x.wrapping_add(1) & 0xff;
+        let ta = s[at(x)];
+        let ty = y.wrapping_add(ta) & 0xff;
+        let tb = s[at(ty)];
+        // SAFETY: both buffers have `len` more bytes.
+        unsafe {
+            *out = *input ^ s[at(a)] as u8;
+            out = out.add(1);
+            input = input.add(1);
+        }
         len -= 1;
         if len == 0 {
             break;
@@ -83,13 +108,6 @@ pub unsafe fn arc4_crypt(
         b = tb;
     }
 
-    (*ctx).x = x;
-    (*ctx).y = y;
+    ctx.x = x;
+    ctx.y = y;
 }
-
-// EXPORT_SYMBOL(arc4_setkey);
-// EXPORT_SYMBOL(arc4_crypt);
-// MODULE_DESCRIPTION("ARC4 Cipher Algorithm");
-// MODULE_LICENSE("GPL");
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

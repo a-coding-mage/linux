@@ -1735,6 +1735,36 @@ config ARCH_HAS_LAZY_MMU_MODE
 	  MMU-related architectural state to be deferred until the mode is
 	  exited. See <linux/pgtable.h> for details.
 
+config RUST_RMAP_INTERVAL_TREE
+	bool "Rust implementation of the reverse mapping interval trees"
+	depends on RUST && 64BIT && MMU
+	default y
+	help
+	  Build the interval trees that find the mappings of a file or
+	  anonymous page from mm/interval_tree.rs with the original C
+	  interface.
+
+config RUST_MACCESS
+	bool "Rust implementation of accesses to memory that may be invalid"
+	depends on RUST && MMU
+	default y
+	help
+	  Build the *_nofault() copy and string functions of mm/maccess.c from
+	  mm/maccess.rs with the original exported C interface. Each access that
+	  may fault stays native, with its exception table entry, in
+	  mm/maccess_helpers.c. Disable this option to retain the original C
+	  implementation.
+
+config MACCESS_KUNIT_TEST
+	bool "KUnit tests for accesses to memory that may be invalid" if !KUNIT_ALL_TESTS
+	depends on KUNIT=y && MMU
+	default KUNIT_ALL_TESTS
+	help
+	  Check that the *_nofault() functions copy up to the end of mapped
+	  kernel and user memory and return -EFAULT behind it.
+
+	  If unsure, say N.
+
 config LAZY_MMU_MODE_KUNIT_TEST
 	tristate "KUnit tests for the lazy MMU mode" if !KUNIT_ALL_TESTS
 	depends on ARCH_HAS_LAZY_MMU_MODE

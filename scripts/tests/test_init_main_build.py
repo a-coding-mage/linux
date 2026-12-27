@@ -39,15 +39,20 @@ class InitMainBuild(unittest.TestCase):
                           (ROOT / 'init/Kconfig').read_text())
         self.assertIsNotNone(found)
         dependencies = ('RUST', 'X86_64', 'ARM64', 'HAS_SEPARATE_PREEMPT_RESCHED_BITS',
-                        'PARAVIRT_XXL', 'ARM64_PSEUDO_NMI', 'GCC_PLUGIN_LATENT_ENTROPY')
+                        'PARAVIRT_XXL', 'ARM64_PSEUDO_NMI', 'GCC_PLUGIN_LATENT_ENTROPY',
+                        'RUST_NATIVE_POLICY_SUPPORTED', 'STACKPROTECTOR', 'KASAN', 'KCSAN')
         source = self.work / 'Kconfig'
         source.write_text(''.join('config ' + name + '\n\tbool "' + name + '"\n\n'
                                   for name in dependencies) + found.group())
         baseline = dict.fromkeys(dependencies, False)
-        baseline.update(RUST=True, X86_64=True, HAS_SEPARATE_PREEMPT_RESCHED_BITS=True)
+        baseline.update(RUST=True, X86_64=True, HAS_SEPARATE_PREEMPT_RESCHED_BITS=True,
+                        RUST_NATIVE_POLICY_SUPPORTED=True)
         settings = [baseline, {**baseline, 'X86_64': False, 'ARM64': True}]
-        settings += [{**baseline, name: False} for name in ('RUST', 'X86_64', 'HAS_SEPARATE_PREEMPT_RESCHED_BITS')]
+        settings += [{**baseline, name: False} for name in ('RUST', 'X86_64', 'HAS_SEPARATE_PREEMPT_RESCHED_BITS',
+                                                         'RUST_NATIVE_POLICY_SUPPORTED')]
         settings += [{**baseline, name: True} for name in ('PARAVIRT_XXL', 'ARM64_PSEUDO_NMI', 'GCC_PLUGIN_LATENT_ENTROPY')]
+        settings += [{**baseline, 'STACKPROTECTOR': protector, name: True}
+                     for protector in (False, True) for name in ('KASAN', 'KCSAN')]
         config = self.work / '.config'
         env = {**environment(), 'KCONFIG_CONFIG': str(config)}
         for tool in cached_conf_tools():
@@ -61,6 +66,8 @@ class InitMainBuild(unittest.TestCase):
                         config.write_text(contents)
                         run([tool, '--olddefconfig', source], cwd=self.work, env=env)
                         eligible = (setting['RUST'] and (setting['X86_64'] or setting['ARM64']) and
+                                    setting['RUST_NATIVE_POLICY_SUPPORTED'] and
+                                    not (setting['STACKPROTECTOR'] and (setting['KASAN'] or setting['KCSAN'])) and
                                     setting['HAS_SEPARATE_PREEMPT_RESCHED_BITS'] and not any(
                                         setting[name] for name in ('PARAVIRT_XXL', 'ARM64_PSEUDO_NMI', 'GCC_PLUGIN_LATENT_ENTROPY')))
                         self.assertEqual('CONFIG_RUST_INIT_MAIN=y' in config.read_text().splitlines(),

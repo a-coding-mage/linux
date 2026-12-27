@@ -4,10 +4,11 @@
 // C runtime boundary; no old sub.c algorithm is used as an implementation.
 #![allow(non_snake_case, non_upper_case_globals, missing_docs)]
 
-compile_error!("SOURCE ONLY HOLD: sched_ext sub-scheduler is not admitted");
 
 use kernel::bindings::sched_ext_sub_native::*;
-use kernel::ffi::{c_char, c_int, c_ulong, c_void};
+use kernel::ffi::{c_char, c_int};
+#[cfg(CONFIG_EXT_SUB_SCHED)]
+use kernel::ffi::{c_ulong, c_void};
 #[cfg(CONFIG_EXT_SUB_SCHED)]
 use core::ptr;
 

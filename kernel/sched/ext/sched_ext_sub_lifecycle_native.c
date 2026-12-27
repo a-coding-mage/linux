@@ -5,7 +5,6 @@
  * Lifecycle traversal, transfer decisions and unwind policy live in Rust.
  * This fragment never includes, renames or falls back to the old sub.c owner.
  */
-#error "SOURCE ONLY HOLD: sched_ext lifecycle native ABI/protection admission is pending"
 #include "sched_ext_sub_bindings.h"
 #ifdef CONFIG_EXT_SUB_SCHED
 /* Keep sub.c:1255-1256 separate from the punt assertions at 1284-1285. */

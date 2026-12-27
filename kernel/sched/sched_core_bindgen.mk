@@ -17,8 +17,6 @@ $(obj)/bindings/sched_core_generated.rs: $(srctree)/kernel/sched/sched_core_bind
     $(srctree)/kernel/sched/sched_core_diagnostics.def \
     $(srctree)/kernel/sched/sched_core_bindgen_parameters FORCE
 	$(call if_changed_dep,bindgen)
-# OPEN: emit LUPOS_CORE_HAS_TIF_POLLING_NRFLAG from configured preprocessing, never
-# infer it from a Rust architecture name or a handwritten numeric constant.
 
 # The bindings crate owns generated code; inactive CORE builds add no dependency.
 ifeq ($(CONFIG_RUST_SCHED_CORE),y)

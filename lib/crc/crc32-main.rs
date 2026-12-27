@@ -24,84 +24,129 @@
 
 /* see: Documentation/staging/crc32.rst for a description of algorithms */
 
-// The Linux crc32 table declarations are supplied by the surrounding build.
+// see: Documentation/staging/crc32.rst for a description of algorithms
+
+use core::ffi::c_void;
+
+const CRC32_POLY_LE: u32 = 0xedb8_8320;
+const CRC32_POLY_BE: u32 = 0x04c1_1db7;
+const CRC32C_POLY_LE: u32 = 0x82f6_3b78;
+
+const fn table_le(poly: u32) -> [u32; 256] {
+    let mut t = [0; 256];
+    let mut i = 0;
+
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = (crc >> 1) ^ if crc & 1 != 0 { poly } else { 0 };
+            bit += 1;
+        }
+        t[i] = crc;
+        i += 1;
+    }
+    t
+}
+
+const fn table_be(poly: u32) -> [u32; 256] {
+    let mut t = [0; 256];
+    let mut i = 0;
+
+    while i < 256 {
+        let mut crc = (i as u32) << 24;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = (crc << 1) ^ if crc >> 31 != 0 { poly } else { 0 };
+            bit += 1;
+        }
+        t[i] = crc;
+        i += 1;
+    }
+    t
+}
+
+static CRC32_TABLE_LE: [u32; 256] = table_le(CRC32_POLY_LE);
+static CRC32_TABLE_BE: [u32; 256] = table_be(CRC32_POLY_BE);
+static CRC32C_TABLE_LE: [u32; 256] = table_le(CRC32C_POLY_LE);
+
 extern "C" {
-    static crc32table_le: [u32; 256];
-    static crc32table_be: [u32; 256];
-    static crc32ctable_le: [u32; 256];
+    // The functions for this processor, in crc32_helpers.c.
+    fn lupos_crc32_le(crc: u32, p: *const u8, len: usize) -> u32;
+    fn lupos_crc32_be(crc: u32, p: *const u8, len: usize) -> u32;
+    fn lupos_crc32c(crc: u32, p: *const u8, len: usize) -> u32;
 }
 
-unsafe fn crc32_le_base(mut crc: u32, mut p: *const u8, mut len: usize) -> u32 {
+/// # Safety
+/// `p` has `len` bytes.
+#[inline(always)]
+unsafe fn update_le(table: &[u32; 256], mut crc: u32, mut p: *const u8, mut len: usize) -> u32 {
     while len != 0 {
-        crc = (crc >> 8) ^ crc32table_le[((crc & 255) as usize) ^ (*p as usize)];
-        p = p.add(1);
+        // SAFETY: Guaranteed by the caller; `len` bytes are left at p.
+        let byte = u32::from(unsafe { *p });
+        // SAFETY: As above.
+        p = unsafe { p.add(1) };
         len -= 1;
+        crc = (crc >> 8) ^ table[((crc & 255) ^ byte) as usize];
     }
     crc
 }
 
-unsafe fn crc32_be_base(mut crc: u32, mut p: *const u8, mut len: usize) -> u32 {
+/// # Safety
+/// `p` has `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_crc32_le_base(crc: u32, p: *const u8, len: usize) -> u32 {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { update_le(&CRC32_TABLE_LE, crc, p, len) }
+}
+
+/// # Safety
+/// `p` has `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_crc32_be_base(
+    mut crc: u32,
+    mut p: *const u8,
+    mut len: usize,
+) -> u32 {
     while len != 0 {
-        crc = (crc << 8) ^ crc32table_be[((crc >> 24) as usize) ^ (*p as usize)];
-        p = p.add(1);
+        // SAFETY: Guaranteed by the caller; `len` bytes are left at p.
+        let byte = u32::from(unsafe { *p });
+        // SAFETY: As above.
+        p = unsafe { p.add(1) };
         len -= 1;
+        crc = (crc << 8) ^ CRC32_TABLE_BE[((crc >> 24) ^ byte) as usize];
     }
     crc
 }
 
-unsafe fn crc32c_base(mut crc: u32, mut p: *const u8, mut len: usize) -> u32 {
-    while len != 0 {
-        crc = (crc >> 8) ^ crc32ctable_le[((crc & 255) as usize) ^ (*p as usize)];
-        p = p.add(1);
-        len -= 1;
-    }
-    crc
+/// # Safety
+/// `p` has `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_crc32c_base(crc: u32, p: *const u8, len: usize) -> u32 {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { update_le(&CRC32C_TABLE_LE, crc, p, len) }
 }
 
-// CONFIG_CRC32_ARCH selects architecture-provided implementations.
-#[cfg(CONFIG_CRC32_ARCH)]
-extern "C" {
-    fn crc32_optimizations_arch() -> u32;
-    fn crc32_le_arch(crc: u32, p: *const u8, len: usize) -> u32;
-    fn crc32_be_arch(crc: u32, p: *const u8, len: usize) -> u32;
-    fn crc32c_arch(crc: u32, p: *const u8, len: usize) -> u32;
+/// # Safety
+/// `p` has `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn crc32_le(crc: u32, p: *const c_void, len: usize) -> u32 {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { lupos_crc32_le(crc, p.cast(), len) }
 }
 
-#[cfg(CONFIG_CRC32_ARCH)]
-pub unsafe fn crc32_optimizations() -> u32 {
-    crc32_optimizations_arch()
+/// # Safety
+/// `p` has `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn crc32_be(crc: u32, p: *const c_void, len: usize) -> u32 {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { lupos_crc32_be(crc, p.cast(), len) }
 }
 
-#[cfg(not(CONFIG_CRC32_ARCH))]
-unsafe fn crc32_le_arch(crc: u32, p: *const u8, len: usize) -> u32 {
-    crc32_le_base(crc, p, len)
+/// # Safety
+/// `p` has `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn crc32c(crc: u32, p: *const c_void, len: usize) -> u32 {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { lupos_crc32c(crc, p.cast(), len) }
 }
-
-#[cfg(not(CONFIG_CRC32_ARCH))]
-unsafe fn crc32_be_arch(crc: u32, p: *const u8, len: usize) -> u32 {
-    crc32_be_base(crc, p, len)
-}
-
-#[cfg(not(CONFIG_CRC32_ARCH))]
-unsafe fn crc32c_arch(crc: u32, p: *const u8, len: usize) -> u32 {
-    crc32c_base(crc, p, len)
-}
-
-pub unsafe fn crc32_le(crc: u32, p: *const core::ffi::c_void, len: usize) -> u32 {
-    crc32_le_arch(crc, p as *const u8, len)
-}
-
-pub unsafe fn crc32_be(crc: u32, p: *const core::ffi::c_void, len: usize) -> u32 {
-    crc32_be_arch(crc, p as *const u8, len)
-}
-
-pub unsafe fn crc32c(crc: u32, p: *const core::ffi::c_void, len: usize) -> u32 {
-    crc32c_arch(crc, p as *const u8, len)
-}
-
-// EXPORT_SYMBOL(crc32_optimizations), EXPORT_SYMBOL(crc32_le),
-// EXPORT_SYMBOL(crc32_be), EXPORT_SYMBOL(crc32c)
-// MODULE_DESCRIPTION("CRC32 library functions");
-// MODULE_LICENSE("GPL");
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

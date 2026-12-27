@@ -41,10 +41,4 @@ extern bool sched_smp_initialized;
 #ifdef CONFIG_GROUP_SCHED_BANDWIDTH
 extern const u64 max_bw_quota_period_us;
 #endif
-/* Caller values must originate at the Rust call site with the exact native
- * compiler/frame contract. These are intentionally declarations only. */
-unsigned long lupos_core_get_lock_parent_ip(void);
-void lupos_core_trace_preempt_off_caller(unsigned long parent_ip);
-void lupos_core_trace_preempt_on_caller(unsigned long parent_ip);
-void lupos_core_profile_sched_caller(void);
 #endif

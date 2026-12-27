@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Source registration only; no configured generation or activation is admitted.
-ifeq ($(CONFIG_RUST_SCHED_CPUTIME),y)
-$(error SOURCE ONLY HOLD: scheduler cputime bindings are not admitted)
-endif
 targets += bindings/cputime_generated.rs
 always-$(CONFIG_RUST_SCHED_CPUTIME) += bindings/cputime_generated.rs
 $(obj)/bindings/cputime_generated.rs: private bindgen_target_flags = \

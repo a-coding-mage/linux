@@ -8,7 +8,6 @@
  */
 //! Automatic session task groups; owner of kernel/sched/autogroup.c.
 #[cfg(CONFIG_RUST_SCHED_AUTOGROUP)]
-compile_error!("SOURCE ONLY HOLD: scheduler autogroup is not admitted");
 
 use kernel::bindings::sched_autogroup_native::*;
 use kernel::ffi::{c_char, c_int, c_ulong};

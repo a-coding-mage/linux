@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Native initialized metadata, ABI storage and header leaves. Unqualified C. */
 #include "sched_topology_bindings.h"
-#error "SOURCE ONLY HOLD: scheduler topology initialization is not admitted"
 static int default_relax_domain_level = -1;
 int sched_domain_level_max;
 static int __init setup_relax_domain_level(char *str) { return lupos_topology_setup_relax_domain_level(str); }

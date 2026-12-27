@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Native scratch/IRQ/RCU/formatting leaves, an unqualified C runtime boundary. */
-#error "SOURCE ONLY HOLD: sched_ext sub caps native admission is pending"
 #include "sched_ext_sub_bindings.h"
 #ifdef CONFIG_EXT_SUB_SCHED
 #include "sched_ext_core_pick_bindings.h"

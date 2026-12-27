@@ -810,6 +810,8 @@ unsafe fn isolate_migratepages_block(
             rust_compaction_folio_put(folio);
         }
         if low_pfn == end_pfn && (nr_isolated == 0 || (*cc).finish_pageblock) {
+            // An empty inline without CONFIG_COMPACTION, in linux/pageblock-flags.h.
+            #[cfg(CONFIG_COMPACTION)]
             if !(*cc).no_set_skip_hint && !valid_page.is_null() && !skip_updated {
                 rust_compaction_set_pageblock_skip(valid_page);
             }

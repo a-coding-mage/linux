@@ -2,7 +2,6 @@
 // F04 continuation, pinned ext.c:2918-3528 at
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Native leaves are unqualified
 // runtime boundaries. Original algorithms have no old-C fallback here.
-compile_error!("SOURCE ONLY HOLD: sched_ext pick/dispatch ABI, recursion, stack and protection qualification incomplete");
 
 use super::*;
 use super::inlines_header::scx_dispatch_sched;

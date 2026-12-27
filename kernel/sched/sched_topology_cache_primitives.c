@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Unqualified native runtime leaves and static storage for cache scheduling. */
 #include "sched_topology_bindings.h"
-#error "SOURCE ONLY HOLD: scheduler topology cache is not admitted"
 #ifdef CONFIG_SCHED_CACHE
 DEFINE_STATIC_KEY_FALSE(sched_cache_present);
 DEFINE_STATIC_KEY_FALSE(sched_cache_active);

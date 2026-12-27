@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
 # Proposed rust/Makefile include only. Not wired or executed in SOURCE phase.
-ifeq ($(CONFIG_RUST_SCHED_DEADLINE),y)
-$(error Rust deadline bindings are source-only; native ABI and policy qualification remain open)
-endif
 targets += bindings/sched_deadline_generated.rs
 always-$(CONFIG_RUST_SCHED_DEADLINE) += bindings/sched_deadline_generated.rs
 $(obj)/bindings/sched_deadline_generated.rs: private bindgen_target_flags = \

@@ -112,10 +112,10 @@ LUPOS_CORE_VOID(lupos_core_warn_invalid_sleep_state, (bool condition, unsigned i
 		"state=%x set at [<%p>] %pS\n", state, (void *)ip, (void *)ip))
 #endif
 
-/* BUG can be a NOP in the original generic header; preserve its caller's
- * continuation, especially do_task_dead's explicit cpu_relax loop. */
-LUPOS_CORE_VOID(lupos_core_bug_site_3599, (void), BUG())
-LUPOS_CORE_VOID(lupos_core_bug_site_6184, (void), BUG())
-LUPOS_CORE_VOID(lupos_core_bug_site_6223, (void), BUG())
-LUPOS_CORE_VOID(lupos_core_bug_site_7289, (void), BUG())
-LUPOS_CORE_VOID(lupos_core_bug_site_8913, (void), BUG())
+/* Declared __noreturn, as BUG() itself is, so that Rust emits nothing after the
+ * call. One leaf per original site keeps the file and line in the report. */
+LUPOS_CORE_BUG(lupos_core_bug_site_3599)
+LUPOS_CORE_BUG(lupos_core_bug_site_6184)
+LUPOS_CORE_BUG(lupos_core_bug_site_6223)
+LUPOS_CORE_BUG(lupos_core_bug_site_7289)
+LUPOS_CORE_BUG(lupos_core_bug_site_8913)

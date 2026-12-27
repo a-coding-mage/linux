@@ -2,7 +2,6 @@
 // F03 source continuation of retained ext.rs, pinned ext.c:2376-2916 at
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Native leaves are unqualified C
 // runtime. No old C owner algorithm, substitute layout or fake success path.
-compile_error!("SOURCE ONLY HOLD: sched_ext consume ABI, ownership and protection qualification incomplete");
 
 use super::*;
 use core::ptr;

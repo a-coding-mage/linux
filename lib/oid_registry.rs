@@ -5,178 +5,175 @@
  * Written by David Howells (dhowells@redhat.com)
  */
 
-// Kernel dependencies supplied by other translation units.
+use core::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
 
-pub type OID = u32;
+const ASN1_OID: u8 = 6;
+const EBADMSG: c_int = 74;
+const ENOBUFS: c_int = 105;
 
-unsafe extern "C" {
-    static oid_search_table: [OidSearchTable; OID__NR as usize];
-    static oid_index: [u32; (OID__NR as usize) + 1];
-    static oid_data: [u8; 0];
-    fn snprintf(buffer: *mut kernel::ffi::c_char, size: usize, format: *const kernel::ffi::c_char, ...) -> i32;
-}
-
+/// The tables that lib/build_OID_registry generates, from
+/// oid_registry_helpers.c.
 #[repr(C)]
-pub struct OidSearchTable {
-    pub hash: u8,
-    pub oid: OID,
+struct OidTables {
+    /// The start of each OID in `data`; one more than there are OIDs.
+    index: *const u16,
+    data: *const u8,
+    search: *const OidSearch,
+    /// `OID__NR`.
+    nr: c_uint,
 }
 
-unsafe extern "C" {
-    pub static OID__NR: u32;
+// SAFETY: The tables are constant.
+unsafe impl Sync for OidTables {}
+
+/// An entry of `oid_search_table`. The `enum OID` bit-field aligns it to 4 bytes.
+#[repr(C, align(4))]
+#[derive(Clone, Copy)]
+struct OidSearch {
+    hash: u8,
+    oid: u8,
 }
 
-pub const ASN1_OID: u8 = 0x06;
-pub const EBADMSG: i32 = 74;
-pub const ENOBUFS: i32 = 105;
+extern "C" {
+    static lupos_oid_tables: OidTables;
 
-/**
- * look_up_OID - Find an OID registration for the specified data
- * @data: Binary representation of the OID
- * @datasize: Size of the binary representation
- */
+    fn snprintf(buf: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
+}
+
+/// Find an OID registration for the specified data; returns an `enum OID`.
+///
+/// # Safety
+/// `data` has `datasize` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn look_up_OID(data: *const kernel::ffi::c_void, datasize: usize) -> OID {
-    let octets = data as *const u8;
-    let mut xhash: u8;
-    let mut oid: OID;
-    let mut i: u32;
-    let mut j: u32;
-    let mut k: u32;
-    let mut hash: u32;
-    let mut len: usize;
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn look_up_OID(data: *const c_void, datasize: usize) -> c_uint {
+    let octets = data.cast::<u8>();
+    // SAFETY: The tables are constant.
+    let tables = unsafe { &lupos_oid_tables };
 
-    hash = (datasize as u32).wrapping_sub(1);
-    for idx in 0..datasize {
-        hash = hash.wrapping_add((*octets.add(idx) as u32).wrapping_mul(33));
+    // Hash the OID data.
+    let mut hash = (datasize as c_uint).wrapping_sub(1);
+    for i in 0..datasize {
+        // SAFETY: Guaranteed by the caller.
+        hash = hash.wrapping_add(c_uint::from(unsafe { *octets.add(i) }) * 33);
     }
-    hash = (hash >> 24) ^ (hash >> 16) ^ (hash >> 8) ^ hash;
-    hash &= 0xff;
+    let hash = ((hash >> 24) ^ (hash >> 16) ^ (hash >> 8) ^ hash) as u8;
 
-    i = 0;
-    k = OID__NR;
-    'search: while i < k {
-        j = (i + k) / 2;
+    // Binary search the OID registry.  OIDs are stored in ascending order
+    // of hash value then ascending order of size and then in ascending
+    // order of reverse value.
+    let mut i = 0;
+    let mut k = tables.nr as usize;
+    while i < k {
+        let j = (i + k) / 2;
+        // SAFETY: j < nr, and the index has an entry after each OID.
+        let (entry, start, end) = unsafe {
+            let entry = *tables.search.add(j);
+            let index = tables.index.add(entry.oid.into());
+            (entry, usize::from(*index), usize::from(*index.add(1)))
+        };
+        let mut len = end - start;
 
-        xhash = oid_search_table[j as usize].hash;
-        if (xhash as u32) > hash {
-            k = j;
-            continue;
-        }
-        if (xhash as u32) < hash {
-            i = j + 1;
-            continue;
-        }
-
-        oid = oid_search_table[j as usize].oid;
-        len = (oid_index[(oid + 1) as usize] - oid_index[oid as usize]) as usize;
-        if len > datasize {
-            k = j;
-            continue;
-        }
-        if len < datasize {
-            i = j + 1;
-            continue;
-        }
-
-        while len > 0 {
+        let mut order = entry.hash.cmp(&hash).then(len.cmp(&datasize));
+        // Variation is most likely to be at the tail end of the
+        // OID, so do the comparison in reverse.
+        while order.is_eq() && len > 0 {
             len -= 1;
-            let a = *oid_data.as_ptr().add(oid_index[oid as usize] as usize + len);
-            let b = *octets.add(len);
-            if a > b {
-                k = j;
-                continue 'search;
-            }
-            if a < b {
-                i = j + 1;
-                continue 'search;
-            }
+            // SAFETY: Both have the same length.
+            order = unsafe { (*tables.data.add(start + len)).cmp(&*octets.add(len)) };
         }
-        return oid;
+
+        if order.is_gt() {
+            k = j;
+        } else if order.is_lt() {
+            i = j + 1;
+        } else {
+            return entry.oid.into();
+        }
     }
 
-    OID__NR
+    tables.nr
 }
 
-/**
- * parse_OID - Parse an OID from a bytestream
- * @data: Binary representation of the header + OID
- * @datasize: Size of the binary representation
- * @oid: Pointer to oid to return result
- */
+/// Parse an OID from a bytestream that holds the OID in the format
+/// ASN1_OID | length | oid. The length indicator must equal to datasize - 2.
+/// -EBADMSG is returned if the bytestream is too short.
+///
+/// # Safety
+/// `data` has `datasize` bytes and `oid` is valid for writes.
 #[no_mangle]
-pub unsafe extern "C" fn parse_OID(data: *const kernel::ffi::c_void, datasize: usize, oid: *mut OID) -> i32 {
-    let v = data as *const u8;
-    if datasize < 3 || *v != ASN1_OID || *v.add(1) as usize != datasize - 2 {
-        return -EBADMSG;
-    }
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn parse_OID(
+    data: *const c_void,
+    datasize: usize,
+    oid: *mut c_uint,
+) -> c_int {
+    let v = data.cast::<u8>();
 
-    *oid = look_up_OID(data.add(2), datasize - 2);
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        // We need 2 bytes of header and at least 1 byte for oid.
+        if datasize < 3 || *v != ASN1_OID || usize::from(*v.add(1)) != datasize - 2 {
+            return -EBADMSG;
+        }
+
+        *oid = look_up_OID(v.add(2).cast(), datasize - 2);
+    }
     0
 }
 
-/**
- * sprint_oid - Print an Object Identifier into a buffer
- */
+/// Print an Object Identifier into a buffer.
+///
+/// The OID is rendered into the buffer in "a.b.c.d" format and the number of
+/// bytes is returned.  -EBADMSG is returned if the data could not be interpreted
+/// and -ENOBUFS if the buffer was too small.
+///
+/// # Safety
+/// `data` has `datasize` bytes and `buffer` has `bufsize` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn sprint_oid(
-    data: *const kernel::ffi::c_void,
+    data: *const c_void,
     datasize: usize,
-    mut buffer: *mut kernel::ffi::c_char,
+    mut buffer: *mut c_char,
     mut bufsize: usize,
-) -> i32 {
-    let mut v = data as *const u8;
-    let end = v.add(datasize);
-    let mut num: u64;
-    let mut n: u8;
-    let mut ret: usize;
-    let mut count: i32;
+) -> c_int {
+    // SAFETY: Guaranteed by the caller; snprintf() returns less than bufsize if
+    // all of its output fits.
+    unsafe {
+        let bad = |buffer, bufsize| {
+            snprintf(buffer, bufsize, c"(bad)".as_ptr());
+            -EBADMSG
+        };
+        if datasize == 0 {
+            return bad(buffer, bufsize);
+        }
 
-    if v >= end {
-        snprintf(buffer, bufsize, b"(bad)\0".as_ptr() as *const _);
-        return -EBADMSG;
-    }
+        let mut octets = core::slice::from_raw_parts(data.cast::<u8>(), datasize).iter();
+        let n = c_uint::from(octets.next().copied().unwrap_or(0));
+        let mut count = snprintf(buffer, bufsize, c"%u.%u".as_ptr(), n / 40, n % 40);
+        let mut ret = count;
 
-    n = *v;
-    v = v.add(1);
-    count = snprintf(buffer, bufsize, b"%u.%u\0".as_ptr() as *const _, n / 40, n % 40);
-    ret = count as usize;
-    if count >= bufsize as i32 {
-        return -ENOBUFS;
-    }
-    buffer = buffer.add(count as usize);
-    bufsize -= count as usize;
-
-    while v < end {
-        n = *v;
-        v = v.add(1);
-        if n & 0x80 == 0 {
-            num = n as u64;
-        } else {
-            num = (n & 0x7f) as u64;
-            loop {
-                if v >= end {
-                    snprintf(buffer, bufsize, b"(bad)\0".as_ptr() as *const _);
-                    return -EBADMSG;
-                }
-                n = *v;
-                v = v.add(1);
-                num = (num << 7) | (n & 0x7f) as u64;
-                if n & 0x80 == 0 {
-                    break;
-                }
+        loop {
+            if count as usize >= bufsize {
+                return -ENOBUFS;
             }
+            buffer = buffer.add(count as usize);
+            bufsize -= count as usize;
+
+            let Some(&first) = octets.next() else {
+                return ret;
+            };
+            let mut n = first;
+            let mut num = c_ulong::from(n & 0x7f);
+            while n & 0x80 != 0 {
+                let Some(&next) = octets.next() else {
+                    return bad(buffer, bufsize);
+                };
+                n = next;
+                num = num << 7 | c_ulong::from(n & 0x7f);
+            }
+            count = snprintf(buffer, bufsize, c".%lu".as_ptr(), num);
+            ret = ret.wrapping_add(count);
         }
-        count = snprintf(buffer, bufsize, b".%lu\0".as_ptr() as *const _, num);
-        ret += count as usize;
-        if count >= bufsize as i32 {
-            return -ENOBUFS;
-        }
-        buffer = buffer.add(count as usize);
-        bufsize -= count as usize;
     }
-
-    ret as i32
 }
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

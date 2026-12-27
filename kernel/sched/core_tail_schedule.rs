@@ -112,10 +112,7 @@ pub unsafe extern "C" fn do_task_dead() -> ! {
         lupos_core_set_special_state(LUPOS_CORE_TASK_DEAD);
         (*lupos_core_current()).flags |= LUPOS_CORE_PF_NOFREEZE;
         __schedule(LUPOS_CORE_SM_NONE);
-        lupos_core_bug_site_7289();
-        loop {
-            lupos_core_cpu_relax();
-        }
+        lupos_core_bug_site_7289()
     }
 }
 #[inline(always)]

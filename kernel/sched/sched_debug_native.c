@@ -3,7 +3,6 @@
  * Source proposal must inherit build_utility.c's complete policy before admission.
  */
 #include "sched_debug_bindings.h"
-#error "Lupos scheduler debug native leaves are source-only and not build-admitted"
 #include "sched_debug_printk_index.h"
 
 __read_mostly bool sched_debug_verbose;

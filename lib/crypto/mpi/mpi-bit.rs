@@ -1,153 +1,151 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* mpi-bit.c  -  MPI bit level functions
  * Copyright (C) 1998, 1999 Free Software Foundation, Inc.
  *
  * This file is part of GnuPG.
  *
  * GnuPG is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License; either version 2
- * or (at your option) any later version.
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * GnuPG is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA
  */
 
-/* Dependencies supplied by the surrounding translation unit:
- * mpi-internal.h, longlong.h, BITS_PER_MPI_LIMB, mpi_limb_t, mpi_size_t,
- * MPI, count_leading_zeros, mpi_resize, mpihelp_rshift, and MPN_NORMALIZE.
- */
+use super::internal::*;
+use super::{mpi_resize, mpihelp_rshift};
+use core::ffi::{c_int, c_uint};
 
-const A_LIMB_1: mpi_limb_t = 1 as mpi_limb_t;
-
-pub unsafe fn mpi_normalize(a: MPI) {
-    while (*a).nlimbs != 0 && (*a).d[((*a).nlimbs - 1) as usize] == 0 {
-        (*a).nlimbs -= 1;
-    }
+/// Remove the most significant limbs which are 0.
+///
+/// # Safety
+/// `a` is a valid number.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_normalize(a: Mpi) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (*a).nlimbs = mpn_normalize((*a).d, (*a).nlimbs) };
 }
 
-pub unsafe fn mpi_get_nbits(a: MPI) -> u32 {
-    let n: u32;
+/// Return the number of bits in A.
+///
+/// # Safety
+/// `a` is a valid number.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_get_nbits(a: Mpi) -> c_uint {
+    // SAFETY: Guaranteed by the caller; the top limb exists if there are any.
+    unsafe {
+        mpi_normalize(a);
 
-    mpi_normalize(a);
-
-    if (*a).nlimbs != 0 {
-        let alimb: mpi_limb_t = (*a).d[((*a).nlimbs - 1) as usize];
-        let leading = if alimb != 0 {
-            count_leading_zeros(alimb)
-        } else {
-            BITS_PER_MPI_LIMB
-        };
-        n = BITS_PER_MPI_LIMB - leading
-            + (((*a).nlimbs - 1) * BITS_PER_MPI_LIMB);
-    } else {
-        n = 0;
-    }
-    n
-}
-
-pub unsafe fn mpi_test_bit(a: MPI, n: u32) -> i32 {
-    let limbno = n / BITS_PER_MPI_LIMB;
-    let bitno = n % BITS_PER_MPI_LIMB;
-
-    if limbno >= (*a).nlimbs {
-        return 0; /* too far left: this is a 0 */
-    }
-    let limb = (*a).d[limbno as usize];
-    if (limb & (A_LIMB_1 << bitno)) != 0 { 1 } else { 0 }
-}
-
-pub unsafe fn mpi_set_bit(a: MPI, n: u32) -> i32 {
-    let limbno = n / BITS_PER_MPI_LIMB;
-    let bitno = n % BITS_PER_MPI_LIMB;
-
-    if limbno >= (*a).nlimbs {
-        let mut i = (*a).nlimbs;
-        while i < (*a).alloced {
-            (*a).d[i as usize] = 0;
-            i += 1;
+        let n = (*a).nlimbs;
+        if n == 0 {
+            return 0;
         }
-        let err = mpi_resize(a, limbno + 1);
-        if err != 0 {
-            return err;
-        }
-        (*a).nlimbs = limbno + 1;
+        let alimb = *(*a).d.offset(n as isize - 1);
+        (n as c_uint).wrapping_mul(BITS_PER_LIMB) - alimb.leading_zeros()
     }
-    (*a).d[limbno as usize] |= A_LIMB_1 << bitno;
+}
+
+/// Test whether bit N is set.
+///
+/// # Safety
+/// `a` is a valid number.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_test_bit(a: Mpi, n: c_uint) -> c_int {
+    let limbno = n / BITS_PER_LIMB;
+    let bitno = n % BITS_PER_LIMB;
+
+    // SAFETY: `a` is valid and limbno < nlimbs when the limb is read.
+    unsafe {
+        if limbno >= (*a).nlimbs as c_uint {
+            return 0; // Too far left: this is a 0.
+        }
+        ((*(*a).d.add(limbno as usize) >> bitno) & 1) as c_int
+    }
+}
+
+/// Set bit N of A.
+///
+/// # Safety
+/// `a` is a valid number.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_set_bit(a: Mpi, n: c_uint) -> c_int {
+    let limbno = n / BITS_PER_LIMB;
+    let bitno = n % BITS_PER_LIMB;
+
+    // SAFETY: `a` is valid and gets room for limb limbno.
+    unsafe {
+        if limbno >= (*a).nlimbs as c_uint {
+            for i in (*a).nlimbs..(*a).alloced {
+                *(*a).d.offset(i as isize) = 0;
+            }
+            let err = mpi_resize(a, limbno + 1);
+            if err != 0 {
+                return err;
+            }
+            (*a).nlimbs = limbno as c_int + 1;
+        }
+        *(*a).d.add(limbno as usize) |= 1 << bitno;
+    }
     0
 }
 
-/* Shift A by N bits to the right. */
-pub unsafe fn mpi_rshift(x: MPI, a: MPI, n: u32) -> i32 {
-    let nlimbs = n / BITS_PER_MPI_LIMB;
-    let nbits = n % BITS_PER_MPI_LIMB;
-    let mut i: u32;
-
-    if x == a {
-        /* In-place operation. */
-        if nlimbs >= (*x).nlimbs {
-            (*x).nlimbs = 0;
-            return 0;
-        }
-
-        if nlimbs != 0 {
-            i = 0;
-            while i < (*x).nlimbs - nlimbs {
-                (*x).d[i as usize] = (*x).d[(i + nlimbs) as usize];
-                i += 1;
-            }
-            (*x).d[i as usize] = 0;
-            (*x).nlimbs -= nlimbs;
-        }
-        if (*x).nlimbs != 0 && nbits != 0 {
-            mpihelp_rshift((*x).d, (*x).d, (*x).nlimbs, nbits);
-        }
-    } else if nlimbs != 0 {
-        /* Copy and shift by more or equal bits than in a limb. */
-        let xsize = (*a).nlimbs;
-        (*x).sign = (*a).sign;
-        let err = RESIZE_IF_NEEDED!(x, xsize);
-        if err != 0 { return err; }
-        (*x).nlimbs = xsize;
-        i = 0;
-        while i < (*a).nlimbs {
-            (*x).d[i as usize] = (*a).d[i as usize];
-            i += 1;
-        }
-        (*x).nlimbs = i;
-
-        if nlimbs >= (*x).nlimbs {
-            (*x).nlimbs = 0;
-            return 0;
-        }
-        i = 0;
-        while i < (*x).nlimbs - nlimbs {
-            (*x).d[i as usize] = (*x).d[(i + nlimbs) as usize];
-            i += 1;
-        }
-        (*x).d[i as usize] = 0;
-        (*x).nlimbs -= nlimbs;
-        if (*x).nlimbs != 0 && nbits != 0 {
-            mpihelp_rshift((*x).d, (*x).d, (*x).nlimbs, nbits);
-        }
-    } else {
-        /* Copy and shift by less than bits in a limb. */
-        let xsize = (*a).nlimbs;
-        (*x).sign = (*a).sign;
-        let err = RESIZE_IF_NEEDED!(x, xsize);
-        if err != 0 { return err; }
-        (*x).nlimbs = xsize;
-
-        if xsize != 0 {
-            if nbits != 0 {
-                mpihelp_rshift((*x).d, (*a).d, (*x).nlimbs, nbits);
-            } else {
-                /* The rshift helper function is not specified for NBITS==0. */
-                i = 0;
-                while i < (*x).nlimbs {
-                    (*x).d[i as usize] = (*a).d[i as usize];
-                    i += 1;
-                }
-            }
-        }
+/// Drop the lowest `nlimbs` limbs, fewer than X has.
+///
+/// # Safety
+/// `x` is a valid number and 0 < nlimbs < x->nlimbs.
+unsafe fn drop_limbs(x: Mpi, nlimbs: c_uint) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let n = (*x).nlimbs - nlimbs as c_int;
+        mpn_copy((*x).d, (*x).d.add(nlimbs as usize), n);
+        *(*x).d.offset(n as isize) = 0;
+        (*x).nlimbs = n;
     }
-    MPN_NORMALIZE!((*x).d, (*x).nlimbs);
-    0
 }
 
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
+/// Shift A by N bits to the right.
+///
+/// # Safety
+/// Both arguments are valid numbers and may be the same.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_rshift(x: Mpi, a: Mpi, n: c_uint) -> c_int {
+    let nlimbs = n / BITS_PER_LIMB;
+    let nbits = n % BITS_PER_LIMB;
+
+    // SAFETY: Both are valid and X gets room for all limbs of A.
+    unsafe {
+        if x != a {
+            let xsize = (*a).nlimbs;
+            (*x).sign = (*a).sign;
+            let err = resize_if_needed(x, xsize as c_uint);
+            if err != 0 {
+                return err;
+            }
+            (*x).nlimbs = xsize;
+            mpn_copy((*x).d, (*a).d, xsize);
+        }
+
+        if nlimbs != 0 || x == a {
+            if nlimbs >= (*x).nlimbs as c_uint {
+                (*x).nlimbs = 0;
+                return 0;
+            }
+            if nlimbs != 0 {
+                drop_limbs(x, nlimbs);
+            }
+        }
+        // The rshift helper is not specified for 0 bits.
+        if (*x).nlimbs != 0 && nbits != 0 {
+            mpihelp_rshift((*x).d, (*x).d, (*x).nlimbs, nbits);
+        }
+        (*x).nlimbs = mpn_normalize((*x).d, (*x).nlimbs);
+    }
+    0
+}

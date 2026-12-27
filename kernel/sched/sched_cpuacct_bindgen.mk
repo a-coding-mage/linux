@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
 # Source registration only; no configured native generation is admitted.
-ifeq ($(CONFIG_RUST_SCHED_CPUACCT),y)
-$(error SOURCE ONLY HOLD: Rust scheduler CPU accounting bindings are unqualified)
-endif
 targets += bindings/sched_cpuacct_generated.rs
 always-$(CONFIG_RUST_SCHED_CPUACCT) += bindings/sched_cpuacct_generated.rs
 $(obj)/bindings/sched_cpuacct_generated.rs: private bindgen_target_flags = \

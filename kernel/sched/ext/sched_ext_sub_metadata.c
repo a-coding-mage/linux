@@ -2,7 +2,6 @@
 /* Native BPF names and annotations stay in the same ext policy translation
  * unit. ext.c owns registration/context-filter ID sets. This file owns no
  * registration list and contains no old sub.c algorithm or disabled fallback. */
-#error "SOURCE ONLY HOLD: sched_ext sub BTF/CFI admission is pending"
 #include "sched_ext_sub_bindings.h"
 #include "sched_ext_sub_metadata.h"
 

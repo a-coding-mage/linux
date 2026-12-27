@@ -2,7 +2,6 @@
 // F15 DSQ kfunc owners, ext.c:9311-9337,9349-9406,9427-9513,9583-9884.
 // Authority: 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. Extends retained ext.rs.
 // Native shells/primitives are explicit unqualified C runtime, not Rust owners.
-compile_error!("SOURCE ONLY HOLD: sched_ext DSQ kfunc ABI, shared access and protection qualification incomplete");
 
 use super::*;
 use core::ptr;

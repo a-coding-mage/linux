@@ -118,7 +118,8 @@ static const __typeof__(PAGE_SIZE) RUST_FAIR_PAGE_SIZE = PAGE_SIZE;
 static const __typeof__(PELT_MIN_DIVIDER) RUST_FAIR_PELT_MIN_DIVIDER = PELT_MIN_DIVIDER;
 #endif
 #ifdef RUNTIME_INF
-static const __typeof__(RUNTIME_INF) RUST_FAIR_RUNTIME_INF = RUNTIME_INF;
+/* bindgen drops constants above S64_MAX; fair.rs converts this back to u64. */
+static const s64 RUST_FAIR_RUNTIME_INF = (s64)RUNTIME_INF;
 #endif
 #ifdef SCHED_CAPACITY_SCALE
 static const __typeof__(SCHED_CAPACITY_SCALE) RUST_FAIR_SCHED_CAPACITY_SCALE = SCHED_CAPACITY_SCALE;

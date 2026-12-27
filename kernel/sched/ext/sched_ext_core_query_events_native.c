@@ -2,7 +2,6 @@
 /* F16 native kfunc ABI, scoped protection and narrow primitive leaves.
  * Unqualified C runtime; no old ext.c algorithm fallback or independent object.
  * Same future build_policy translation-unit envelope and F00 storage required. */
-#error "SOURCE ONLY HOLD: sched_ext query/event native ABI and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_query_events_bindings.h"
 

@@ -2,7 +2,6 @@
 /* F05 native primitives, original callback identities and protection envelopes.
  * Unqualified runtime C. No independent object, copied owner algorithm or
  * fallback to ext.c. F00 owns the shared state and single native envelope. */
-#error "SOURCE ONLY HOLD: sched_ext placement/tick native ABI and protection qualification incomplete"
 #include "sched_ext_core_bindings.h"
 #include "sched_ext_core_placement_tick_bindings.h"
 

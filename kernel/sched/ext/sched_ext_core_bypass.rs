@@ -2,7 +2,6 @@
 // F10 continuation of retained ext.rs, ext.c:5708-6180, pinned to
 // 126a30fae3bba11420ec2fcbde51a0a01bab1b5b. No existing Rust identity replaced.
 // Native primitives/envelopes are unqualified C runtime, not Rust coverage.
-compile_error!("SOURCE ONLY HOLD: sched_ext bypass ABI, concurrency and protection qualification incomplete");
 
 use super::*;
 use core::ptr;

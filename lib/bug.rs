@@ -50,11 +50,24 @@
 
 use core::mem::{offset_of, size_of};
 use core::ptr::{addr_of, addr_of_mut, null, null_mut, read_volatile};
+#[cfg(CONFIG_PRINTK)]
+use kernel::bindings::_printk;
 use kernel::bindings::{
-    __warn, _printk, bug_entry, elf64_hdr, elf64_shdr, is_valid_bugaddr, list_head, module, pt_regs,
+    __warn, bug_entry, elf64_hdr, elf64_shdr, is_valid_bugaddr, list_head, module, pt_regs,
     rcu_read_lock, rcu_read_unlock, strcmp,
 };
 use kernel::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+
+// linux/printk.h's !CONFIG_PRINTK stub still evaluates its arguments.
+macro_rules! printk {
+    ($fmt:expr $(, $arg:expr)* $(,)?) => {{
+        let fmt: *const c_char = $fmt;
+        #[cfg(CONFIG_PRINTK)]
+        { _printk(fmt $(, $arg)*); }
+        #[cfg(not(CONFIG_PRINTK))]
+        { let _ = (fmt $(, $arg)*); }
+    }};
+}
 
 // `struct module` embeds zero-sized lockdep keys; only pointers cross here.
 #[allow(improper_ctypes)]
@@ -258,7 +271,7 @@ unsafe fn __warn_printf(fmt: *const c_char, regs: *mut pt_regs) {
             return;
         }
 
-        _printk(c"\x014%s".as_ptr().cast(), fmt);
+        printk!(c"\x014%s".as_ptr().cast(), fmt);
     }
 }
 
@@ -320,7 +333,7 @@ unsafe fn __report_bug(mut bug: *mut bug_entry, bugaddr: c_ulong, regs: *mut pt_
          * extra debugging message it writes before triggering the handler.
          */
         if !no_cut {
-            _printk(c"\x016------------[ cut here ]------------\n".as_ptr().cast());
+            printk!(c"\x016------------[ cut here ]------------\n".as_ptr().cast());
             __warn_printf(fmt, if has_args { regs } else { null_mut() });
         }
 
@@ -331,9 +344,9 @@ unsafe fn __report_bug(mut bug: *mut bug_entry, bugaddr: c_ulong, regs: *mut pt_
         }
 
         if !file.is_null() {
-            _printk(c"\x012kernel BUG at %s:%u!\n".as_ptr().cast(), file, line);
+            printk!(c"\x012kernel BUG at %s:%u!\n".as_ptr().cast(), file, line);
         } else {
-            _printk(
+            printk!(
                 c"\x012kernel BUG at %pB [verbose debug info unavailable]\n".as_ptr().cast(),
                 bugaddr as *mut c_void,
             );

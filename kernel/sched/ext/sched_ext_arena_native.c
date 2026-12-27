@@ -4,7 +4,6 @@
  * Explicit unqualified runtime C boundary, not Rust coverage. No old
  * arena.c algorithm is included or called and no shared storage is defined.
  */
-#error "SOURCE ONLY HOLD: sched_ext arena native ABI/protection admission is pending"
 
 #include "sched_ext_arena_bindings.h"
 

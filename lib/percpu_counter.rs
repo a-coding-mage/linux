@@ -1,241 +1,404 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Fast batching percpu counters.
- *
- * Direct translation of the Linux kernel implementation.  Kernel-provided
- * types, macros, functions, and per-CPU primitives are external dependencies.
  */
 
-#[cfg(CONFIG_HOTPLUG_CPU)]
-static mut PERCPU_COUNTERS: ListHead = ListHead::new();
-#[cfg(CONFIG_HOTPLUG_CPU)]
-static mut PERCPU_COUNTERS_LOCK: SpinLock = SpinLock::new();
+use core::cmp::Ordering;
+use core::ffi::{c_int, c_uint, c_ulong, c_void};
+use core::ptr::null_mut;
 
-#[cfg(CONFIG_DEBUG_OBJECTS_PERCPU_COUNTER)]
-static PERCPU_COUNTER_DEBUG_DESCR: DebugObjDescr = DebugObjDescr {
-    name: "percpu_counter",
-    fixup_free: Some(percpu_counter_fixup_free),
+use crate::layout::percpu_counter;
+use crate::list::{list_add, list_del, ListHead};
+use crate::percpu::{
+    num_online, online_or_dying_cpus, per_cpu_ptr, possible_cpus, this_cpu_add, this_cpu_read,
+    this_cpu_try_cmpxchg,
 };
+use crate::warn::warn_on_once;
 
-#[cfg(CONFIG_DEBUG_OBJECTS_PERCPU_COUNTER)]
-unsafe fn percpu_counter_fixup_free(addr: *mut core::ffi::c_void, state: DebugObjState) -> bool {
-    let fbc = addr as *mut PercpuCounter;
-    match state {
-        DebugObjState::Active => {
-            percpu_counter_destroy(fbc);
-            debug_object_free(fbc, &PERCPU_COUNTER_DEBUG_DESCR);
-            true
-        }
-        _ => false,
+type Gfp = c_uint;
+type Counter = percpu_counter;
+
+const ENOMEM: c_int = 12;
+
+extern "C" {
+    static mut percpu_counter_batch: c_int;
+
+    fn free_percpu(p: *mut c_void);
+
+    // The locks with their classes, the list of counters, the allocator and the
+    // debug objects, in percpu_counter_helpers.c.
+    static mut lupos_percpu_counters: ListHead;
+    fn lupos_percpu_counters_lock() -> c_ulong;
+    fn lupos_percpu_counters_unlock(flags: c_ulong);
+    fn lupos_percpu_counter_lock_init(fbc: *mut Counter, key: *mut c_void);
+    fn lupos_percpu_counter_lock(fbc: *mut Counter);
+    fn lupos_percpu_counter_unlock(fbc: *mut Counter);
+    fn lupos_percpu_counter_lock_irqsave(fbc: *mut Counter) -> c_ulong;
+    fn lupos_percpu_counter_unlock_irqrestore(fbc: *mut Counter, flags: c_ulong);
+    fn lupos_percpu_counter_irq_save() -> c_ulong;
+    fn lupos_percpu_counter_irq_restore(flags: c_ulong);
+    fn lupos_percpu_counter_alloc(size: usize, gfp: Gfp) -> *mut i32;
+    #[cfg(CONFIG_DEBUG_OBJECTS_PERCPU_COUNTER)]
+    fn lupos_percpu_counter_debug(fbc: *mut Counter, activate: bool);
+}
+
+/// The node of `fbc` in the list of all counters.
+///
+/// # Safety
+/// `fbc` is valid.
+unsafe fn node(fbc: *mut Counter) -> *mut ListHead {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (&raw mut (*fbc).list).cast() }
+}
+
+/// Move the count of this CPU, and `amount`, into the total.
+///
+/// # Safety
+/// The caller holds the lock of `fbc` with interrupts disabled.
+#[inline]
+unsafe fn fold(fbc: *mut Counter, amount: i64) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        // Note: by now we might have migrated to another CPU
+        // or the value might have changed.
+        let count = this_cpu_read((*fbc).counters);
+        (*fbc).count = (*fbc)
+            .count
+            .wrapping_add(i64::from(count).wrapping_add(amount));
+        this_cpu_add((*fbc).counters, count.wrapping_neg());
     }
 }
 
-#[cfg(CONFIG_DEBUG_OBJECTS_PERCPU_COUNTER)]
+/// The counts of all CPUs that may have one.
+///
+/// # Safety
+/// The caller holds the lock of `fbc`.
 #[inline]
-unsafe fn debug_percpu_counter_activate(fbc: *mut PercpuCounter) {
-    debug_object_init(fbc, &PERCPU_COUNTER_DEBUG_DESCR);
-    debug_object_activate(fbc, &PERCPU_COUNTER_DEBUG_DESCR);
+unsafe fn sum_cpus(fbc: *mut Counter) -> i64 {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let counters = (*fbc).counters;
+
+        online_or_dying_cpus().fold(0i64, |sum, cpu| {
+            sum.wrapping_add(i64::from(per_cpu_ptr(counters, cpu).read_volatile()))
+        })
+    }
 }
 
-#[cfg(CONFIG_DEBUG_OBJECTS_PERCPU_COUNTER)]
-#[inline]
-unsafe fn debug_percpu_counter_deactivate(fbc: *mut PercpuCounter) {
-    debug_object_deactivate(fbc, &PERCPU_COUNTER_DEBUG_DESCR);
-    debug_object_free(fbc, &PERCPU_COUNTER_DEBUG_DESCR);
+/// # Safety
+/// `fbc` is initialized.
+#[no_mangle]
+pub unsafe extern "C" fn percpu_counter_set(fbc: *mut Counter, amount: i64) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let flags = lupos_percpu_counter_lock_irqsave(fbc);
+        for cpu in possible_cpus() {
+            per_cpu_ptr((*fbc).counters, cpu).write_volatile(0);
+        }
+        (*fbc).count = amount;
+        lupos_percpu_counter_unlock_irqrestore(fbc, flags);
+    }
 }
 
-#[cfg(not(CONFIG_DEBUG_OBJECTS_PERCPU_COUNTER))]
-#[inline]
-unsafe fn debug_percpu_counter_activate(_fbc: *mut PercpuCounter) {}
+/// Add to a counter while respecting batch size. `batch` is the size of the local
+/// counts, the maximum error of the total.
+///
+/// This function is both preempt and irq safe. The former is due to explicit
+/// preemption disable. The latter is guaranteed by the fact that the slow path is
+/// explicitly protected by an irq-safe spinlock whereas the fast path uses
+/// this_cpu_try_cmpxchg which is irq-safe by definition. Hence there is no need to
+/// muck with irq state before calling this one.
+///
+/// # Safety
+/// `fbc` is initialized.
+#[no_mangle]
+pub unsafe extern "C" fn percpu_counter_add_batch(fbc: *mut Counter, amount: i64, batch: i32) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let counters = (*fbc).counters;
+        let mut count = this_cpu_read(counters);
 
-#[cfg(not(CONFIG_DEBUG_OBJECTS_PERCPU_COUNTER))]
-#[inline]
-unsafe fn debug_percpu_counter_deactivate(_fbc: *mut PercpuCounter) {}
+        loop {
+            let new = i64::from(count).wrapping_add(amount);
 
-pub unsafe fn percpu_counter_set(fbc: *mut PercpuCounter, amount: i64) {
-    let flags: c_ulong = 0;
-    raw_spin_lock_irqsave(&mut (*fbc).lock, flags);
-    for_each_possible_cpu!(cpu, {
-        let pcount = per_cpu_ptr((*fbc).counters, cpu);
-        *pcount = 0;
-    });
-    (*fbc).count = amount;
-    raw_spin_unlock_irqrestore(&mut (*fbc).lock, flags);
+            if new.wrapping_abs() >= i64::from(batch) {
+                let flags = lupos_percpu_counter_lock_irqsave(fbc);
+                fold(fbc, amount);
+                lupos_percpu_counter_unlock_irqrestore(fbc, flags);
+                return;
+            }
+            match this_cpu_try_cmpxchg(counters, count, new as i32) {
+                Ok(()) => return,
+                Err(found) => count = found,
+            }
+        }
+    }
 }
 
-#[cfg(CONFIG_HAVE_CMPXCHG_LOCAL)]
-pub unsafe fn percpu_counter_add_batch(fbc: *mut PercpuCounter, amount: i64, batch: i32) {
-    let mut count = this_cpu_read!(*(*fbc).counters);
-    loop {
-        if count.wrapping_add(amount).abs() >= batch as i64 {
-            let flags: c_ulong = 0;
-            raw_spin_lock_irqsave(&mut (*fbc).lock, flags);
-            count = __this_cpu_read!(*(*fbc).counters);
-            (*fbc).count = (*fbc).count.wrapping_add(count.wrapping_add(amount));
-            __this_cpu_sub!(*(*fbc).counters, count);
-            raw_spin_unlock_irqrestore(&mut (*fbc).lock, flags);
+/// For percpu_counter with a big batch, the deviation of its count could be big,
+/// and there is requirement to reduce the deviation, like when the counter's batch
+/// could be runtime decreased to get a better accuracy, which can be achieved by
+/// running this sync function on each CPU.
+///
+/// # Safety
+/// `fbc` is initialized.
+#[no_mangle]
+pub unsafe extern "C" fn percpu_counter_sync(fbc: *mut Counter) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let flags = lupos_percpu_counter_lock_irqsave(fbc);
+        fold(fbc, 0);
+        lupos_percpu_counter_unlock_irqrestore(fbc, flags);
+    }
+}
+
+/// Add up all the per-cpu counts, return the result. This is a more accurate but
+/// much slower version of percpu_counter_read_positive().
+///
+/// We use the cpu mask of (cpu_online_mask | cpu_dying_mask) to capture sums from
+/// CPUs that are in the process of being taken offline. Dying cpus have been removed
+/// from the online mask, but may not have had the hotplug dead notifier called to
+/// fold the percpu count back into the global counter sum.
+///
+/// # Safety
+/// `fbc` is initialized.
+#[no_mangle]
+pub unsafe extern "C" fn __percpu_counter_sum(fbc: *mut Counter) -> i64 {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let flags = lupos_percpu_counter_lock_irqsave(fbc);
+        let ret = (*fbc).count.wrapping_add(sum_cpus(fbc));
+        lupos_percpu_counter_unlock_irqrestore(fbc, flags);
+        ret
+    }
+}
+
+/// # Safety
+/// `fbc` has room for `nr_counters` counters and `key` is a lock class.
+#[no_mangle]
+pub unsafe extern "C" fn __percpu_counter_init_many(
+    fbc: *mut Counter,
+    amount: i64,
+    gfp: Gfp,
+    nr_counters: u32,
+    key: *mut c_void,
+) -> c_int {
+    let nr = nr_counters as usize;
+
+    // SAFETY: Guaranteed by the caller. Each counter gets one of the new integers.
+    unsafe {
+        let counters = lupos_percpu_counter_alloc(nr * size_of::<i32>(), gfp);
+        if counters.is_null() {
+            (*fbc).counters = null_mut();
+            return -ENOMEM;
+        }
+
+        for i in 0..nr {
+            let fbc = fbc.add(i);
+
+            lupos_percpu_counter_lock_init(fbc, key);
+            let list = node(fbc);
+            (*list).next = list;
+            (*list).prev = list;
+            (*fbc).count = amount;
+            (*fbc).counters = counters.wrapping_add(i);
+            #[cfg(CONFIG_DEBUG_OBJECTS_PERCPU_COUNTER)]
+            lupos_percpu_counter_debug(fbc, true);
+        }
+
+        let flags = lupos_percpu_counters_lock();
+        for i in 0..nr {
+            list_add(node(fbc.add(i)), &raw mut lupos_percpu_counters);
+        }
+        lupos_percpu_counters_unlock(flags);
+    }
+    0
+}
+
+/// # Safety
+/// `fbc` is null, or has `nr_counters` counters that were initialized together and
+/// are not in use.
+#[no_mangle]
+pub unsafe extern "C" fn percpu_counter_destroy_many(fbc: *mut Counter, nr_counters: u32) {
+    let nr = nr_counters as usize;
+
+    if warn_on_once!(fbc.is_null()) {
+        return;
+    }
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if (*fbc).counters.is_null() {
             return;
         }
-        if this_cpu_try_cmpxchg!(*(*fbc).counters, &mut count, count.wrapping_add(amount)) {
-            break;
+
+        #[cfg(CONFIG_DEBUG_OBJECTS_PERCPU_COUNTER)]
+        for i in 0..nr {
+            lupos_percpu_counter_debug(fbc.add(i), false);
+        }
+
+        let flags = lupos_percpu_counters_lock();
+        for i in 0..nr {
+            list_del(node(fbc.add(i)));
+        }
+        lupos_percpu_counters_unlock(flags);
+
+        free_percpu((*fbc).counters.cast());
+
+        for i in 0..nr {
+            (*fbc.add(i)).counters = null_mut();
         }
     }
 }
 
-#[cfg(not(CONFIG_HAVE_CMPXCHG_LOCAL))]
-pub unsafe fn percpu_counter_add_batch(fbc: *mut PercpuCounter, amount: i64, batch: i32) {
-    let flags: c_ulong = 0;
-    local_irq_save(flags);
-    let count = __this_cpu_read!(*(*fbc).counters).wrapping_add(amount);
-    if count.abs() >= batch as i64 {
-        raw_spin_lock(&mut (*fbc).lock);
-        (*fbc).count = (*fbc).count.wrapping_add(count);
-        __this_cpu_sub!(*(*fbc).counters, count.wrapping_sub(amount));
-        raw_spin_unlock(&mut (*fbc).lock);
-    } else {
-        this_cpu_add!(*(*fbc).counters, amount);
-    }
-    local_irq_restore(flags);
-}
-
-pub unsafe fn percpu_counter_sync(fbc: *mut PercpuCounter) {
-    let flags: c_ulong = 0;
-    raw_spin_lock_irqsave(&mut (*fbc).lock, flags);
-    let count = __this_cpu_read!(*(*fbc).counters);
-    (*fbc).count = (*fbc).count.wrapping_add(count);
-    __this_cpu_sub!(*(*fbc).counters, count);
-    raw_spin_unlock_irqrestore(&mut (*fbc).lock, flags);
-}
-
-pub unsafe fn __percpu_counter_sum(fbc: *mut PercpuCounter) -> i64 {
-    let flags: c_ulong = 0;
-    raw_spin_lock_irqsave(&mut (*fbc).lock, flags);
-    let mut ret = (*fbc).count;
-    for_each_cpu_or!(cpu, cpu_online_mask, cpu_dying_mask, {
-        ret = ret.wrapping_add(*per_cpu_ptr((*fbc).counters, cpu) as i64);
-    });
-    raw_spin_unlock_irqrestore(&mut (*fbc).lock, flags);
-    ret
-}
-
-pub unsafe fn __percpu_counter_init_many(
-    fbc: *mut PercpuCounter, amount: i64, gfp: GfpT, nr_counters: u32,
-    key: *mut LockClassKey,
-) -> i32 {
-    let counter_size = align_of::<i32>();
-    let counters = __alloc_percpu_gfp(nr_counters as usize * counter_size, align_of::<i32>(), gfp);
-    if counters.is_null() {
-        (*fbc).counters = core::ptr::null_mut();
-        return -12;
-    }
-    for i in 0..nr_counters {
-        let current = fbc.add(i as usize);
-        raw_spin_lock_init(&mut (*current).lock);
-        lockdep_set_class(&mut (*current).lock, key);
-        #[cfg(CONFIG_HOTPLUG_CPU)]
-        init_list_head(&mut (*current).list);
-        (*current).count = amount;
-        (*current).counters = counters.add(i as usize * counter_size) as *mut i32;
-        debug_percpu_counter_activate(current);
-    }
-    #[cfg(CONFIG_HOTPLUG_CPU)]
-    {
-        let flags: c_ulong = 0;
-        spin_lock_irqsave(&mut PERCPU_COUNTERS_LOCK, flags);
-        for i in 0..nr_counters { list_add(&mut (*fbc.add(i as usize)).list, &mut PERCPU_COUNTERS); }
-        spin_unlock_irqrestore(&mut PERCPU_COUNTERS_LOCK, flags);
+/// A CPU came online: choose the batch for the new number of CPUs.
+#[no_mangle]
+pub extern "C" fn lupos_percpu_counter_compute_batch(_cpu: c_uint) -> c_int {
+    // SAFETY: CPU hotplug serializes the writers, and any value is good for readers.
+    unsafe {
+        (&raw mut percpu_counter_batch).write_volatile((num_online() as c_int * 2).max(32));
     }
     0
 }
 
-pub unsafe fn percpu_counter_destroy_many(fbc: *mut PercpuCounter, nr_counters: u32) {
-    if fbc.is_null() || (*fbc).counters.is_null() { return; }
-    for i in 0..nr_counters { debug_percpu_counter_deactivate(fbc.add(i as usize)); }
-    #[cfg(CONFIG_HOTPLUG_CPU)]
-    {
-        let flags: c_ulong = 0;
-        spin_lock_irqsave(&mut PERCPU_COUNTERS_LOCK, flags);
-        for i in 0..nr_counters { list_del(&mut (*fbc.add(i as usize)).list); }
-        spin_unlock_irqrestore(&mut PERCPU_COUNTERS_LOCK, flags);
-    }
-    free_percpu((*fbc).counters);
-    for i in 0..nr_counters { (*fbc.add(i as usize)).counters = core::ptr::null_mut(); }
-}
+/// Move the counts of a CPU that went offline into the totals.
+#[no_mangle]
+pub extern "C" fn lupos_percpu_counter_cpu_dead(cpu: c_uint) -> c_int {
+    lupos_percpu_counter_compute_batch(cpu);
 
-pub static mut PERCPU_COUNTER_BATCH: i32 = 32;
+    // SAFETY: The lock protects the list, whose counters are all initialized.
+    unsafe {
+        let flags = lupos_percpu_counters_lock();
+        let head = &raw mut lupos_percpu_counters;
+        let mut pos = (*head).next;
 
-unsafe fn compute_batch_value(_cpu: u32) -> i32 {
-    let nr = num_online_cpus();
-    PERCPU_COUNTER_BATCH = core::cmp::max(32, nr * 2);
-    0
-}
+        while pos != head {
+            let fbc = pos
+                .wrapping_byte_sub(core::mem::offset_of!(Counter, list))
+                .cast::<Counter>();
 
-unsafe fn percpu_counter_cpu_dead(cpu: u32) -> i32 {
-    #[cfg(CONFIG_HOTPLUG_CPU)]
-    {
-        compute_batch_value(cpu);
-        spin_lock_irq(&mut PERCPU_COUNTERS_LOCK);
-        list_for_each_entry!(fbc, &mut PERCPU_COUNTERS, list, {
-            raw_spin_lock(&mut (*fbc).lock);
+            lupos_percpu_counter_lock(fbc);
             let pcount = per_cpu_ptr((*fbc).counters, cpu);
-            (*fbc).count = (*fbc).count.wrapping_add(*pcount as i64);
+            (*fbc).count = (*fbc).count.wrapping_add(i64::from(*pcount));
             *pcount = 0;
-            raw_spin_unlock(&mut (*fbc).lock);
-        });
-        spin_unlock_irq(&mut PERCPU_COUNTERS_LOCK);
+            lupos_percpu_counter_unlock(fbc);
+            pos = (*pos).next;
+        }
+        lupos_percpu_counters_unlock(flags);
     }
     0
 }
 
-pub unsafe fn __percpu_counter_compare(fbc: *mut PercpuCounter, rhs: i64, batch: i32) -> i32 {
-    let count = percpu_counter_read(fbc);
-    if (count - rhs).abs() > batch as i64 * num_online_cpus() as i64 { return if count > rhs { 1 } else { -1 }; }
-    let count = percpu_counter_sum(fbc);
-    if count > rhs { 1 } else if count < rhs { -1 } else { 0 }
+/// `batch * num_online_cpus()`: how much the total may be wrong.
+fn error(batch: i32) -> i64 {
+    // The product is an `unsigned int` in C.
+    i64::from((batch as u32).wrapping_mul(num_online()))
 }
 
-pub unsafe fn __percpu_counter_limited_add(fbc: *mut PercpuCounter, limit: i64, amount: i64, batch: i32) -> bool {
-    if amount == 0 { return true; }
-    let flags: c_ulong = 0;
-    local_irq_save(flags);
-    let unknown = batch as i64 * num_online_cpus() as i64;
-    let count = __this_cpu_read!(*(*fbc).counters);
-    if (count + amount).abs() <= batch as i64 && ((amount > 0 && (*fbc).count + unknown <= limit) || (amount < 0 && (*fbc).count - unknown >= limit)) {
-        this_cpu_add!(*(*fbc).counters, amount);
-        local_irq_restore(flags);
+/// Compare counter against given value.
+/// Return 1 if greater, 0 if equal and -1 if less
+///
+/// # Safety
+/// `fbc` is initialized.
+#[no_mangle]
+pub unsafe extern "C" fn __percpu_counter_compare(
+    fbc: *mut Counter,
+    rhs: i64,
+    batch: i32,
+) -> c_int {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let mut count = (&raw const (*fbc).count).read_volatile();
+
+        // Check to see if rough count will be sufficient for comparison
+        if count.wrapping_sub(rhs).wrapping_abs() <= error(batch) {
+            // Need to use precise count
+            count = __percpu_counter_sum(fbc);
+        } else if count <= rhs {
+            return -1;
+        }
+        match count.cmp(&rhs) {
+            Ordering::Greater => 1,
+            Ordering::Less => -1,
+            Ordering::Equal => 0,
+        }
+    }
+}
+
+/// Compare counter, and add amount if total is: less than or equal to limit if
+/// amount is positive, or greater than or equal to limit if amount is negative.
+/// Return true if amount is added, or false if total would be beyond the limit.
+///
+/// Negative limit is allowed, but unusual.
+/// When negative amounts (subs) are given to percpu_counter_limited_add(), the limit
+/// would most naturally be 0 - but other limits are also allowed.
+///
+/// Overflow beyond S64_MAX is not allowed for: counter, limit and amount are all
+/// assumed to be sane (far from S64_MIN and S64_MAX).
+///
+/// # Safety
+/// `fbc` is initialized.
+#[no_mangle]
+pub unsafe extern "C" fn __percpu_counter_limited_add(
+    fbc: *mut Counter,
+    limit: i64,
+    amount: i64,
+    batch: i32,
+) -> bool {
+    if amount == 0 {
         return true;
     }
-    raw_spin_lock(&mut (*fbc).lock);
-    let mut count = (*fbc).count + amount;
-    let mut good = false;
-    if amount > 0 {
-        if count - unknown > limit { raw_spin_unlock(&mut (*fbc).lock); local_irq_restore(flags); return false; }
-        if count + unknown <= limit { good = true; }
-    } else {
-        if count + unknown < limit { raw_spin_unlock(&mut (*fbc).lock); local_irq_restore(flags); return false; }
-        if count - unknown >= limit { good = true; }
+
+    // SAFETY: Guaranteed by the caller. This task stays on its CPU while interrupts
+    // are disabled.
+    unsafe {
+        let flags = lupos_percpu_counter_irq_save();
+        let unknown = error(batch);
+        let local = i64::from(this_cpu_read((*fbc).counters));
+        let rough = (&raw const (*fbc).count).read_volatile();
+
+        // Skip taking the lock when safe
+        if local.wrapping_add(amount).wrapping_abs() <= i64::from(batch)
+            && ((amount > 0 && rough.wrapping_add(unknown) <= limit)
+                || (amount < 0 && rough.wrapping_sub(unknown) >= limit))
+        {
+            this_cpu_add((*fbc).counters, amount as i32);
+            lupos_percpu_counter_irq_restore(flags);
+            return true;
+        }
+
+        lupos_percpu_counter_lock(fbc);
+        let good = fits(fbc, limit, amount, unknown);
+        if good {
+            fold(fbc, amount);
+        }
+        lupos_percpu_counter_unlock(fbc);
+        lupos_percpu_counter_irq_restore(flags);
+        good
     }
-    if !good {
-        for_each_cpu_or!(cpu, cpu_online_mask, cpu_dying_mask, { count += *per_cpu_ptr((*fbc).counters, cpu) as i64; });
-        if (amount > 0 && count > limit) || (amount < 0 && count < limit) { raw_spin_unlock(&mut (*fbc).lock); local_irq_restore(flags); return false; }
-        good = true;
-    }
-    let local_count = __this_cpu_read!(*(*fbc).counters);
-    (*fbc).count += local_count + amount;
-    __this_cpu_sub!(*(*fbc).counters, local_count);
-    raw_spin_unlock(&mut (*fbc).lock);
-    local_irq_restore(flags);
-    good
 }
 
-unsafe fn percpu_counter_startup() -> i32 {
-    let ret = cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "lib/percpu_cnt:online", compute_batch_value, None);
-    warn_on(ret < 0);
-    let ret = cpuhp_setup_state_nocalls(CPUHP_PERCPU_CNT_DEAD, "lib/percpu_cnt:dead", None, Some(percpu_counter_cpu_dead));
-    warn_on(ret < 0);
-    0
+/// Whether the total with `amount` is within the limit.
+///
+/// # Safety
+/// The caller holds the lock of `fbc`.
+unsafe fn fits(fbc: *mut Counter, limit: i64, amount: i64, unknown: i64) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let count = (*fbc).count.wrapping_add(amount);
+        let (low, high) = (count.wrapping_sub(unknown), count.wrapping_add(unknown));
+
+        // Skip percpu_counter_sum() when safe
+        if amount > 0 {
+            if low > limit {
+                return false;
+            }
+            high <= limit || count.wrapping_add(sum_cpus(fbc)) <= limit
+        } else {
+            if high < limit {
+                return false;
+            }
+            low >= limit || count.wrapping_add(sum_cpus(fbc)) >= limit
+        }
+    }
 }
-
-// module_init!(percpu_counter_startup);
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

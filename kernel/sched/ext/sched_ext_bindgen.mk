@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# One inactive declaration target for all five owners. The five owner fragments
-# retain their exact SOURCE ONLY HOLD errors; this adds no admission or objects.
+# One declaration target for all five owners.
 targets += bindings/sched_ext_native_generated.rs
 ifneq ($(filter y,$(CONFIG_RUST_SCHED_EXT_CORE) $(CONFIG_RUST_SCHED_EXT_CID) \
     $(CONFIG_RUST_SCHED_EXT_ARENA) $(CONFIG_RUST_SCHED_EXT_IDLE) \

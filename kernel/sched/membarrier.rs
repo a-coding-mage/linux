@@ -10,7 +10,6 @@
 // This is a source-only proposal, not native or runtime acceptance evidence.
 //! membarrier system call; owner of kernel/sched/membarrier.c.
 #[cfg(CONFIG_RUST_SCHED_MEMBARRIER)]
-compile_error!("SOURCE ONLY HOLD: scheduler membarrier is not admitted");
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;

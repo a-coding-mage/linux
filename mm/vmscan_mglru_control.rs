@@ -111,17 +111,28 @@ unsafe fn lru_gen_change_state(enabled: bool) {
     cpus_read_unlock();
     cgroup_unlock();
 }
+// linux/sysfs.h stubs sysfs_emit() out for !CONFIG_SYSFS.
+unsafe fn sysfs_emit_uint(buf: *mut CChar, fmt: *const CChar, value: u32) -> isize {
+    #[cfg(CONFIG_SYSFS)]
+    {
+        sysfs_emit(buf, fmt, value) as isize
+    }
+    #[cfg(not(CONFIG_SYSFS))]
+    {
+        0
+    }
+}
 #[export_name = "rust_mglru_min_ttl_ms_show"]
 unsafe extern "C" fn min_ttl_ms_show(
     _kobj: *mut kobject,
     _attr: *mut kobj_attribute,
     buf: *mut CChar,
 ) -> isize {
-    sysfs_emit(
+    sysfs_emit_uint(
         buf,
         b"%u\n\0".as_ptr().cast(),
         rust_mglru_jiffies_to_msecs(rd(rust_mglru_min_ttl_ptr())),
-    ) as isize
+    )
 }
 #[export_name = "rust_mglru_min_ttl_ms_store"]
 unsafe extern "C" fn min_ttl_ms_store(
@@ -153,7 +164,7 @@ unsafe extern "C" fn enabled_show(
     if should_clear_pmd_young() {
         caps |= 1 << LRU_GEN_NONLEAF_YOUNG;
     }
-    sysfs_emit(buf, b"0x%04x\n\0".as_ptr().cast(), caps) as isize
+    sysfs_emit_uint(buf, b"0x%04x\n\0".as_ptr().cast(), caps)
 }
 #[export_name = "rust_mglru_enabled_store"]
 unsafe extern "C" fn enabled_store(

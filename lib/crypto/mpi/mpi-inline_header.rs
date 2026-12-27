@@ -1,156 +1,159 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* mpi-inline.h - Internal to the Multi Precision Integers
- *
- * Rust translation of the original C header.  The original includes and
- * header guards are intentionally omitted; mpi_limb_t, mpi_ptr_t, and
- * mpi_size_t are supplied by the surrounding MPI implementation.
- */
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Inline limb arithmetic of `mpi-inline.h`.
 
-unsafe extern "C" {
-    fn mpihelp_add_n(
-        res_ptr: mpi_ptr_t,
-        s1_ptr: mpi_ptr_t,
-        s2_ptr: mpi_ptr_t,
-        size: mpi_size_t,
-    ) -> mpi_limb_t;
-    fn mpihelp_sub_n(
-        res_ptr: mpi_ptr_t,
-        s1_ptr: mpi_ptr_t,
-        s2_ptr: mpi_ptr_t,
-        size: mpi_size_t,
-    ) -> mpi_limb_t;
-}
+use super::internal::{Limb, LimbPtr, Size};
+use super::{mpihelp_add_n, mpihelp_sub_n};
 
+/// `mpihelp_add_1()`: add one limb; returns the carry.
+///
+/// # Safety
+/// Both areas have `s1_size >= 1` limbs; they may be the same area.
 #[inline]
-pub unsafe fn mpihelp_add_1(
-    mut res_ptr: mpi_ptr_t,
-    mut s1_ptr: mpi_ptr_t,
-    mut s1_size: mpi_size_t,
-    mut s2_limb: mpi_limb_t,
-) -> mpi_limb_t {
-    let mut x: mpi_limb_t;
+pub(crate) unsafe fn mpihelp_add_1(
+    res_ptr: LimbPtr,
+    s1_ptr: *const Limb,
+    s1_size: Size,
+    mut s2_limb: Limb,
+) -> Limb {
+    let n = s1_size as isize;
+    let mut i = 1;
 
-    x = *s1_ptr;
-    s1_ptr = s1_ptr.add(1);
-    s2_limb = s2_limb.wrapping_add(x);
-    *res_ptr = s2_limb;
-    res_ptr = res_ptr.add(1);
-    if s2_limb < x {
-        while {
-            s1_size = s1_size.wrapping_sub(1);
-            s1_size != 0
-        } {
-            x = (*s1_ptr).wrapping_add(1);
-            s1_ptr = s1_ptr.add(1);
-            *res_ptr = x;
-            res_ptr = res_ptr.add(1);
-            if x != 0 {
-                break;
+    // SAFETY: There is at least one limb.
+    let carry = unsafe {
+        let x = *s1_ptr;
+        s2_limb = x.wrapping_add(s2_limb);
+        *res_ptr = s2_limb;
+        s2_limb < x
+    };
+    if carry {
+        loop {
+            if i >= n {
+                return 1;
             }
-        }
-        if s1_size == 0 {
-            return 1;
+            // SAFETY: i < s1_size.
+            unsafe {
+                let x = *s1_ptr.offset(i);
+                *res_ptr.offset(i) = x.wrapping_add(1);
+                i += 1;
+                // No overflow: the carry stops here.
+                if x != Limb::MAX {
+                    break;
+                }
+            }
         }
     }
 
-    if res_ptr != s1_ptr {
-        let mut i: mpi_size_t = 0;
-        while i < s1_size.wrapping_sub(1) {
-            *res_ptr.add(i) = *s1_ptr.add(i);
-            i = i.wrapping_add(1);
+    if !core::ptr::eq(res_ptr, s1_ptr) {
+        while i < n {
+            // SAFETY: i < s1_size.
+            unsafe { *res_ptr.offset(i) = *s1_ptr.offset(i) };
+            i += 1;
         }
     }
     0
 }
 
+/// `mpihelp_add()`: add areas of different sizes; returns the carry.
+///
+/// # Safety
+/// `res_ptr` and `s1_ptr` have `s1_size` limbs, `s2_ptr` has
+/// `s2_size <= s1_size` limbs.
 #[inline]
-pub unsafe fn mpihelp_add(
-    res_ptr: mpi_ptr_t,
-    s1_ptr: mpi_ptr_t,
-    s1_size: mpi_size_t,
-    s2_ptr: mpi_ptr_t,
-    s2_size: mpi_size_t,
-) -> mpi_limb_t {
-    let mut cy: mpi_limb_t = 0;
+pub(crate) unsafe fn mpihelp_add(
+    res_ptr: LimbPtr,
+    s1_ptr: *const Limb,
+    s1_size: Size,
+    s2_ptr: *const Limb,
+    s2_size: Size,
+) -> Limb {
+    let mut cy = 0;
+    let n = s2_size as isize;
 
-    if s2_size != 0 {
-        cy = mpihelp_add_n(res_ptr, s1_ptr, s2_ptr, s2_size);
-    }
-    if s1_size.wrapping_sub(s2_size) != 0 {
-        cy = mpihelp_add_1(
-            res_ptr.add(s2_size),
-            s1_ptr.add(s2_size),
-            s1_size.wrapping_sub(s2_size),
-            cy,
-        );
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if s2_size != 0 {
+            cy = mpihelp_add_n(res_ptr, s1_ptr, s2_ptr, s2_size);
+        }
+        if s1_size - s2_size != 0 {
+            cy = mpihelp_add_1(res_ptr.offset(n), s1_ptr.offset(n), s1_size - s2_size, cy);
+        }
     }
     cy
 }
 
+/// `mpihelp_sub_1()`: subtract one limb; returns the borrow.
+///
+/// # Safety
+/// Both areas have `s1_size >= 1` limbs; they may be the same area.
 #[inline]
-pub unsafe fn mpihelp_sub_1(
-    mut res_ptr: mpi_ptr_t,
-    mut s1_ptr: mpi_ptr_t,
-    mut s1_size: mpi_size_t,
-    mut s2_limb: mpi_limb_t,
-) -> mpi_limb_t {
-    let mut x: mpi_limb_t;
+pub(crate) unsafe fn mpihelp_sub_1(
+    res_ptr: LimbPtr,
+    s1_ptr: *const Limb,
+    s1_size: Size,
+    mut s2_limb: Limb,
+) -> Limb {
+    let n = s1_size as isize;
+    let mut i = 1;
 
-    x = *s1_ptr;
-    s1_ptr = s1_ptr.add(1);
-    s2_limb = x.wrapping_sub(s2_limb);
-    *res_ptr = s2_limb;
-    res_ptr = res_ptr.add(1);
-    if s2_limb > x {
-        while {
-            s1_size = s1_size.wrapping_sub(1);
-            s1_size != 0
-        } {
-            x = *s1_ptr;
-            s1_ptr = s1_ptr.add(1);
-            *res_ptr = x.wrapping_sub(1);
-            res_ptr = res_ptr.add(1);
-            if x != 0 {
-                break;
+    // SAFETY: There is at least one limb.
+    let carry = unsafe {
+        let x = *s1_ptr;
+        s2_limb = x.wrapping_sub(s2_limb);
+        *res_ptr = s2_limb;
+        s2_limb > x
+    };
+    if carry {
+        loop {
+            if i >= n {
+                return 1;
             }
-        }
-        if s1_size == 0 {
-            return 1;
+            // SAFETY: i < s1_size.
+            unsafe {
+                let x = *s1_ptr.offset(i);
+                *res_ptr.offset(i) = x.wrapping_sub(1);
+                i += 1;
+                // No underflow: the borrow stops here.
+                if x != 0 {
+                    break;
+                }
+            }
         }
     }
 
-    if res_ptr != s1_ptr {
-        let mut i: mpi_size_t = 0;
-        while i < s1_size.wrapping_sub(1) {
-            *res_ptr.add(i) = *s1_ptr.add(i);
-            i = i.wrapping_add(1);
+    if !core::ptr::eq(res_ptr, s1_ptr) {
+        while i < n {
+            // SAFETY: i < s1_size.
+            unsafe { *res_ptr.offset(i) = *s1_ptr.offset(i) };
+            i += 1;
         }
     }
     0
 }
 
+/// `mpihelp_sub()`: subtract areas of different sizes; returns the borrow.
+///
+/// # Safety
+/// `res_ptr` and `s1_ptr` have `s1_size` limbs, `s2_ptr` has
+/// `s2_size <= s1_size` limbs.
 #[inline]
-pub unsafe fn mpihelp_sub(
-    res_ptr: mpi_ptr_t,
-    s1_ptr: mpi_ptr_t,
-    s1_size: mpi_size_t,
-    s2_ptr: mpi_ptr_t,
-    s2_size: mpi_size_t,
-) -> mpi_limb_t {
-    let mut cy: mpi_limb_t = 0;
+pub(crate) unsafe fn mpihelp_sub(
+    res_ptr: LimbPtr,
+    s1_ptr: *const Limb,
+    s1_size: Size,
+    s2_ptr: *const Limb,
+    s2_size: Size,
+) -> Limb {
+    let mut cy = 0;
+    let n = s2_size as isize;
 
-    if s2_size != 0 {
-        cy = mpihelp_sub_n(res_ptr, s1_ptr, s2_ptr, s2_size);
-    }
-    if s1_size.wrapping_sub(s2_size) != 0 {
-        cy = mpihelp_sub_1(
-            res_ptr.add(s2_size),
-            s1_ptr.add(s2_size),
-            s1_size.wrapping_sub(s2_size),
-            cy,
-        );
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if s2_size != 0 {
+            cy = mpihelp_sub_n(res_ptr, s1_ptr, s2_ptr, s2_size);
+        }
+        if s1_size - s2_size != 0 {
+            cy = mpihelp_sub_1(res_ptr.offset(n), s1_ptr.offset(n), s1_size - s2_size, cy);
+        }
     }
     cy
 }
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

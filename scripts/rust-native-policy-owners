@@ -51,3 +51,37 @@ mm/vmstat                 strong -
 mm/filemap                  strong -
 
 mm/shmem                  strong -
+
+# CONFIG_RUST_SCHEDULER. No original scheduler function is __no_stack_protector.
+# native-zero: the functions of these C files need no guard in build_policy.o and
+# build_utility.o. The exceptions are housekeeping_setup(), scx_cid_init() and
+# scx_bpf_cid_override(): their CPU masks are in the frames of guarded leaves in
+# sched_isolation_primitives.c and ext/sched_ext_cid_native.c.
+kernel/sched/core                 strong -
+kernel/sched/fair                 strong -
+kernel/sched/rt                   strong - native-zero
+kernel/sched/cpudeadline          strong - native-zero
+kernel/sched/sched_pelt           strong - native-zero
+kernel/sched/cputime              strong -
+kernel/sched/deadline             strong -
+kernel/sched/ext/ext              strong -
+kernel/sched/ext/cid              strong - native-zero
+kernel/sched/ext/arena            strong - native-zero
+kernel/sched/ext/idle             strong - native-zero
+kernel/sched/ext/sub              strong -
+kernel/sched/syscalls             strong -
+kernel/sched/cpuacct              strong -
+kernel/sched/cpufreq              strong - native-zero
+kernel/sched/cpufreq_schedutil    strong -
+kernel/sched/debug                strong -
+kernel/sched/stats                strong - native-zero
+kernel/sched/loadavg              strong - native-zero
+kernel/sched/sched_waiting        strong -
+kernel/sched/cpupri               strong - native-zero
+kernel/sched/stop_task            strong - native-zero
+kernel/sched/topology             strong -
+kernel/sched/core_sched           strong -
+kernel/sched/psi                  strong -
+kernel/sched/membarrier           strong -
+kernel/sched/isolation            strong - native-zero
+kernel/sched/autogroup            strong -

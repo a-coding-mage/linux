@@ -55,7 +55,13 @@ $(obj)/crc16.lst: $(obj)/.rust-listing-elf/crc16.o $(srctree)/scripts/makelst \
 targets += crc16.s crc16.ll crc16.rsi crc16.lst \
 	.rust-listing/crc16.o .rust-listing-elf/crc16.o
 endif
+# Keep crc-ccitt's original object slot and translation-unit identity.
+ifeq ($(CONFIG_RUST_CRC_CCITT),y)
+obj-y += crc_ccitt_rust.o
+$(obj)/crc_ccitt_rust.o: modfile := lib/crc/crc-ccitt
+else
 obj-$(CONFIG_CRC_CCITT) += crc-ccitt.o
+endif
 obj-$(CONFIG_CRC_ITU_T) += crc-itu-t.o
 
 obj-$(CONFIG_CRC_T10DIF) += crc-t10dif.o
@@ -70,9 +76,10 @@ crc-t10dif-$(CONFIG_X86) += x86/crc16-msb-pclmul.o
 endif
 
 obj-$(CONFIG_CRC32) += crc32.o
-crc32-y := crc32-main.o
+crc32-y := $(if $(CONFIG_RUST_CRC32),crc32_rust.o crc32_helpers.o,crc32-main.o)
 ifeq ($(CONFIG_CRC32_ARCH),y)
 CFLAGS_crc32-main.o += -I$(src)/$(SRCARCH)
+CFLAGS_crc32_helpers.o += -I$(src)/$(SRCARCH)
 crc32-$(CONFIG_ARM) += arm/crc32-core.o
 crc32-$(CONFIG_ARM64) += arm64/crc32-core.o
 crc32-$(CONFIG_PPC) += powerpc/crc32c-vpmsum_asm.o

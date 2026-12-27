@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* mpi-cmp.c  -  MPI functions
  * Copyright (C) 1998, 1999 Free Software Foundation, Inc.
  *
@@ -18,67 +19,57 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA
  */
 
-// <linux/export.h>
-// "mpi-internal.h"
+use super::internal::*;
+use super::{mpi_normalize, mpihelp_cmp};
+use core::ffi::{c_int, c_ulong};
 
-pub unsafe fn mpi_cmp_ui(u: MPI, v: ::kernel::ffi::c_ulong) -> ::kernel::ffi::c_int {
-    let limb: mpi_limb_t = v as mpi_limb_t;
-
-    mpi_normalize(u);
-    if (*u).nlimbs == 0 {
-        if v == 0 {
-            return 0;
-        } else {
+/// Compare U with an unsigned integer.
+///
+/// # Safety
+/// `u` is a valid number.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_cmp_ui(u: Mpi, v: c_ulong) -> c_int {
+    // SAFETY: Guaranteed by the caller; limb 0 exists when it is read.
+    unsafe {
+        mpi_normalize(u);
+        if (*u).nlimbs == 0 {
+            return if v == 0 { 0 } else { -1 };
+        }
+        if (*u).sign != 0 {
             return -1;
         }
-    }
-    if (*u).sign {
-        return -1;
-    }
-    if (*u).nlimbs > 1 {
-        return 1;
-    }
-
-    if (*u).d[0] == limb {
-        return 0;
-    } else if (*u).d[0] > limb {
-        return 1;
-    } else {
-        return -1;
+        if (*u).nlimbs > 1 {
+            return 1;
+        }
+        (*(*u).d).cmp(&v) as c_int
     }
 }
-// EXPORT_SYMBOL_GPL(mpi_cmp_ui);
 
-pub unsafe fn mpi_cmp(u: MPI, v: MPI) -> ::kernel::ffi::c_int {
-    let usize: mpi_size_t;
-    let vsize: mpi_size_t;
-    let cmp: ::kernel::ffi::c_int;
+/// Compare two numbers. Only the sign of the result has a meaning.
+///
+/// # Safety
+/// Both arguments are valid numbers.
+#[no_mangle]
+pub unsafe extern "C" fn mpi_cmp(u: Mpi, v: Mpi) -> c_int {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        mpi_normalize(u);
+        mpi_normalize(v);
+        let (usize, vsize) = ((*u).nlimbs, (*v).nlimbs);
+        let (uneg, vneg) = ((*u).sign != 0, (*v).sign != 0);
 
-    mpi_normalize(u);
-    mpi_normalize(v);
-    usize = (*u).nlimbs;
-    vsize = (*v).nlimbs;
-    if !(*u).sign && (*v).sign {
-        return 1;
+        if uneg != vneg {
+            return if vneg { 1 } else { -1 };
+        }
+        let cmp = if usize != vsize {
+            usize - vsize
+        } else {
+            mpihelp_cmp((*u).d, (*v).d, usize)
+        };
+        if uneg {
+            -cmp
+        } else {
+            cmp
+        }
     }
-    if (*u).sign && !(*v).sign {
-        return -1;
-    }
-    if usize != vsize && !(*u).sign && !(*v).sign {
-        return (usize - vsize) as ::kernel::ffi::c_int;
-    }
-    if usize != vsize && (*u).sign && (*v).sign {
-        return (vsize - usize) as ::kernel::ffi::c_int;
-    }
-    if usize == 0 {
-        return 0;
-    }
-    cmp = mpihelp_cmp((*u).d, (*v).d, usize);
-    if (*u).sign {
-        return -cmp;
-    }
-    cmp
 }
-// EXPORT_SYMBOL_GPL(mpi_cmp);
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

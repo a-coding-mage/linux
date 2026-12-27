@@ -2440,7 +2440,7 @@ pub unsafe extern "C" fn __refill_cfs_bandwidth_runtime(cfs_b: *mut b::cfs_bandw
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        if (*cfs_b).quota == b::RUST_FAIR_RUNTIME_INF {
+        if (*cfs_b).quota == RUNTIME_INF {
             return;
         }
         (*cfs_b).runtime = (*cfs_b).runtime.wrapping_add((*cfs_b).quota);
@@ -2476,7 +2476,7 @@ unsafe fn __assign_cfs_rq_runtime(
         b::rust_fair_lockdep_assert_raw_spin_held(addr_of_mut!((*cfs_b).lock));
         let minimum = target.wrapping_sub((*cfs).runtime_remaining as u64);
         let mut amount = 0;
-        if (*cfs_b).quota == b::RUST_FAIR_RUNTIME_INF {
+        if (*cfs_b).quota == RUNTIME_INF {
             amount = minimum;
         } else {
             start_cfs_bandwidth(cfs_b);
@@ -2991,7 +2991,7 @@ unsafe fn do_sched_cfs_period_timer(cb: *mut b::cfs_bandwidth, overrun: c_int) -
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        if (*cb).quota == b::RUST_FAIR_RUNTIME_INF {
+        if (*cb).quota == RUNTIME_INF {
             return 1;
         }
         let mut throttled = !b::rust_fair_list_empty(addr_of!((*cb).throttled_cfs_rq));
@@ -3063,7 +3063,7 @@ unsafe fn __return_cfs_rq_runtime(cfs: *mut b::cfs_rq) {
             return;
         }
         b::rust_fair_raw_spin_lock(addr_of_mut!((*cb).lock));
-        if (*cb).quota != b::RUST_FAIR_RUNTIME_INF {
+        if (*cb).quota != RUNTIME_INF {
             (*cb).runtime = (*cb).runtime.wrapping_add(slack as u64);
             if (*cb).runtime > sched_cfs_bandwidth_slice()
                 && !b::rust_fair_list_empty(addr_of!((*cb).throttled_cfs_rq))
@@ -3091,16 +3091,16 @@ unsafe fn do_sched_cfs_slack_timer(cb: *mut b::cfs_bandwidth) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        b::rust_fair_raw_spin_lock_irq(addr_of_mut!((*cb).lock));
+        b::rust_fair_raw_spin_lock_irq_disable(addr_of_mut!((*cb).lock));
         (*cb).slack_started = 0;
         let refresh = runtime_refresh_within(cb, min_bandwidth_expiration) != 0;
         let runtime =
-            if (*cb).quota != b::RUST_FAIR_RUNTIME_INF && (*cb).runtime > sched_cfs_bandwidth_slice() {
+            if (*cb).quota != RUNTIME_INF && (*cb).runtime > sched_cfs_bandwidth_slice() {
                 (*cb).runtime
             } else {
                 0
             };
-        b::rust_fair_raw_spin_unlock_irq(addr_of_mut!((*cb).lock));
+        b::rust_fair_raw_spin_unlock_irq_enable(addr_of_mut!((*cb).lock));
         if refresh || runtime == 0 {
             return;
         }
@@ -3163,7 +3163,7 @@ unsafe extern "C" fn sched_cfs_period_timer(timer: *mut b::hrtimer) -> b::hrtime
             .cast::<b::cfs_bandwidth>();
         let mut idle = 0;
         let mut count: c_int = 0;
-        b::rust_fair_raw_spin_lock_irq(addr_of_mut!((*cb).lock));
+        b::rust_fair_raw_spin_lock_irq_disable(addr_of_mut!((*cb).lock));
         loop {
             let overrun = b::rust_fair_hrtimer_forward_now(timer, (*cb).period) as c_int;
             if overrun == 0 {
@@ -3196,7 +3196,7 @@ unsafe extern "C" fn sched_cfs_period_timer(timer: *mut b::hrtimer) -> b::hrtime
         if idle != 0 {
             (*cb).period_active = 0;
         }
-        b::rust_fair_raw_spin_unlock_irq(addr_of_mut!((*cb).lock));
+        b::rust_fair_raw_spin_unlock_irq_enable(addr_of_mut!((*cb).lock));
         if idle != 0 {
             b::HRTIMER_NORESTART
         } else {
@@ -3215,11 +3215,11 @@ pub unsafe extern "C" fn init_cfs_bandwidth(
     unsafe {
         b::rust_fair_init_cfs_bandwidth_lock(addr_of_mut!((*cb).lock));
         (*cb).runtime = 0;
-        (*cb).quota = b::RUST_FAIR_RUNTIME_INF;
+        (*cb).quota = RUNTIME_INF;
         (*cb).period = b::rust_fair_us_to_ktime(b::rust_fair_default_bw_period_us());
         (*cb).burst = 0;
         (*cb).hierarchical_quota = if parent.is_null() {
-            b::RUST_FAIR_RUNTIME_INF as i64
+            RUNTIME_INF as i64
         } else {
             (*parent).hierarchical_quota
         };
@@ -3310,7 +3310,7 @@ unsafe fn update_runtime_enabled(rq: *mut b::rq) {
             let cb = tg_cfs_bandwidth(tg);
             let cfs = b::rust_fair_tg_cfs_rq(tg, b::rust_fair_cpu_of(rq));
             b::rust_fair_raw_spin_lock(addr_of_mut!((*cb).lock));
-            (*cfs).runtime_enabled = ((*cb).quota != b::RUST_FAIR_RUNTIME_INF) as _;
+            (*cfs).runtime_enabled = ((*cb).quota != RUNTIME_INF) as _;
             b::rust_fair_raw_spin_unlock(addr_of_mut!((*cb).lock));
             node = b::rust_fair_list_next_rcu(node);
         }
@@ -3360,7 +3360,7 @@ pub unsafe extern "C" fn cfs_task_bw_constrained(p: *mut b::task_struct) -> bool
             return false;
         }
         (*cfs).runtime_enabled != 0
-            || (*tg_cfs_bandwidth((*cfs).tg)).hierarchical_quota != b::RUST_FAIR_RUNTIME_INF as i64
+            || (*tg_cfs_bandwidth((*cfs).tg)).hierarchical_quota != RUNTIME_INF as i64
     }
 }
 #[cfg(all(CONFIG_CFS_BANDWIDTH, CONFIG_NO_HZ_FULL))]

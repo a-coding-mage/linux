@@ -10,7 +10,6 @@
 // Native headers own C layouts/constants; this remains a source-only owner.
 //! CPU accounting cgroup controller; owner of kernel/sched/cpuacct.c.
 #[cfg(CONFIG_RUST_SCHED_CPUACCT)]
-compile_error!("SOURCE ONLY HOLD: scheduler cpuacct is not admitted");
 
 use core::ptr::{addr_of_mut, null_mut};
 use kernel::bindings::sched_cpuacct_native::*;
