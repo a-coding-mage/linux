@@ -16,6 +16,6 @@ obj-$(CONFIG_SMP) += $(if $(CONFIG_RUST_IRQ_AFFINITY),affinity_rust.o affinity_h
 obj-$(CONFIG_GENERIC_IRQ_DEBUGFS) += debugfs.o
 obj-$(CONFIG_GENERIC_IRQ_MATRIX_ALLOCATOR) += matrix.o
 obj-$(CONFIG_IRQ_KUNIT_TEST) += irq_test.o
-obj-$(CONFIG_KUNIT) += refcount_interrupt_test.o
+obj-$(CONFIG_REFCOUNT_INTERRUPT_KUNIT_TEST) += refcount_interrupt_test.o
 
 include $(src)/irq_core_rust.mk
