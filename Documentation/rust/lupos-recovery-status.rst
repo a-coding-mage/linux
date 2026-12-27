@@ -319,6 +319,20 @@ module with its own clock and a program with 32-bit system calls give the same o
 the C, the Rust and the debug kernel, and ``profile=2`` counts ticks on all three. Not
 built for arm64 or with ``CONFIG_UEVENT_HELPER``.
 
+Batch 22 moves ``kernel/time/sleep_timeout.c``, ``kernel/nscommon.c`` and
+``kernel/time/ntp.c`` (``RUST_SLEEP_TIMEOUT``, ``RUST_NSCOMMON``, ``RUST_NTP``).
+A host comparison of ``ntp`` against the C file, about 3.8 billion values in
+each process for HZ 100, 250 and 1000, found no difference; 358 of 377
+deliberate mistakes were caught and the rest were checked by eye. A module that
+checks sleeping against the clock (41 checks), the timer selftests (leap second
+included) and ten namespace selftests pass on the C, Rust and debug kernels.
+Four tests of ``ns_active_ref_test`` skip at random on both C and Rust, because
+the child may exit before the parent opens its namespace. KUnit and the
+scheduler tests pass on the Rust and debug kernels. Not run for this batch: the
+distribution and sched_ext tests. Not built by any kernel configuration used:
+the ``DEBUG_VFS`` part of ``nscommon`` and the ``NTP_PPS`` part of ``ntp`` (the
+latter was compared on the host only).
+
 Open: the line-by-line review against C is not complete. The hotplug stress leaves out deadline tasks during CPU
 offline, because the C scheduler with lockdep moves a throttled one to an offline
 CPU (``dl_task_offline_migration()``) and hangs.

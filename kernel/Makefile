@@ -34,7 +34,7 @@ obj-y     = fork.o $(exec-domain-provider) $(if $(CONFIG_RUST_EXEC_STATE),exec_s
 	    sysctl.o capability.o ptrace.o user.o \
 	    signal.o sys.o umh.o workqueue.o pid.o task_work.o \
 	    $(if $(CONFIG_RUST_KERNEL_EXTABLE),extable_rust.o extable_helpers.o,extable.o) params.o \
-	    kthread.o sys_ni.o nsproxy.o nstree.o nscommon.o \
+	    kthread.o sys_ni.o nsproxy.o nstree.o $(if $(CONFIG_RUST_NSCOMMON),nscommon_rust.o nscommon_helpers.o,nscommon.o) \
 	    notifier.o $(if $(CONFIG_RUST_KSYSFS),ksysfs_rust.o ksysfs_helpers.o,ksysfs.o) cred.o reboot.o \
 	    $(if $(CONFIG_RUST_ASYNC),async_rust.o async_helpers.o,async.o) $(range-provider) smpboot.o ucount.o \
 	    $(if $(CONFIG_RUST_REGSET),regset_rust.o regset_helpers.o,regset.o) \

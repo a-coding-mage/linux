@@ -5,8 +5,8 @@ ifdef CONFIG_TRACE_BRANCH_PROFILING
 CFLAGS_sched_clock.o += -DDISABLE_BRANCH_PROFILING
 endif
 
-obj-y += time.o timer.o hrtimer.o sleep_timeout.o
-obj-y += timekeeping.o ntp.o clocksource.o jiffies.o timer_list.o
+obj-y += time.o timer.o hrtimer.o $(if $(CONFIG_RUST_SLEEP_TIMEOUT),sleep_timeout_rust.o sleep_timeout_helpers.o,sleep_timeout.o)
+obj-y += timekeeping.o $(if $(CONFIG_RUST_NTP),ntp_rust.o ntp_helpers.o,ntp.o) clocksource.o jiffies.o timer_list.o
 ifeq ($(CONFIG_RUST_TIMECONV),y)
 timeconv-provider := timeconv_rust.o
 $(obj)/timeconv_rust.o: modfile := kernel/time/timeconv

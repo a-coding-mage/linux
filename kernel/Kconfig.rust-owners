@@ -278,3 +278,30 @@ config RUST_UTSNAME_SYSCTL
 	  Build kernel/utsname_sysctl.rs, which reads and changes the names of
 	  the current namespace. The table stays native in
 	  kernel/utsname_sysctl_helpers.c.
+
+config RUST_SLEEP_TIMEOUT
+	bool "Rust implementation of sleeping until a timeout"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/time/sleep_timeout.rs, with schedule_timeout(),
+	  msleep() and others. Inline functions of timers stay native in
+	  kernel/time/sleep_timeout_helpers.c.
+
+config RUST_NSCOMMON
+	bool "Rust implementation of the common part of namespaces"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/nscommon.rs, which counts the active uses of
+	  namespaces. Inline functions of the trees stay native in
+	  kernel/nscommon_helpers.c.
+
+config RUST_NTP
+	bool "Rust implementation of the NTP state machine"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/time/ntp.rs, which adjusts the clock for adjtimex() and
+	  updates the hardware clock. The timer, the work and records for audit
+	  stay native in kernel/time/ntp_helpers.c.
