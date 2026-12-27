@@ -236,3 +236,45 @@ config RUST_EXEC_STATE
 	help
 	  Build kernel/exec_state.rs, which has the dumpable mode of a task.
 	  Checks of locks stay native in kernel/exec_state_helpers.c.
+
+config RUST_POSIX_CLOCK
+	bool "Rust implementation of dynamic POSIX clocks"
+	depends on RUST && 64BIT && POSIX_TIMERS
+	default y
+	help
+	  Build kernel/time/posix-clock.rs, the clocks behind files such as
+	  /dev/ptp0. Their file operations stay native in
+	  kernel/time/posix-clock_helpers.c.
+
+config RUST_PROFILE
+	bool "Rust implementation of the simple kernel profiler"
+	depends on RUST && 64BIT && PROFILING
+	default y
+	help
+	  Build kernel/profile.rs, which counts the interrupted code for
+	  /proc/profile. The file stays native in kernel/profile_helpers.c.
+
+config RUST_COMPAT
+	bool "Rust implementation of the system calls of 32-bit programs"
+	depends on RUST && 64BIT && COMPAT && !CPU_BIG_ENDIAN
+	default y
+	help
+	  Build kernel/compat.rs, which converts signals, masks of CPUs and
+	  resource usage. The entries stay native in kernel/compat_helpers.c.
+
+config RUST_KSYSFS
+	bool "Rust implementation of the attributes in /sys/kernel"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/ksysfs.rs. The table of the attributes stays native in
+	  kernel/ksysfs_helpers.c.
+
+config RUST_UTSNAME_SYSCTL
+	bool "Rust implementation of the sysctls of the UTS names"
+	depends on RUST && 64BIT && SYSCTL
+	default y
+	help
+	  Build kernel/utsname_sysctl.rs, which reads and changes the names of
+	  the current namespace. The table stays native in
+	  kernel/utsname_sysctl_helpers.c.

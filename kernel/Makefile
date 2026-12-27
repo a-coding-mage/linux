@@ -35,7 +35,7 @@ obj-y     = fork.o $(exec-domain-provider) $(if $(CONFIG_RUST_EXEC_STATE),exec_s
 	    signal.o sys.o umh.o workqueue.o pid.o task_work.o \
 	    $(if $(CONFIG_RUST_KERNEL_EXTABLE),extable_rust.o extable_helpers.o,extable.o) params.o \
 	    kthread.o sys_ni.o nsproxy.o nstree.o nscommon.o \
-	    notifier.o ksysfs.o cred.o reboot.o \
+	    notifier.o $(if $(CONFIG_RUST_KSYSFS),ksysfs_rust.o ksysfs_helpers.o,ksysfs.o) cred.o reboot.o \
 	    $(if $(CONFIG_RUST_ASYNC),async_rust.o async_helpers.o,async.o) $(range-provider) smpboot.o ucount.o \
 	    $(if $(CONFIG_RUST_REGSET),regset_rust.o regset_helpers.o,regset.o) \
 	    $(ksyms-common-provider)
@@ -107,7 +107,7 @@ obj-$(CONFIG_MODULES) += module/
 
 obj-$(CONFIG_KCMP) += $(if $(CONFIG_RUST_KCMP),kcmp_rust.o kcmp_helpers.o,kcmp.o)
 obj-$(CONFIG_FREEZER) += freezer.o
-obj-$(CONFIG_PROFILING) += profile.o
+obj-$(CONFIG_PROFILING) += $(if $(CONFIG_RUST_PROFILE),profile_rust.o profile_helpers.o,profile.o)
 obj-$(CONFIG_STACKTRACE) += stacktrace.o
 obj-y += time/
 obj-$(CONFIG_FUTEX) += futex/
@@ -131,7 +131,7 @@ obj-$(CONFIG_KEXEC) += kexec.o
 obj-$(CONFIG_KEXEC_FILE) += kexec_file.o
 obj-$(CONFIG_KEXEC_ELF) += kexec_elf.o
 obj-$(CONFIG_BACKTRACE_SELF_TEST) += backtracetest.o
-obj-$(CONFIG_COMPAT) += compat.o
+obj-$(CONFIG_COMPAT) += $(if $(CONFIG_RUST_COMPAT),compat_rust.o compat_helpers.o,compat.o)
 obj-$(CONFIG_CGROUPS) += cgroup/
 obj-$(CONFIG_UTS_NS) += $(if $(CONFIG_RUST_UTS_NS),utsname_rust.o utsname_helpers.o,utsname.o)
 obj-$(CONFIG_USER_NS) += user_namespace.o
@@ -152,7 +152,7 @@ obj-$(CONFIG_HARDLOCKUP_DETECTOR_BUDDY) += watchdog_buddy.o
 obj-$(CONFIG_HARDLOCKUP_DETECTOR_PERF) += watchdog_perf.o
 obj-$(CONFIG_SECCOMP) += seccomp.o
 obj-$(CONFIG_RELAY) += relay.o
-obj-$(CONFIG_SYSCTL) += utsname_sysctl.o
+obj-$(CONFIG_SYSCTL) += $(if $(CONFIG_RUST_UTSNAME_SYSCTL),utsname_sysctl_rust.o utsname_sysctl_helpers.o,utsname_sysctl.o)
 obj-$(CONFIG_TASK_DELAY_ACCT) += delayacct.o
 obj-$(CONFIG_TASKSTATS) += taskstats.o $(if $(CONFIG_RUST_TSACCT),tsacct_rust.o tsacct_helpers.o,tsacct.o)
 obj-$(CONFIG_TRACEPOINTS) += tracepoint.o

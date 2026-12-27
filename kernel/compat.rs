@@ -7,256 +7,283 @@
  *
  *  Copyright (C) 2002-2003 Stephen Rothwell, IBM Corporation
  */
+use core::ffi::{c_int, c_long, c_void};
 
-// Dependencies supplied by the surrounding kernel translation unit.
+use crate::layout::{cpumask, rusage, sigevent, sigset_t, task_struct};
 
-#[cfg(__ARCH_WANT_SYS_SIGPROCMASK)]
-#[inline]
-unsafe fn compat_sig_setmask(blocked: *mut sigset_t, set: compat_sigset_word) {
-    core::ptr::copy_nonoverlapping(
-        &set as *const compat_sigset_word as *const u8,
-        (*blocked).sig.as_mut_ptr() as *mut u8,
-        core::mem::size_of::<compat_sigset_word>(),
-    );
+const EFAULT: c_int = 14;
+const ENOMEM: c_int = 12;
+const EINVAL: c_int = 22;
+
+const SIG_BLOCK: c_int = 0;
+const SIG_UNBLOCK: c_int = 1;
+const SIG_SETMASK: c_int = 2;
+/// `sigmask(SIGKILL) | sigmask(SIGSTOP)`
+const UNBLOCKABLE: usize = 1 << (9 - 1) | 1 << (19 - 1);
+
+const BITS_PER_COMPAT_LONG: usize = 32;
+
+#[allow(improper_ctypes)]
+extern "C" {
+    static nr_cpu_ids: u32;
+
+    fn set_current_blocked(set: *mut sigset_t);
+    fn sched_setaffinity(pid: c_int, mask: *const cpumask) -> c_long;
+    fn sched_getaffinity(pid: c_int, mask: *mut cpumask) -> c_long;
+
+    // Access to user space and inline functions, in compat_helpers.c.
+    fn lupos_compat_current() -> *mut task_struct;
+    fn lupos_compat_access_ok(address: *const c_void, size: usize) -> bool;
+    fn lupos_compat_get(value: *mut u32, from: *const u32) -> bool;
+    fn lupos_compat_put(value: u32, to: *mut u32) -> bool;
+    fn lupos_compat_copy_from(to: *mut c_void, from: *const c_void, size: usize) -> bool;
+    fn lupos_compat_copy_to(to: *mut c_void, from: *const c_void, size: usize) -> bool;
+    fn lupos_compat_cpumask_size() -> u32;
+    fn lupos_compat_cpumask_alloc() -> *mut cpumask;
+    fn lupos_compat_cpumask_free(mask: *mut cpumask);
 }
 
-#[cfg(__ARCH_WANT_SYS_SIGPROCMASK)]
-unsafe fn compat_sys_sigprocmask(
-    how: i32,
-    nset: *mut compat_old_sigset_t,
-    oset: *mut compat_old_sigset_t,
-) -> i32 {
-    let mut old_set: old_sigset_t;
-    let mut new_set: old_sigset_t;
-    let mut new_blocked: sigset_t;
+/// sigprocmask() of 32-bit programs.
+///
+/// # Safety
+/// Called from the system call. The addresses are checked when they are used.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_compat_sigprocmask(
+    how: c_int,
+    nset: *const u32,
+    oset: *mut u32,
+) -> c_long {
+    // SAFETY: Guaranteed by the caller; only the task itself changes its blocked signals.
+    unsafe {
+        let blocked = (*lupos_compat_current()).blocked;
 
-    old_set = (*current).blocked.sig[0];
+        if !nset.is_null() {
+            let mut word = 0;
+            if !lupos_compat_get(&mut word, nset) {
+                return -c_long::from(EFAULT);
+            }
+            let set = word as usize & !UNBLOCKABLE;
 
-    if !nset.is_null() {
-        if get_user(&mut new_set, nset) != 0 {
-            return -EFAULT;
+            let mut new = blocked;
+            match how {
+                SIG_BLOCK => new.sig[0] |= set,
+                SIG_UNBLOCK => new.sig[0] &= !set,
+                // sys_sigprocmask SIG_SETMASK sets the first (compat) word of the
+                // blocked set of signals to the supplied signal set
+                SIG_SETMASK => new.sig.as_mut_ptr().cast::<u32>().write(set as u32),
+                _ => return -c_long::from(EINVAL),
+            }
+
+            set_current_blocked(&mut new);
         }
-        new_set &= !(sigmask(SIGKILL) | sigmask(SIGSTOP));
 
-        new_blocked = (*current).blocked;
-
-        match how {
-            SIG_BLOCK => sigaddsetmask(&mut new_blocked, new_set),
-            SIG_UNBLOCK => sigdelsetmask(&mut new_blocked, new_set),
-            SIG_SETMASK => compat_sig_setmask(&mut new_blocked, new_set),
-            _ => return -EINVAL,
+        if !oset.is_null() && !lupos_compat_put(blocked.sig[0] as u32, oset) {
+            return -c_long::from(EFAULT);
         }
-
-        set_current_blocked(&new_blocked);
     }
-
-    if !oset.is_null() {
-        if put_user(old_set, oset) != 0 {
-            return -EFAULT;
-        }
-    }
-
     0
 }
 
-unsafe fn put_compat_rusage(r: *const rusage, ru: *mut compat_rusage) -> i32 {
-    let mut r32: compat_rusage = core::mem::zeroed();
-    r32.ru_utime.tv_sec = (*r).ru_utime.tv_sec;
-    r32.ru_utime.tv_usec = (*r).ru_utime.tv_usec;
-    r32.ru_stime.tv_sec = (*r).ru_stime.tv_sec;
-    r32.ru_stime.tv_usec = (*r).ru_stime.tv_usec;
-    r32.ru_maxrss = (*r).ru_maxrss;
-    r32.ru_ixrss = (*r).ru_ixrss;
-    r32.ru_idrss = (*r).ru_idrss;
-    r32.ru_isrss = (*r).ru_isrss;
-    r32.ru_minflt = (*r).ru_minflt;
-    r32.ru_majflt = (*r).ru_majflt;
-    r32.ru_nswap = (*r).ru_nswap;
-    r32.ru_inblock = (*r).ru_inblock;
-    r32.ru_oublock = (*r).ru_oublock;
-    r32.ru_msgsnd = (*r).ru_msgsnd;
-    r32.ru_msgrcv = (*r).ru_msgrcv;
-    r32.ru_nsignals = (*r).ru_nsignals;
-    r32.ru_nvcsw = (*r).ru_nvcsw;
-    r32.ru_nivcsw = (*r).ru_nivcsw;
-    if copy_to_user(ru, &r32, core::mem::size_of::<compat_rusage>()) != 0 {
-        return -EFAULT;
-    }
-    0
-}
+/// Copy resource usage to a 32-bit program.
+///
+/// # Safety
+/// `usage` is valid. `to` is checked when it is used.
+#[no_mangle]
+pub unsafe extern "C" fn put_compat_rusage(usage: *const rusage, to: *mut c_void) -> c_int {
+    // Both structures are sequences of numbers, long and int; compat_helpers.c checks it.
+    const FIELDS: usize = size_of::<rusage>() / size_of::<c_long>();
 
-unsafe fn compat_get_user_cpu_mask(
-    user_mask_ptr: *mut compat_ulong_t,
-    mut len: u32,
-    new_mask: *mut cpumask,
-) -> i32 {
-    if len < cpumask_size() {
-        core::ptr::write_bytes(new_mask as *mut u8, 0, cpumask_size() as usize);
-    } else if len > cpumask_size() {
-        len = cpumask_size();
-    }
-
-    let k = cpumask_bits(new_mask);
-    compat_get_bitmap(k, user_mask_ptr, len.wrapping_mul(8) as usize)
-}
-
-unsafe fn compat_sys_sched_setaffinity(
-    pid: compat_pid_t,
-    len: u32,
-    user_mask_ptr: *mut compat_ulong_t,
-) -> i32 {
-    let mut new_mask: cpumask_var_t = core::mem::zeroed();
-    if !alloc_cpumask_var(&mut new_mask, GFP_KERNEL) {
-        return -ENOMEM;
-    }
-
-    let retval = compat_get_user_cpu_mask(user_mask_ptr, len, new_mask);
-    let retval = if retval != 0 {
-        retval
-    } else {
-        sched_setaffinity(pid, new_mask)
-    };
-    free_cpumask_var(new_mask);
-    retval
-}
-
-unsafe fn compat_sys_sched_getaffinity(
-    pid: compat_pid_t,
-    len: u32,
-    user_mask_ptr: *mut compat_ulong_t,
-) -> i32 {
-    if len.wrapping_mul(BITS_PER_BYTE) < nr_cpu_ids {
-        return -EINVAL;
-    }
-    if len & (core::mem::size_of::<compat_ulong_t>() as u32 - 1) != 0 {
-        return -EINVAL;
-    }
-
-    let mut mask: cpumask_var_t = core::mem::zeroed();
-    if !zalloc_cpumask_var(&mut mask, GFP_KERNEL) {
-        return -ENOMEM;
-    }
-
-    let mut ret = sched_getaffinity(pid, mask);
-    if ret == 0 {
-        let retlen = core::cmp::min(len, cpumask_size());
-        if compat_put_bitmap(user_mask_ptr, cpumask_bits(mask), retlen as usize * 8) != 0 {
-            ret = -EFAULT;
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let from: *const c_long = usage.cast();
+        let short: [c_int; FIELDS] = core::array::from_fn(|i| *from.add(i) as c_int);
+        if lupos_compat_copy_to(to, short.as_ptr().cast(), size_of_val(&short)) {
+            0
         } else {
-            ret = retlen as i32;
+            -EFAULT
         }
     }
-    free_cpumask_var(mask);
-    ret
 }
 
-/*
- * We currently only need the following fields from the sigevent
- * structure: sigev_value, sigev_signo, sig_notify and (sometimes
- * sigev_notify_thread_id).  The others are handled in user mode.
- * We also assume that copying sigev_value.sival_int is sufficient
- * to keep all the bits of sigev_value.sival_ptr intact.
- */
-unsafe fn get_compat_sigevent(
-    event: *mut sigevent,
-    u_event: *const compat_sigevent,
-) -> i32 {
-    core::ptr::write_bytes(event as *mut u8, 0, core::mem::size_of::<sigevent>());
-    if !access_ok(u_event, core::mem::size_of::<compat_sigevent>())
-        || __get_user(&mut (*event).sigev_value.sival_int, &(*u_event).sigev_value.sival_int) != 0
-        || __get_user(&mut (*event).sigev_signo, &(*u_event).sigev_signo) != 0
-        || __get_user(&mut (*event).sigev_notify, &(*u_event).sigev_notify) != 0
-        || __get_user(
-            &mut (*event).sigev_notify_thread_id,
-            &(*u_event).sigev_notify_thread_id,
-        ) != 0
-    {
-        -EFAULT
-    } else {
+/// # Safety
+/// `mask` is valid. `from` is checked when it is used.
+unsafe fn get_user_cpu_mask(from: *const u32, mut len: u32, mask: *mut cpumask) -> c_int {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let size = lupos_compat_cpumask_size();
+        if len < size {
+            mask.cast::<u8>().write_bytes(0, size as usize);
+        } else {
+            len = size;
+        }
+        compat_get_bitmap(mask.cast(), from, len.wrapping_mul(8) as usize) as c_int
+    }
+}
+
+/// sched_setaffinity() of 32-bit programs.
+///
+/// # Safety
+/// Called from the system call. `from` is checked when it is used.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_compat_setaffinity(
+    pid: c_int,
+    len: u32,
+    from: *const u32,
+) -> c_long {
+    // SAFETY: Guaranteed by the caller; the mask is ours.
+    unsafe {
+        let mask = lupos_compat_cpumask_alloc();
+        if mask.is_null() {
+            return -c_long::from(ENOMEM);
+        }
+
+        let mut ret = get_user_cpu_mask(from, len, mask);
+        if ret == 0 {
+            ret = sched_setaffinity(pid, mask) as c_int;
+        }
+        lupos_compat_cpumask_free(mask);
+        c_long::from(ret)
+    }
+}
+
+/// sched_getaffinity() of 32-bit programs.
+///
+/// # Safety
+/// Called from the system call. `to` is checked when it is used.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_compat_getaffinity(pid: c_int, len: u32, to: *mut u32) -> c_long {
+    // SAFETY: Guaranteed by the caller; the mask is ours.
+    unsafe {
+        if len.wrapping_mul(8) < nr_cpu_ids || len & 3 != 0 {
+            return -c_long::from(EINVAL);
+        }
+
+        let mask = lupos_compat_cpumask_alloc();
+        if mask.is_null() {
+            return -c_long::from(ENOMEM);
+        }
+
+        let mut ret = sched_getaffinity(pid, mask) as c_int;
+        if ret == 0 {
+            let length = len.min(lupos_compat_cpumask_size());
+            ret = if compat_put_bitmap(to, mask.cast(), length as usize * 8) != 0 {
+                -EFAULT
+            } else {
+                length as c_int
+            };
+        }
+        lupos_compat_cpumask_free(mask);
+        c_long::from(ret)
+    }
+}
+
+/// We currently only need the following fields from the sigevent
+/// structure: sigev_value, sigev_signo, sig_notify and (sometimes
+/// sigev_notify_thread_id).  The others are handled in user mode.
+/// We also assume that copying sigev_value.sival_int is sufficient
+/// to keep all the bits of sigev_value.sival_ptr intact.
+///
+/// # Safety
+/// `event` is valid. `from` is checked when it is used.
+#[no_mangle]
+pub unsafe extern "C" fn get_compat_sigevent(event: *mut sigevent, from: *const u32) -> c_int {
+    /// `sizeof(struct compat_sigevent)`; its first four fields are ints.
+    const SIZE: usize = 64;
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        event.write_bytes(0, 1);
+        if lupos_compat_access_ok(from.cast(), SIZE)
+            && lupos_compat_get((&raw mut (*event).sigev_value).cast(), from)
+            && lupos_compat_get((&raw mut (*event).sigev_signo).cast(), from.wrapping_add(1))
+            && lupos_compat_get(
+                (&raw mut (*event).sigev_notify).cast(),
+                from.wrapping_add(2),
+            )
+            && lupos_compat_get((&raw mut (*event)._sigev_un).cast(), from.wrapping_add(3))
+        {
+            0
+        } else {
+            -EFAULT
+        }
+    }
+}
+
+/// The number of 32-bit words of a bitmap.
+fn compat_longs(bits: usize) -> usize {
+    bits.wrapping_add(BITS_PER_COMPAT_LONG - 1) / BITS_PER_COMPAT_LONG
+}
+
+/// Read a bitmap of a 32-bit program. An odd last word clears the rest of its long.
+///
+/// # Safety
+/// `mask` has room for `bits` bits. `from` is checked when it is used.
+#[no_mangle]
+pub unsafe extern "C" fn compat_get_bitmap(
+    mask: *mut usize,
+    from: *const u32,
+    bits: usize,
+) -> c_long {
+    let count = compat_longs(bits);
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if !lupos_compat_access_ok(from.cast(), count * 4) {
+            return -c_long::from(EFAULT);
+        }
+
+        for i in 0..count.div_ceil(2) {
+            let (mut low, mut high) = (0, 0);
+            if !lupos_compat_get(&mut low, from.wrapping_add(2 * i))
+                || 2 * i + 1 < count && !lupos_compat_get(&mut high, from.wrapping_add(2 * i + 1))
+            {
+                return -c_long::from(EFAULT);
+            }
+            mask.add(i)
+                .write((high as usize) << BITS_PER_COMPAT_LONG | low as usize);
+        }
+    }
+    0
+}
+
+/// Write a bitmap to a 32-bit program.
+///
+/// # Safety
+/// `mask` has `bits` bits. `to` is checked when it is used.
+#[no_mangle]
+pub unsafe extern "C" fn compat_put_bitmap(
+    to: *mut u32,
+    mask: *const usize,
+    bits: usize,
+) -> c_long {
+    let count = compat_longs(bits);
+
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        if !lupos_compat_access_ok(to.cast(), count * 4) {
+            return -c_long::from(EFAULT);
+        }
+
+        for i in 0..count {
+            let word = *mask.add(i / 2) >> (i % 2 * BITS_PER_COMPAT_LONG);
+            if !lupos_compat_put(word as u32, to.wrapping_add(i)) {
+                return -c_long::from(EFAULT);
+            }
+        }
+    }
+    0
+}
+
+/// Read a set of signals of a 32-bit program.
+///
+/// # Safety
+/// `set` is valid. `from` is checked when it is used.
+#[no_mangle]
+pub unsafe extern "C" fn get_compat_sigset(set: *mut sigset_t, from: *const c_void) -> c_int {
+    // SAFETY: Guaranteed by the caller. Both sets have the same bytes on little endian.
+    if unsafe { lupos_compat_copy_from(set.cast(), from, size_of::<sigset_t>()) } {
         0
+    } else {
+        -EFAULT
     }
 }
-
-unsafe fn compat_get_bitmap(
-    mut mask: *mut c_ulong,
-    mut umask: *const compat_ulong_t,
-    mut bitmap_size: usize,
-) -> i64 {
-    bitmap_size = ALIGN(bitmap_size, BITS_PER_COMPAT_LONG);
-    let mut nr_compat_longs = BITS_TO_COMPAT_LONGS(bitmap_size);
-
-    if !user_read_access_begin(umask, bitmap_size / 8) {
-        return -EFAULT as i64;
-    }
-
-    while nr_compat_longs > 1 {
-        let mut l1: compat_ulong_t = 0;
-        let mut l2: compat_ulong_t = 0;
-        if unsafe_get_user(&mut l1, umask) != 0 { user_read_access_end(); return -EFAULT as i64; }
-        umask = umask.add(1);
-        if unsafe_get_user(&mut l2, umask) != 0 { user_read_access_end(); return -EFAULT as i64; }
-        umask = umask.add(1);
-        *mask = ((l2 as c_ulong) << BITS_PER_COMPAT_LONG) | l1 as c_ulong;
-        mask = mask.add(1);
-        nr_compat_longs -= 2;
-    }
-    if nr_compat_longs != 0 {
-        if unsafe_get_user(mask, umask) != 0 { user_read_access_end(); return -EFAULT as i64; }
-    }
-    user_read_access_end();
-    0
-}
-
-unsafe fn compat_put_bitmap(
-    mut umask: *mut compat_ulong_t,
-    mut mask: *mut c_ulong,
-    mut bitmap_size: usize,
-) -> i64 {
-    bitmap_size = ALIGN(bitmap_size, BITS_PER_COMPAT_LONG);
-    let mut nr_compat_longs = BITS_TO_COMPAT_LONGS(bitmap_size);
-
-    if !user_write_access_begin(umask, bitmap_size / 8) {
-        return -EFAULT as i64;
-    }
-    while nr_compat_longs > 1 {
-        let m = *mask;
-        mask = mask.add(1);
-        if unsafe_put_user(m as compat_ulong_t, umask) != 0 { user_write_access_end(); return -EFAULT as i64; }
-        umask = umask.add(1);
-        if unsafe_put_user((m >> BITS_PER_COMPAT_LONG) as compat_ulong_t, umask) != 0 { user_write_access_end(); return -EFAULT as i64; }
-        umask = umask.add(1);
-        nr_compat_longs -= 2;
-    }
-    if nr_compat_longs != 0 {
-        if unsafe_put_user(*mask as compat_ulong_t, umask) != 0 { user_write_access_end(); return -EFAULT as i64; }
-    }
-    user_write_access_end();
-    0
-}
-
-unsafe fn get_compat_sigset(set: *mut sigset_t, compat: *const compat_sigset_t) -> i32 {
-    // On big-endian targets, compat words are combined into native words.
-    #[cfg(__BIG_ENDIAN)]
-    {
-        let mut v: compat_sigset_t = core::mem::zeroed();
-        if copy_from_user(&mut v, compat, core::mem::size_of::<compat_sigset_t>()) != 0 {
-            return -EFAULT;
-        }
-        match _NSIG_WORDS {
-            4 => { (*set).sig[3] = v.sig[6] | ((v.sig[7] as c_long) << 32); }
-            3 => { (*set).sig[2] = v.sig[4] | ((v.sig[5] as c_long) << 32); }
-            2 => { (*set).sig[1] = v.sig[2] | ((v.sig[3] as c_long) << 32); }
-            1 => { (*set).sig[0] = v.sig[0] | ((v.sig[1] as c_long) << 32); }
-            _ => {}
-        }
-    }
-    #[cfg(not(__BIG_ENDIAN))]
-    {
-        if copy_from_user(set, compat, core::mem::size_of::<compat_sigset_t>()) != 0 {
-            return -EFAULT;
-        }
-    }
-    0
-}
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783

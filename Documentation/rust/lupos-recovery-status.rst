@@ -310,6 +310,15 @@ the dumpable mode give the same output on the C, the Rust and the debug kernel. 
 ``devres.rs`` for generic interrupt chips is not built by any tested configuration. Not
 built for arm64.
 
+Dynamic POSIX clocks, the simple profiler, ``kernel/compat.c``, ``kernel/ksysfs.c`` and
+``kernel/utsname_sysctl.c`` are replaced and on by default (``RUST_POSIX_CLOCK``,
+``RUST_PROFILE``, ``RUST_COMPAT``, ``RUST_KSYSFS``, ``RUST_UTSNAME_SYSCTL``). Tables, file
+operations, locks, access to user space and the entries of the system calls stay native in
+the ``*_helpers.c`` files. There is no comparison on the host for these. In QEMU a test
+module with its own clock and a program with 32-bit system calls give the same output on
+the C, the Rust and the debug kernel, and ``profile=2`` counts ticks on all three. Not
+built for arm64 or with ``CONFIG_UEVENT_HELPER``.
+
 Open: the line-by-line review against C is not complete. The hotplug stress leaves out deadline tasks during CPU
 offline, because the C scheduler with lockdep moves a throttled one to an offline
 CPU (``dl_task_offline_migration()``) and hangs.

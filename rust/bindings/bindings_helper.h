@@ -90,6 +90,7 @@
 #include <linux/pm_opp.h>
 #include <linux/poll.h>
 #include <linux/polynomial.h>
+#include <linux/posix-clock.h>
 #include <linux/prime_numbers.h>
 #include <linux/property.h>
 #include <linux/pwm.h>
