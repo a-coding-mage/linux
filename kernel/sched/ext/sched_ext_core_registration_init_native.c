@@ -329,6 +329,17 @@ static int __init scx_init(void)
 }
 __initcall(scx_init);
 
+/*
+ * Compatibility markers for userspace. Existence of a marker function
+ * represents that the kernel supports that sched-ext feature.
+ *
+ * scx_compat_marker_cgroup_set_bandwidth_may_sleep: advertises that
+ * ops.cgroup_set_bandwidth() may be implemented as a sleepable callback.
+ */
+#ifdef CONFIG_EXT_GROUP_SCHED
+DEFINE_SCX_COMPAT_MARKER(cgroup_set_bandwidth_may_sleep);
+#endif
+
 /* No kfunc diagnostic scope encloses any F17 helper or record. */
 /* Distinct original rcu_dereference sites retain distinct lockdep state. */
 struct scx_sched *lupos_scx_ri_reset_root_rcu(void)

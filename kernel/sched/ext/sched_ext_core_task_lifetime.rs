@@ -378,7 +378,23 @@ pub(crate) unsafe fn __scx_enable_task(sch: *mut scx_sched, p: *mut task_struct)
         };
         (*p).scx.weight = lupos_scx_core_task_weight_to_cgroup(weight as c_ulong) as u32;
         if lupos_scx_core_task_has_enable(sch) {
-            lupos_scx_core_task_call_enable(sch, rq, p);
+            if lupos_scx_core_is_cid_type() {
+                let cmask = scx_fill_cmask_scratch(sch, (*p).cpus_ptr);
+                // scx_kaddr_to_arena()
+                let mut args = scx_enable_args {
+                    cmask_arena_addr: (cmask as usize).wrapping_sub((*sch).arena_kern_base as usize) as u64,
+                };
+                lupos_scx_core_task_call_enable_cid(sch, rq, p, &mut args);
+            } else {
+                lupos_scx_core_task_call_enable(sch, rq, p);
+            }
+        }
+        // The initial mask also goes out through set_cmask() so a scheduler can
+        // track affinity there alone, and before set_weight() so that the mask
+        // is in place when weight-dependent state is derived, see struct
+        // scx_enable_args.
+        if lupos_scx_core_is_cid_type() && lupos_scx_core_task_has_cpumask(sch) {
+            scx_call_op_set_cpumask(sch, rq, p, (*p).cpus_ptr);
         }
         if lupos_scx_core_task_has_enable_weight(sch) {
             lupos_scx_core_task_call_enable_weight(sch, rq, p);
@@ -803,7 +819,8 @@ pub unsafe extern "C" fn lupos_scx_core_task_switching_to_body(rq: *mut rq, p: *
             return;
         }
         scx_enable_task(sch, p);
-        if lupos_scx_core_task_has_cpumask(sch) {
+        // The cid form gets its mask from scx_enable_task().
+        if !lupos_scx_core_is_cid_type() && lupos_scx_core_task_has_cpumask(sch) {
             scx_call_op_set_cpumask(sch, rq, p, (*p).cpus_ptr.cast_mut());
         }
     }

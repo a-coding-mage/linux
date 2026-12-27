@@ -218,6 +218,24 @@ pub unsafe extern "C" fn scx_bpf_nr_online_cids() -> u32 {
     unsafe { lupos_scx_core_qe_num_online_cpus() }
 }
 
+/// Return the online cid mask in the scheduler arena, or NULL without one.
+///
+/// # Safety
+/// Called under the native kfunc RCU guard with the implicit aux argument.
+#[export_name = "lupos_scx_core_qe_online_cmask_body"]
+pub unsafe extern "C" fn scx_bpf_online_cmask(aux: *const bpf_prog_aux) -> *const kernel::ffi::c_void {
+    // SAFETY: RCU pins the scheduler and its arena objects. The result is an
+    // arena address, never dereferenced here.
+    unsafe {
+        let sch = lupos_scx_core_qe_prog_sched(aux);
+        if sch.is_null() { return core::ptr::null(); }
+        let online = (*sch).online_cmask;
+        if online.is_null() { return core::ptr::null(); }
+        // scx_kaddr_to_arena()
+        (online as usize).wrapping_sub((*sch).arena_kern_base as usize) as *const kernel::ffi::c_void
+    }
+}
+
 /// Read this CPU's CID, returning EINVAL before table publication.
 ///
 /// # Safety

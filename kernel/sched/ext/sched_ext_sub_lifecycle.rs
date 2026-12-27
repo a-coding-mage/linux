@@ -101,6 +101,7 @@ unsafe fn scx_cgroup_claim_subtree(sch: *mut scx_sched) -> i32 {
                 bw_period_us: (*tg).scx.bw_period_us,
                 bw_quota_us: (*tg).scx.bw_quota_us,
                 bw_burst_us: (*tg).scx.bw_burst_us,
+                sched_idle: (*tg).scx.idle,
             };
             if (*tg).scx.sched != parent ||
                 !lupos_scx_sub_lifecycle_cgroup_descendant((*css).cgroup, sub_cgrp) {
@@ -201,6 +202,7 @@ unsafe fn scx_cgroup_return_subtree(sch: *mut scx_sched) {
                 bw_period_us: (*tg).scx.bw_period_us,
                 bw_quota_us: (*tg).scx.bw_quota_us,
                 bw_burst_us: (*tg).scx.bw_burst_us,
+                sched_idle: (*tg).scx.idle,
             };
             lupos_scx_sub_lifecycle_warn_unreturned(tg, sch);
             if (*tg).scx.flags & LUPOS_SCX_SUB_LIFECYCLE_TG_SUB_INIT as u32 == 0 {
@@ -512,6 +514,10 @@ unsafe fn scx_sub_enable_prepared(sch: *mut scx_sched, parent: *mut scx_sched,
             lupos_scx_sub_lifecycle_max_depth_error(sch);
             return -(LUPOS_SCX_SUB_LIFECYCLE_EINVAL as i32);
         }
+        lupos_scx_sub_lifecycle_cpus_read_lock();
+        ret = scx_alloc_kern_arena_objs(sch);
+        lupos_scx_sub_lifecycle_cpus_read_unlock();
+        if ret != 0 { return ret; }
         if lupos_scx_sub_lifecycle_has_init(sch) {
             ret = lupos_scx_sub_lifecycle_call_init(sch);
             if ret != 0 {
@@ -521,8 +527,6 @@ unsafe fn scx_sub_enable_prepared(sch: *mut scx_sched, parent: *mut scx_sched,
             }
             (*(*sch).exit_info).flags |= LUPOS_SCX_SUB_LIFECYCLE_EFLAG_INITIALIZED as u64;
         }
-        ret = scx_set_cmask_scratch_alloc(sch);
-        if ret != 0 { return ret; }
         let mut args = scx_sub_attach_args {
             ops: lupos_scx_sub_ops(sch),
             cgroup_path: (*sch).cgrp_path,

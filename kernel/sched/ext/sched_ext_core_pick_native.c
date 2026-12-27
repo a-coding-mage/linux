@@ -295,11 +295,15 @@ struct scx_sched_pcpu *lupos_scx_core_pick_inline_pcpu(struct scx_sched *sch, s3
 {
 	return per_cpu_ptr(sch->pcpu, cpu);
 }
+#endif
 void lupos_scx_core_pick_inline_event_sub_bypass(struct scx_sched *sch)
 {
 	__scx_add_event(sch, SCX_EV_SUB_BYPASS_DISPATCH, 1);
 }
-#endif
+void lupos_scx_core_pick_set_need_resched(struct task_struct *p)
+{
+	set_tsk_need_resched(p);
+}
 bool lupos_scx_core_pick_inline_unlikely_no_dispatch(struct scx_sched *sch)
 {
 	return unlikely(!SCX_HAS_OP(sch, dispatch));

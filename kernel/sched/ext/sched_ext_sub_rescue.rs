@@ -239,7 +239,7 @@ pub unsafe extern "C" fn scx_rescue_timerfn(rq: *mut rq) {
                 scx_task_unlink_from_dsq(p, dsq);
                 scx_rescue_admit(rq, p, slice);
                 scx_move_local_task_to_local_dsq(lupos_scx_sub_task_sched(p), p,
-                    SCX_ENQ_IGNORE_CAPS as u64, dsq, rq);
+                    SCX_ENQ_IGNORE_CAPS as u64, rq);
                 if lupos_scx_sub_ext_above_current(rq) {
                     lupos_scx_sub_resched(rq);
                 }
@@ -250,26 +250,22 @@ pub unsafe extern "C" fn scx_rescue_timerfn(rq: *mut rq) {
             let dsq = ptr::addr_of_mut!((*rq).scx.local_dsq);
             scx_task_unlink_from_dsq(p, dsq);
             scx_move_local_task_to_local_dsq(lupos_scx_sub_task_sched(p), p,
-                (SCX_ENQ_HEAD | SCX_ENQ_PREEMPT | SCX_ENQ_IGNORE_CAPS) as u64, dsq, rq);
+                (SCX_ENQ_HEAD | SCX_ENQ_PREEMPT | SCX_ENQ_IGNORE_CAPS) as u64, rq);
         }
         scx_rescue_timer_arm(rq);
     }
 }
 
-/// Flush pending rescue tasks when the CPU actually becomes inactive.
+/// Flush pending rescue tasks. The caller checked that the CPU is inactive.
 ///
 /// # Safety
-/// Caller holds rq's lock during the CPU-offline path. Tasks and DSQs are live;
-/// configured hotplug ordering protects the native cpu_active observation.
+/// Caller holds rq's lock during the CPU-offline path. Tasks and DSQs are live.
 #[no_mangle]
 pub unsafe extern "C" fn scx_rescue_flush(rq: *mut rq) {
     // SAFETY: Current and queued rescuees remain pinned while their DSQ links
     // are removed. Snapshotting next before transfer matches safe iteration.
     unsafe {
         lupos_scx_sub_assert_rescue_flush_rq(rq);
-        if lupos_scx_sub_cpu_active(lupos_scx_sub_cpu(rq)) {
-            return;
-        }
         if !(*rq).scx.rescue.curr.is_null() {
             scx_task_slice_ended(rq, (*rq).scx.rescue.curr);
         }
@@ -279,7 +275,7 @@ pub unsafe extern "C" fn scx_rescue_flush(rq: *mut rq) {
             let next = lupos_scx_sub_dsq_next(dsq, p);
             scx_task_unlink_from_dsq(p, dsq);
             scx_move_local_task_to_local_dsq(lupos_scx_sub_task_sched(p), p,
-                SCX_ENQ_IGNORE_CAPS as u64, dsq, rq);
+                SCX_ENQ_IGNORE_CAPS as u64, rq);
             p = next;
         }
         lupos_scx_sub_timer_delete(ptr::addr_of_mut!((*rq).scx.rescue.timer));
@@ -469,6 +465,7 @@ pub unsafe extern "C" fn scx_reenq_reject_list(rq: *mut rq, tasks: *mut list_hea
         while !p.is_null() {
             let next = lupos_scx_sub_dsq_next(reject, p);
             if !lupos_scx_sub_warn_migration_pending(p) {
+                scx_wait_dispatching(p);
                 scx_dispatch_dequeue(rq, p);
                 if lupos_scx_sub_warn_reenq_flags(p) {
                     scx_shared_flags_and(ptr::addr_of_mut!((*p).scx), !SCX_TASK_REENQ_REASON_MASK);

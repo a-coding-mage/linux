@@ -21,6 +21,7 @@ u32 lupos_scx_core_qe_nr_node_ids_body(void);
 u32 lupos_scx_core_qe_nr_cpu_ids_body(void);
 u32 lupos_scx_core_qe_nr_cids_body(void);
 u32 lupos_scx_core_qe_nr_online_cids_body(void);
+const void *lupos_scx_core_qe_online_cmask_body(const struct bpf_prog_aux *aux);
 s32 lupos_scx_core_qe_this_cid_body(void);
 const struct cpumask *lupos_scx_core_qe_get_possible_cpumask_body(void);
 const struct cpumask *lupos_scx_core_qe_get_online_cpumask_body(void);

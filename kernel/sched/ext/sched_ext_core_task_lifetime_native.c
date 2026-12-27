@@ -182,6 +182,12 @@ void lupos_scx_core_task_call_enable(struct scx_sched *sch, struct rq *rq, struc
 	SCX_CALL_OP_TASK(sch, enable, rq, p);
 }
 
+void lupos_scx_core_task_call_enable_cid(struct scx_sched *sch, struct rq *rq,
+					 struct task_struct *p, struct scx_enable_args *args)
+{
+	SCX_CALL_CID_OP_TASK(sch, enable, rq, p, args);
+}
+
 void lupos_scx_core_task_call_enable_weight(struct scx_sched *sch, struct rq *rq, struct task_struct *p)
 {
 	SCX_CALL_OP_TASK(sch, set_weight, rq, p, p->scx.weight);

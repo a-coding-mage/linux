@@ -10,7 +10,7 @@ use super::bindings;
 #[cfg(CONFIG_BOOT_CONFIG)]
 use super::main_globals;
 use kernel::ffi::{c_char, c_int, c_void};
-#[cfg(any(CONFIG_BLK_DEV_INITRD, CONFIG_BOOT_CONFIG))]
+#[cfg(CONFIG_BOOT_CONFIG)]
 use kernel::ffi::c_long;
 
 /// Locate and remove the bootconfig trailer using the original initrd bounds.

@@ -170,9 +170,15 @@ void lupos_scx_core_kd_error_buffer_overflow(struct scx_sched *sch)
 #ifdef CONFIG_EXT_SUB_SCHED
 void lupos_scx_core_kd_error_compat_vtime(struct task_struct *p)
 {
-	/* Keep scx_task_sched(p), including its protected-RCU lockdep predicate;
-	 * replacing it with scx_task_sched_rcu() would change the native contract. */
-	scx_error(scx_task_sched(p), "__scx_bpf_dsq_insert_vtime() must be used");
+	/*
+	 * @p's locks aren't necessarily held here, so read its scheduler under
+	 * RCU. @p may be a task past sched_ext_dead() or an idle task, in which
+	 * case there is nothing obviously wrong to report.
+	 */
+	struct scx_sched *tsch = scx_task_sched_rcu(p);
+
+	if (tsch)
+		scx_error(tsch, "__scx_bpf_dsq_insert_vtime() must be used");
 }
 #endif
 void lupos_scx_core_kd_error_move_not_owned(struct scx_sched *sch, struct task_struct *p)

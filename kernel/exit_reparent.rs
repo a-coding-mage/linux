@@ -144,12 +144,12 @@ unsafe fn find_child_reaper(father: *mut task_struct, dead: *mut list_head) -> *
 unsafe fn find_new_reaper(father: *mut task_struct, child_reaper: *mut task_struct) -> *mut task_struct {
     let thread = find_alive_thread(father);
     if !thread.is_null() { return thread; }
-    if (*(*father).signal).has_child_subreaper() != 0 {
+    if (*(*father).signal).has_child_subreaper {
         let ns_level = (*task_pid(father)).level;
         let mut reaper = (*father).real_parent;
         while (*task_pid(reaper)).level == ns_level {
             if reaper == addr_of_mut!(b::init_task) { break; }
-            if (*(*reaper).signal).is_child_subreaper() != 0 {
+            if (*(*reaper).signal).is_child_subreaper {
                 let thread = find_alive_thread(reaper);
                 if !thread.is_null() { return thread; }
             }

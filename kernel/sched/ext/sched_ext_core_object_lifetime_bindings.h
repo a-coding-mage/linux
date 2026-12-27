@@ -35,6 +35,8 @@ size_t lupos_scx_core_object_scratch_size(void);
 void lupos_scx_core_object_alloc_scratch_slots(struct scx_sched *sch);
 struct scx_cmask **lupos_scx_core_object_scratch_slot(struct scx_sched *sch, int cpu);
 void lupos_scx_core_object_free_scratch_slots(struct scx_sched *sch);
+void lupos_scx_core_object_assert_cpus_held(void);
+const struct cpumask *lupos_scx_core_object_active_mask(void);
 void lupos_scx_core_object_cmask_init(struct scx_cmask *cm, u32 nr);
 struct scx_sched *lupos_scx_core_object_kobj_sched(struct kobject *kobj);
 const struct scx_sched *lupos_scx_core_object_const_kobj_sched(const struct kobject *kobj);

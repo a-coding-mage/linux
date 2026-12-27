@@ -135,7 +135,7 @@ pub(crate) use sched_ext_core_object_lifetime::{
     lupos_scx_core_object_state_body, lupos_scx_core_object_switch_all_body,
     lupos_scx_core_object_uevent_body, lupos_scx_core_object_unlink_locked_body,
     scx_alloc_and_add_sched, scx_exit_reason, scx_init_dsq, scx_link_sched,
-    scx_sched_sysfs_add, scx_set_cmask_scratch_alloc, scx_set_cmask_scratch_free,
+    scx_alloc_kern_arena_objs, scx_free_kern_arena_objs, scx_sched_sysfs_add,
     scx_unlink_sched,
 };
 #[cfg(CONFIG_EXT_SUB_SCHED)]
@@ -158,12 +158,13 @@ pub(crate) use sched_ext_core_exit_dump::{
 
 mod sched_ext_core_enqueue;
 pub(crate) use sched_ext_core_enqueue::{
-    call_task_dequeue, clear_direct_dispatch, clr_task_runnable, dequeue_task_scx,
+    clear_direct_dispatch, clr_task_runnable, dequeue_task_scx,
     direct_dispatch, dispatch_dequeue_locked, dsq_dec_nr, dsq_inc_nr,
     enqueue_task_scx, find_dsq_for_dispatch, lupos_scx_core_enq_priq_less_body,
     mark_direct_dispatch, ops_dequeue, refill_task_slice_dfl, rq_owned_post_enq,
     scx_dispatch_dequeue, scx_dispatch_enqueue, scx_do_enqueue_task, scx_rq_online,
-    scx_task_unlink_from_dsq, set_task_runnable, task_runnable, task_scx_migrating,
+    scx_task_unlink_from_dsq, set_task_runnable, task_leave_custody, task_runnable,
+    task_scx_migrating,
     wakeup_preempt_scx, yield_task_scx, yield_to_task_scx,
 };
 
@@ -223,7 +224,7 @@ pub(crate) use sched_ext_core_pick::scx_prio_less;
 mod sched_ext_core_deferred_kick;
 pub(crate) use sched_ext_core_deferred_kick::{
     alloc_kick_syncs, free_kick_syncs, reenq_local, run_deferred,
-    schedule_deferred_locked, schedule_dsq_reenq, scx_kick_cpu,
+    schedule_deferred_locked, schedule_dsq_reenq, scx_kick_cpu, scx_wait_dispatching,
     lupos_scx_core_deferred_bal_body, lupos_scx_core_deferred_irq_body,
     lupos_scx_core_deferred_kick_irq_body,
     lupos_scx_core_deferred_add_local_body, lupos_scx_core_deferred_add_user_body,
@@ -540,6 +541,31 @@ pub(crate) unsafe fn switch_rq_lock(from: *mut rq, to: *mut rq) {
     }
 }
 
+/// Build this CPU's arena cmask from a cpumask.
+///
+/// The scratch lives in BPF-writable arena memory and its header can't be
+/// trusted, so it is rewritten from kernel geometry rather than read.
+///
+/// # Safety
+/// sch is a live cid-form scheduler with its scratch allocated and the CID
+/// tables published. Caller holds an rq lock, so this CPU is the sole kernel
+/// writer for as long as the returned address is in use.
+pub(crate) unsafe fn scx_fill_cmask_scratch(
+    sch: *mut scx_sched, cpumask: *const cpumask,
+) -> *mut scx_cmask {
+    // SAFETY: The CID owner initializes the native reference completely before
+    // it is read.
+    unsafe {
+        let kern_va = lupos_scx_core_this_cmask_scratch(sch);
+        let mut cmask_ref = MaybeUninit::<scx_cmask_ref>::uninit();
+        scx_cmask_ref_init_kern(
+            sch, kern_va, 0, lupos_scx_core_num_possible_cpus(), cmask_ref.as_mut_ptr(),
+        );
+        scx_cmask_ref_from_cpumask(cmask_ref.as_ptr(), cpumask);
+        kern_va
+    }
+}
+
 /// Invoke the proper typed affinity callback, constructing a CID arena cmask.
 ///
 /// # Safety
@@ -551,18 +577,11 @@ pub(crate) unsafe fn switch_rq_lock(from: *mut rq, to: *mut rq) {
 pub(crate) unsafe fn scx_call_op_set_cpumask(
     sch: *mut scx_sched, rq: *mut rq, task: *mut task_struct, cpumask: *const cpumask,
 ) {
-    // SAFETY: CID owner initializes the native reference completely before it
-    // is read. The native SCX_CALL_* leaves preserve typed union dispatch,
+    // SAFETY: The native SCX_CALL_* leaves preserve typed union dispatch,
     // nested rq save/restore, task guards, warnings and arena-address handling.
     unsafe {
         if lupos_scx_core_is_cid_type() {
-            let kern_va = lupos_scx_core_this_cmask_scratch(sch);
-            let mut cmask_ref = MaybeUninit::<scx_cmask_ref>::uninit();
-            scx_cmask_ref_init_kern(
-                sch, kern_va, 0, lupos_scx_core_num_possible_cpus(), cmask_ref.as_mut_ptr(),
-            );
-            scx_cmask_ref_from_cpumask(cmask_ref.as_ptr(), cpumask);
-            lupos_scx_core_call_set_cmask(sch, rq, task, kern_va);
+            lupos_scx_core_call_set_cmask(sch, rq, task, scx_fill_cmask_scratch(sch, cpumask));
         } else {
             lupos_scx_core_call_set_cpumask(sch, rq, task, cpumask);
         }

@@ -14,7 +14,7 @@ void lupos_scx_core_deferred_irq_body(struct irq_work *irq_work);
 void lupos_scx_core_deferred_kick_irq_body(struct irq_work *irq_work);
 void lupos_scx_core_deferred_add_local_body(struct rq *rq,
         struct scx_deferred_reenq_local *drl, u64 reenq_flags);
-void lupos_scx_core_deferred_add_user_body(struct rq *rq,
+bool lupos_scx_core_deferred_add_user_body(struct rq *rq, struct scx_dispatch_q *dsq,
         struct scx_deferred_reenq_user *dru, u64 reenq_flags);
 struct scx_sched *lupos_scx_core_deferred_pop_local_body(struct rq *rq, u64 *flags);
 struct scx_dispatch_q *lupos_scx_core_deferred_pop_user_body(struct rq *rq, u64 *flags);
@@ -26,7 +26,7 @@ void lupos_scx_core_deferred_reenq_user_body(struct rq *rq,
 
 void lupos_scx_core_deferred_add_local_guard(struct rq *rq,
         struct scx_deferred_reenq_local *drl, u64 reenq_flags);
-void lupos_scx_core_deferred_add_user_guard(struct rq *rq,
+bool lupos_scx_core_deferred_add_user_guard(struct rq *rq, struct scx_dispatch_q *dsq,
         struct scx_deferred_reenq_user *dru, u64 reenq_flags);
 struct scx_sched *lupos_scx_core_deferred_pop_local_guard(struct rq *rq, u64 *flags);
 struct scx_dispatch_q *lupos_scx_core_deferred_pop_user_guard(struct rq *rq, u64 *flags);

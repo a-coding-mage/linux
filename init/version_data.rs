@@ -36,10 +36,10 @@ pub(super) const unsafe fn namespace(this: *mut bindings::uts_namespace) -> bind
         #[cfg(CONFIG_UTS_NS)]
         { value.ns.ops = ptr::addr_of!(bindings::utsns_operations); }
         value.ns.__bindgen_anon_1.__ns_ref.refs.counter = 1;
-        let tree = &mut value.ns.__bindgen_anon_2.rust_ns_tree;
+        let tree = &mut value.ns.__bindgen_anon_2.__bindgen_anon_1.rust_ns_tree;
         tree.ns_id = bindings::RUST_VERSION_NS_ID as u64;
         tree.__ns_ref_active.counter = 1;
-        let live_tree = ptr::addr_of_mut!((*this).ns.__bindgen_anon_2.rust_ns_tree);
+        let live_tree = ptr::addr_of_mut!((*this).ns.__bindgen_anon_2.__bindgen_anon_1.rust_ns_tree);
         let unified = ptr::addr_of_mut!((*live_tree).ns_unified_node.ns_list_entry);
         tree.ns_unified_node.ns_list_entry = bindings::list_head { next: unified, prev: unified };
         let per_type = ptr::addr_of_mut!((*live_tree).ns_tree_node.ns_list_entry);

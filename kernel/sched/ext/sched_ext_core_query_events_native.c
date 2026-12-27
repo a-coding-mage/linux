@@ -60,6 +60,12 @@ __bpf_kfunc u32 scx_bpf_nr_cids(void)
 __bpf_kfunc u32 scx_bpf_nr_online_cids(void)
 { return lupos_scx_core_qe_nr_online_cids_body(); }
 
+__bpf_kfunc const void *scx_bpf_online_cmask(const struct bpf_prog_aux *aux)
+{
+	guard(rcu)();
+	return lupos_scx_core_qe_online_cmask_body(aux);
+}
+
 __bpf_kfunc s32 scx_bpf_this_cid(void)
 {
 	guard(rcu)();

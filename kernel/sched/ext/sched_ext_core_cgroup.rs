@@ -111,6 +111,7 @@ pub unsafe extern "C" fn scx_tg_online(tg: *mut task_group) -> c_int {
                     bw_period_us: (*tg).scx.bw_period_us,
                     bw_quota_us: (*tg).scx.bw_quota_us,
                     bw_burst_us: (*tg).scx.bw_burst_us,
+                    sched_idle: (*tg).scx.idle,
                 };
                 ret = lupos_scx_core_cgroup_call_online_init(sch, tg, &mut args);
                 if ret != 0 {
@@ -305,7 +306,7 @@ pub unsafe extern "C" fn scx_group_set_weight(tg: *mut task_group, weight: c_ulo
     }
 }
 
-/// Deliver an idle knob write, including unchanged values, then store the state.
+/// Deliver an idle knob change, then store the state.
 ///
 /// # Safety
 /// Same live-CSS, knob serialization and sleepable ops-rwsem contract as
@@ -313,14 +314,14 @@ pub unsafe extern "C" fn scx_group_set_weight(tg: *mut task_group, weight: c_ulo
 #[cfg(CONFIG_EXT_GROUP_SCHED)]
 #[no_mangle]
 pub unsafe extern "C" fn scx_group_set_idle(tg: *mut task_group, idle: bool) {
-    // SAFETY: Preserve callback-before-store and the absence of an equality
-    // filter. Lookup may return NULL when a parent initialization has failed.
+    // SAFETY: Preserve callback-before-store. Lookup may return NULL when a parent initialization has failed.
     unsafe {
         lupos_scx_core_cgroup_idle_down_read();
         let sch = scx_tg_knob_sched(tg);
         if lupos_scx_core_cgroup_enabled()
             && !sch.is_null()
             && lupos_scx_core_cgroup_has_set_idle(sch)
+            && (*tg).scx.idle != idle
         {
             lupos_scx_core_cgroup_call_set_idle(sch, tg, idle);
         }
@@ -472,6 +473,7 @@ pub(crate) unsafe fn scx_cgroup_init(sch: *mut scx_sched) -> c_int {
                         bw_period_us: (*tg).scx.bw_period_us,
                         bw_quota_us: (*tg).scx.bw_quota_us,
                         bw_burst_us: (*tg).scx.bw_burst_us,
+                        sched_idle: (*tg).scx.idle,
                     };
                     let ret = lupos_scx_core_cgroup_call_root_init(sch, css, &mut args);
                     if ret != 0 {

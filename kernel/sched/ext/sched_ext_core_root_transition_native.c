@@ -182,5 +182,7 @@ void lupos_scx_root_warn_disabled_at_tail(void)
 { WARN_ON_ONCE(scx_set_enable_state(SCX_DISABLED) != SCX_DISABLING); }
 void lupos_scx_root_warn_set_enabling(void)
 { WARN_ON_ONCE(scx_set_enable_state(SCX_ENABLING) != SCX_DISABLED); }
+void lupos_scx_root_warn_disabled_alloc_failed(void)
+{ WARN_ON_ONCE(scx_set_enable_state(SCX_DISABLED) != SCX_ENABLING); }
 void lupos_scx_root_warn_root_present(void) { WARN_ON_ONCE(scx_root); }
 void lupos_scx_root_warn_cgroup_enabled(void) { WARN_ON_ONCE(scx_cgroup_enabled); }

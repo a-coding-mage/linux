@@ -61,6 +61,8 @@ bool lupos_scx_core_task_idle_policy(struct task_struct *p);
 u32 lupos_scx_core_task_prio_weight(int index);
 unsigned long lupos_scx_core_task_weight_to_cgroup(unsigned long weight);
 void lupos_scx_core_task_call_enable(struct scx_sched *sch, struct rq *rq, struct task_struct *p);
+void lupos_scx_core_task_call_enable_cid(struct scx_sched *sch, struct rq *rq,
+					 struct task_struct *p, struct scx_enable_args *args);
 void lupos_scx_core_task_call_enable_weight(struct scx_sched *sch, struct rq *rq, struct task_struct *p);
 void lupos_scx_core_task_assert_disable_rq(struct rq *rq);
 void lupos_scx_core_task_warn_disable_state(struct task_struct *p);

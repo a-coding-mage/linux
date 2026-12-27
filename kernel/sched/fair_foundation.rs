@@ -3518,7 +3518,7 @@ pub static mut llc_aggr_tolerance: c_uint = 1;
 #[cfg(CONFIG_SCHED_CACHE)]
 #[no_mangle]
 #[link_section = ".data..read_mostly"]
-pub static mut llc_epoch_period: c_uint = b::HZ / 100;
+pub static mut llc_epoch_period: c_uint = b::RUST_FAIR_HZ as c_uint / 100;
 #[cfg(CONFIG_SCHED_CACHE)]
 #[no_mangle]
 #[link_section = ".data..read_mostly"]
@@ -5087,7 +5087,7 @@ unsafe fn numa_migrate_preferred(p: *mut b::task_struct) {
             return;
         }
         let interval = min(
-            b::HZ as c_ulong,
+            b::RUST_FAIR_HZ as c_ulong,
             b::rust_fair_msecs_to_jiffies((*p).numa_scan_period) / 16,
         );
         (*p).numa_migrate_retry = b::rust_fair_jiffies().wrapping_add(interval);

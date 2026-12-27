@@ -83,7 +83,15 @@ pub unsafe fn scx_dispatch_sched(
         }
     }
 
-    if lupos_scx_core_pick_inline_unlikely_no_dispatch(sch) || !scx_rq_online(rq) {
+    /*
+     * scx_rq_online() can't be used. Its cpu_active() test goes false before
+     * CPU hotplug waits for an RCU grace period, and rq_offline_scx() moves
+     * this CPU's tasks to the local DSQ only after the wait. The grace period
+     * can depend on those tasks running.
+     */
+    if lupos_scx_core_pick_inline_unlikely_no_dispatch(sch)
+        || (*rq).scx.flags & SCX_RQ_ONLINE as u32 == 0
+    {
         return SCX_DSP_NONE;
     }
 
@@ -143,6 +151,7 @@ pub unsafe fn scx_dispatch_sched(
     if lupos_scx_core_pick_inline_bypass_enabled(sch)
         && scx_consume_dispatch_q(sch, rq, lupos_scx_core_bypass_dsq(sch, cpu), 0)
     {
+        lupos_scx_core_pick_inline_event_sub_bypass(sch);
         return SCX_DSP_LOCAL;
     }
 

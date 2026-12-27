@@ -88,6 +88,18 @@ pub unsafe extern "C" fn lupos_scx_core_object_free_dsq_irq_body(_work: *mut irq
         while !node.is_null() {
             let next = (*node).next;
             let dsq = lupos_scx_core_object_dsq_from_free_node(node);
+            // Cancel pending reenqs. Only a run_deferred() that started before
+            // the grace period can hold one, and it keeps IRQs off, so the
+            // grace period waits for it. After this sweep, schedule_dsq_reenq()
+            // sees the invalid id under the same lock and queues nothing.
+            let mut cpu = lupos_scx_core_object_next_cpu(-1);
+            while (cpu as u32) < lupos_scx_core_object_possible_cpu_limit() {
+                let pcpu = lupos_scx_core_object_dsq_pcpu(dsq, cpu);
+                lupos_scx_core_object_deferred_unlink(
+                    lupos_scx_core_object_cpu_rq(cpu), ptr::addr_of_mut!((*pcpu).deferred_reenq_user),
+                );
+                cpu = lupos_scx_core_object_next_cpu(cpu);
+            }
             lupos_scx_core_object_call_dsq_rcu(dsq);
             node = next;
         }
@@ -124,18 +136,21 @@ pub(crate) unsafe fn destroy_dsq(sch: *mut scx_sched, id: u64) {
     }
 }
 
-/// Allocate ext-owned set_cmask scratch; partial failure stays owned by sch.
+/// Allocate the kernel's arena objects: the set_cmask scratch masks and the
+/// online mask. Partial failure stays owned by sch.
 ///
 /// # Safety
-/// sch is exclusively initialized, not published to callbacks, and has no
-/// existing scratch allocation. Its arena pool is live for arena allocation.
-/// Caller must arrange eventual scratch_free even after partial -ENOMEM.
+/// No callback of sch runs yet and it has no existing scratch allocation. Its
+/// arena pool is live for arena allocation. CPU hotplug stays excluded until the
+/// online mask is published. Caller must arrange an eventual
+/// scx_free_kern_arena_objs() even after partial -ENOMEM.
 #[no_mangle]
-pub unsafe extern "C" fn scx_set_cmask_scratch_alloc(sch: *mut scx_sched) -> i32 {
+pub unsafe extern "C" fn scx_alloc_kern_arena_objs(sch: *mut scx_sched) -> i32 {
     // SAFETY: Zeroed per-CPU pointer slots make partial unwind safe; the arena
     // owner supplies allocation and cmask native inline supplies initialization.
     unsafe {
         let size = lupos_scx_core_object_scratch_size();
+        lupos_scx_core_object_assert_cpus_held();
         if !(*sch).is_cid_type || (*sch).arena_pool.is_null() { return 0; }
         lupos_scx_core_object_alloc_scratch_slots(sch);
         if (*sch).set_cmask_scratch.is_null() { return -(ENOMEM as i32); }
@@ -147,20 +162,32 @@ pub unsafe extern "C" fn scx_set_cmask_scratch_alloc(sch: *mut scx_sched) -> i32
             lupos_scx_core_object_cmask_init(*slot, lupos_scx_core_num_possible_cpus());
             cpu = lupos_scx_core_object_next_cpu(cpu);
         }
+        // Pack the online mask alongside the scratch masks.
+        let online: *mut scx_cmask = scx_arena_alloc(sch, size).cast();
+        if online.is_null() { return -(ENOMEM as i32); }
+        let mut cmask_ref = MaybeUninit::<scx_cmask_ref>::uninit();
+        lupos_scx_core_object_rcu_read_lock();
+        scx_cmask_ref_init_kern(
+            sch, online, 0, lupos_scx_core_num_possible_cpus(), cmask_ref.as_mut_ptr(),
+        );
+        scx_cmask_ref_from_cpumask(cmask_ref.as_ptr(), lupos_scx_core_object_active_mask());
+        lupos_scx_core_object_rcu_read_unlock();
+        (*sch).online_cmask = online;
         0
     }
 }
 
-/// Release all scratch slots before destroying the arena pool.
+/// Release the online mask and all scratch slots before destroying the arena pool.
 ///
 /// # Safety
 /// sch is exclusively tearing down; no set_cmask callback can run. Its arena
 /// pool remains live and scratch is either NULL or a partially/full allocation.
-pub(crate) unsafe fn scx_set_cmask_scratch_free(sch: *mut scx_sched) {
+pub(crate) unsafe fn scx_free_kern_arena_objs(sch: *mut scx_sched) {
     // SAFETY: The arena's free contract accepts each allocated slot including
     // NULL partial slots. The per-CPU pointer allocation is released last.
     unsafe {
         let size = lupos_scx_core_object_scratch_size();
+        scx_arena_free(sch, (*sch).online_cmask.cast(), size);
         if (*sch).set_cmask_scratch.is_null() { return; }
         let mut cpu = lupos_scx_core_object_next_cpu(-1);
         while (cpu as u32) < lupos_scx_core_object_possible_cpu_limit() {
@@ -403,7 +430,7 @@ pub unsafe extern "C" fn lupos_scx_core_object_sched_free_body(work: *mut work_s
         lupos_scx_core_object_walk_exit(iter.as_mut_ptr());
         lupos_scx_core_object_free_hash(sch);
         free_exit_info((*sch).exit_info);
-        scx_set_cmask_scratch_free(sch);
+        scx_free_kern_arena_objs(sch);
         scx_arena_pool_destroy(sch);
         if !(*sch).arena_map.is_null() { lupos_scx_core_object_put_map((*sch).arena_map); }
         lupos_scx_core_object_dec_has_subs(sch);

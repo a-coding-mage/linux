@@ -56,6 +56,8 @@ void lupos_scx_sub_lifecycle_warn_not_bypassed(struct scx_sched *sch);
 struct sched_change_ctx *lupos_scx_sub_lifecycle_change_begin(struct task_struct *p);
 void lupos_scx_sub_lifecycle_change_end(struct sched_change_ctx *ctx);
 struct scx_sched *lupos_scx_sub_lifecycle_task_sched(struct task_struct *p);
+void lupos_scx_sub_lifecycle_cpus_read_lock(void);
+void lupos_scx_sub_lifecycle_cpus_read_unlock(void);
 bool lupos_scx_sub_lifecycle_task_on_sched(struct scx_sched *sch, struct task_struct *p);
 bool lupos_scx_sub_lifecycle_task_is_ext(struct task_struct *p);
 void lupos_scx_sub_lifecycle_fail_parent(struct scx_sched *parent, struct task_struct *p, s32 ret);

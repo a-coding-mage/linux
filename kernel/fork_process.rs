@@ -493,10 +493,8 @@ pub unsafe extern "C" fn copy_process(
                 (*(*p).signal).shared_pending.signal = delayed.signal;
                 (*(*p).signal).tty = rust_fork_tty_kref_get((*(*current).signal).tty);
                 let parent_sig = (*(*p).real_parent).signal;
-                (*(*p).signal).set_has_child_subreaper(
-                    ((*parent_sig).has_child_subreaper() != 0
-                        || (*parent_sig).is_child_subreaper() != 0) as c_uint,
-                );
+                (*(*p).signal).has_child_subreaper =
+                    (*parent_sig).has_child_subreaper || (*parent_sig).is_child_subreaper;
                 if flags & CLONE_AUTOREAP as u64 != 0 {
                     (*(*p).signal).set_autoreap(1);
                 }

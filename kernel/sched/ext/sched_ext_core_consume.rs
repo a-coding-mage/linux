@@ -9,23 +9,21 @@ use core::ptr;
 /// Insert an already-local task into its capability-resolved rq queue (2376-2398).
 ///
 /// # Safety
-/// sch, p, src_dsq and dst_rq remain live. Caller holds dst_rq's lock and,
-/// unless src_dsq is rq-owned, its DSQ lock; p is on dst_rq and already unlinked.
+/// sch, p and dst_rq remain live. Caller holds dst_rq's lock; p is on dst_rq
+/// and already unlinked from the DSQ it was on, whose lock is not needed.
 /// The original task-custody protocol must serialize flags/list mutation.
 #[no_mangle]
 pub unsafe extern "C" fn scx_move_local_task_to_local_dsq(
     sch: *mut scx_sched, p: *mut task_struct, mut enq_flags: u64,
-    src_dsq: *mut scx_dispatch_q, dst_rq: *mut rq,
+    dst_rq: *mut rq,
 ) {
-    // SAFETY: Resolution may change flags and select REJECT/RESCUE. Resolve
-    // before assertions, as in C, then preserve list/accounting/custody order.
+    // SAFETY: Resolution may change flags and select REJECT/RESCUE. Preserve
+    // list/accounting/custody order.
     unsafe {
-        let dst_dsq = lupos_scx_core_consume_resolve_local(sch, dst_rq, p, &mut enq_flags);
-        if !dsq_is_rq_owned(src_dsq) {
-            lupos_scx_core_consume_assert_local_src(src_dsq);
-        }
         lupos_scx_core_consume_assert_local_dst(dst_rq);
         lupos_scx_core_consume_warn_local_holding(p);
+        scx_wait_dispatching(p);
+        let dst_dsq = lupos_scx_core_consume_resolve_local(sch, dst_rq, p, &mut enq_flags);
         if enq_flags & (SCX_ENQ_HEAD as u64 | SCX_ENQ_PREEMPT as u64) != 0 {
             dsq_insert_head(dst_dsq, p);
         } else {
@@ -134,8 +132,13 @@ pub(crate) unsafe fn unlink_dsq_and_switch_rq_lock(
         (*p).scx.holding_cpu = cpu;
         lupos_scx_core_consume_unlock(dsq);
         switch_rq_lock(locked_rq, src_rq);
-        lupos_scx_core_consume_likely_unlink_held(p, cpu)
+        if lupos_scx_core_consume_likely_unlink_held(p, cpu)
             && !lupos_scx_core_consume_warn_unlink_rq_changed(src_rq, p)
+        {
+            scx_wait_dispatching(p);
+            return true;
+        }
+        false
     }
 }
 
@@ -180,6 +183,7 @@ pub(crate) unsafe fn move_task_between_dsqs(
         lupos_scx_core_consume_bug_local_source(src_dsq);
         lupos_scx_core_consume_assert_move_dsq(src_dsq);
         lupos_scx_core_consume_assert_move_rq(src_rq);
+        scx_wait_dispatching(p);
         if scx_shared_dsq_id_read(dst_dsq) == SCX_DSQ_LOCAL as u64 {
             dst_rq = lupos_scx_core_consume_local_rq(dst_dsq);
             if src_rq != dst_rq
@@ -197,8 +201,8 @@ pub(crate) unsafe fn move_task_between_dsqs(
         if scx_shared_dsq_id_read(dst_dsq) == SCX_DSQ_LOCAL as u64 {
             if src_rq == dst_rq {
                 scx_task_unlink_from_dsq(p, src_dsq);
-                scx_move_local_task_to_local_dsq(sch, p, enq_flags, src_dsq, dst_rq);
                 lupos_scx_core_consume_unlock(src_dsq);
+                scx_move_local_task_to_local_dsq(sch, p, enq_flags, dst_rq);
             } else {
                 lupos_scx_core_consume_unlock(src_dsq);
                 move_remote_task_to_local_dsq(sch, p, enq_flags, src_rq, dst_rq);
@@ -243,8 +247,8 @@ pub unsafe extern "C" fn scx_consume_dispatch_q(
                 }
                 if rq == task_rq {
                     scx_task_unlink_from_dsq(p, dsq);
-                    scx_move_local_task_to_local_dsq(sch, p, enq_flags, dsq, rq);
                     lupos_scx_core_consume_unlock(dsq);
+                    scx_move_local_task_to_local_dsq(sch, p, enq_flags, rq);
                     return true;
                 }
                 if task_can_run_on_remote_rq(sch, p, rq, false) {

@@ -81,6 +81,8 @@ size_t lupos_scx_core_object_scratch_size(void) { return struct_size_t(struct sc
 void lupos_scx_core_object_alloc_scratch_slots(struct scx_sched *sch) { sch->set_cmask_scratch = alloc_percpu(struct scx_cmask *); }
 struct scx_cmask **lupos_scx_core_object_scratch_slot(struct scx_sched *sch, int cpu) { return per_cpu_ptr(sch->set_cmask_scratch, cpu); }
 void lupos_scx_core_object_free_scratch_slots(struct scx_sched *sch) { free_percpu(sch->set_cmask_scratch); }
+void lupos_scx_core_object_assert_cpus_held(void) { lockdep_assert_cpus_held(); }
+const struct cpumask *lupos_scx_core_object_active_mask(void) { return cpu_active_mask; }
 void lupos_scx_core_object_cmask_init(struct scx_cmask *cm, u32 nr) { scx_cmask_init(cm, 0, nr); }
 struct scx_sched *lupos_scx_core_object_kobj_sched(struct kobject *kobj) { return container_of(kobj, struct scx_sched, kobj); }
 const struct scx_sched *lupos_scx_core_object_const_kobj_sched(const struct kobject *kobj) { return container_of(kobj, struct scx_sched, kobj); }

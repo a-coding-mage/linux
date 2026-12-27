@@ -25,7 +25,6 @@ struct scx_dsp_buf_ent *lupos_scx_core_consume_buf_entry(struct scx_dsp_ctx *dsp
 void lupos_scx_core_consume_queue_balance(struct rq *rq);
 
 /* Nine distinct native lockdep sites, not coalesced wrapper diagnostics. */
-void lupos_scx_core_consume_assert_local_src(struct scx_dispatch_q *src_dsq);
 void lupos_scx_core_consume_assert_local_dst(struct rq *dst_rq);
 void lupos_scx_core_consume_assert_remote_src(struct rq *src_rq);
 void lupos_scx_core_consume_assert_enforce_task_rq(struct task_struct *p);

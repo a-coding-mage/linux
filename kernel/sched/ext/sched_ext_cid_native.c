@@ -353,10 +353,10 @@ __bpf_kfunc s32 scx_bpf_cpu_to_cid(s32 cpu, const struct bpf_prog_aux *aux)
 {
 	return lupos_scx_bpf_cpu_to_cid(cpu, aux);
 }
-__bpf_kfunc void scx_bpf_cid_topo(s32 cid, struct scx_cid_topo *out__uninit,
+__bpf_kfunc void scx_bpf_cid_topo(s32 cid, struct scx_cid_topo *out, size_t out__sz,
 				const struct bpf_prog_aux *aux)
 {
-	lupos_scx_bpf_cid_topo(cid, out__uninit, aux);
+	lupos_scx_bpf_cid_topo(cid, out, out__sz, aux);
 }
 __bpf_kfunc_end_defs();
 

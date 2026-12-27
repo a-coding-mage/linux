@@ -760,7 +760,7 @@ unsafe fn prep_move_vma(v: *mut vma_remap_struct) -> c_ulong {
     // To account mlock()'d pages correctly in the MREMAP_DONTUNMAP case perform
     // any split ahead of time for an mlock()'d VMA.
     if needs_pre_split(v) {
-        let mut vmi = iterator((*vma).__bindgen_anon_2.vm_mm, old);
+        let mut vmi = iterator((*vma).vm_mm, old);
         let mut res = 0;
         if split_before {
             res = split_vma(&mut vmi, vma, old, 1);

@@ -113,6 +113,7 @@ enum scx_enable_state lupos_scx_root_set_enable_state(enum scx_enable_state to);
 void lupos_scx_root_warn_disabled_without_ops(void);
 void lupos_scx_root_warn_disabled_at_tail(void);
 void lupos_scx_root_warn_set_enabling(void);
+void lupos_scx_root_warn_disabled_alloc_failed(void);
 void lupos_scx_root_warn_root_present(void);
 void lupos_scx_root_warn_init_task_enabled(void);
 void lupos_scx_root_warn_cgroup_enabled(void);

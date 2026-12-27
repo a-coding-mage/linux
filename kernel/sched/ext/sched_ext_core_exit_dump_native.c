@@ -456,9 +456,9 @@ void lupos_scx_exit_seq_commit(struct seq_buf *s, size_t used) { seq_buf_commit(
 void lupos_scx_exit_seq_set_overflow(struct seq_buf *s) { seq_buf_set_overflow(s); }
 void lupos_scx_exit_emit_cpu_state(struct seq_buf *s, struct rq *rq, int cpu)
 {
-	scx_dump_line(s, "CPU %-4d: nr_run=%u flags=0x%x cpu_rel=%d ops_qseq=%lu ksync=%lu",
+	scx_dump_line(s, "CPU %-4d: nr_run=%u flags=0x%x cpu_rel=%d ksync=%lu",
 		      cpu, rq->scx.nr_running, rq->scx.flags, rq->scx.cpu_released,
-		      rq->scx.ops_qseq, rq->scx.kick_sync);
+		      rq->scx.kick_sync);
 }
 void lupos_scx_exit_rescue_dump(struct seq_buf *s, struct rq *rq) { scx_rescue_dump(s, rq); }
 void lupos_scx_exit_emit_cpu_current(struct seq_buf *s, struct rq *rq)

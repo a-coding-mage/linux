@@ -92,7 +92,11 @@ pub unsafe extern "C" fn lupos_scx_core_pt_set_cpus_allowed_body(
         if task_dead_and_done(p) {
             return;
         }
-        if lupos_scx_core_pt_has_set_cpumask(sch) {
+        // The cid form receives the initial mask when the task is enabled and
+        // hears about changes only afterwards, see struct scx_enable_args.
+        if lupos_scx_core_pt_has_set_cpumask(sch)
+            && (!lupos_scx_core_is_cid_type() || scx_get_task_state(p) == SCX_TASK_ENABLED)
+        {
             scx_call_op_set_cpumask(
                 sch, lupos_scx_core_pt_task_rq(p), p, (*p).cpus_ptr as *mut cpumask,
             );
@@ -129,6 +133,20 @@ unsafe fn handle_hotplug(rq: *mut rq, online: bool) {
             let tbl = lupos_scx_core_pt_hotplug_cid_table();
             if !tbl.is_null() {
                 cpu_or_cid = *tbl.add(cpu as usize) as i32;
+                let lock = lupos_scx_core_sched_lock();
+                let flags = lupos_scx_core_object_lock_irqsave(lock);
+                let head = lupos_scx_core_sched_all();
+                let mut node = (*head).next;
+                while node != head {
+                    let pos = node
+                        .byte_sub(core::mem::offset_of!(scx_sched, all))
+                        .cast::<scx_sched>();
+                    if !(*pos).online_cmask.is_null() {
+                        lupos_scx_core_pt_assign_online_cid((*pos).online_cmask, cpu_or_cid, online);
+                    }
+                    node = (*node).next;
+                }
+                lupos_scx_core_object_unlock_irqrestore(lock, flags);
             }
         }
         if online && lupos_scx_core_pt_has_cpu_online(sch) {
@@ -170,9 +188,31 @@ pub unsafe extern "C" fn lupos_scx_core_pt_rq_online_body(rq: *mut rq) {
 #[no_mangle]
 pub unsafe extern "C" fn lupos_scx_core_pt_rq_offline_body(rq: *mut rq) {
     // SAFETY: Rescue flush is ordered after the original online-flag clear.
+    // The rq lock protects the runnable list; the predecessor is read before
+    // the current task is cycled, which appends it to the tail again.
     unsafe {
         (*rq).scx.flags &= !(SCX_RQ_ONLINE as u32);
+
+        // sched domain rebuilds call rq_offline with the CPU staying alive
+        if lupos_scx_core_pt_cpu_active(lupos_scx_core_pt_cpu_of(rq)) {
+            return;
+        }
+
         lupos_scx_core_pt_rescue_flush(rq);
+
+        // An offline CPU no longer calls ops.dispatch(). Re-enqueue its tasks
+        // onto the local DSQ so that they run here and balance_push() moves
+        // them off.
+        let head = ptr::addr_of_mut!((*rq).scx.runnable_list);
+        let mut node = (*head).prev;
+        while node != head {
+            let prev = (*node).prev;
+            let p = lupos_scx_core_pt_runnable_task(node);
+            if (*p).scx.dsq != ptr::addr_of_mut!((*rq).scx.local_dsq) {
+                lupos_scx_core_pt_offline_cycle_task(p);
+            }
+            node = prev;
+        }
     }
 }
 

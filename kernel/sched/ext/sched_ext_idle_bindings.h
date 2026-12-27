@@ -163,6 +163,7 @@ void lupos_scx_idle_error_invalid_node(struct scx_sched *sch, int node);
 void lupos_scx_idle_error_unavailable_node(struct scx_sched *sch, int node);
 void lupos_scx_idle_error_cross_task(struct scx_sched *sch, struct task_struct *p);
 void lupos_scx_idle_error_compat(struct task_struct *p);
+int lupos_scx_idle_task_cpu(struct task_struct *p);
 /* One native unlikely callsite for each original kfunc. */
 bool lupos_scx_idle_unlikely_cpu_node(bool value);
 bool lupos_scx_idle_unlikely_select_dfl(bool value);

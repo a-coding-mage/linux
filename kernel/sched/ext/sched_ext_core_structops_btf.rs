@@ -173,7 +173,8 @@ pub unsafe extern "C" fn lupos_scx_st_check_member_body(
             | LUPOS_SCX_ST_INIT_CIDS | LUPOS_SCX_ST_INIT | LUPOS_SCX_ST_EXIT
             | LUPOS_SCX_ST_SUB_ATTACH | LUPOS_SCX_ST_SUB_DETACH => {}
             #[cfg(CONFIG_EXT_GROUP_SCHED)]
-            LUPOS_SCX_ST_CGROUP_INIT | LUPOS_SCX_ST_CGROUP_EXIT | LUPOS_SCX_ST_CGROUP_PREP_MOVE => {}
+            LUPOS_SCX_ST_CGROUP_INIT | LUPOS_SCX_ST_CGROUP_EXIT | LUPOS_SCX_ST_CGROUP_PREP_MOVE
+            | LUPOS_SCX_ST_CGROUP_SET_BANDWIDTH => {}
             _ => {
                 if lupos_scx_st_prog_sleepable(prog) { return -(EINVAL as c_int); }
             }

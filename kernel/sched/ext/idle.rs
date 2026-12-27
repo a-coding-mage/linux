@@ -559,6 +559,34 @@ unsafe fn is_bpf_migration_disabled(p: *const task_struct) -> bool {
         (*p).migration_disabled != 0
     }
 }
+/// Claim the only CPU a per-CPU or migration-disabled task can use, if idle.
+///
+/// # Safety
+/// p's affinity and migration state are protected by the caller's lock, allowed
+/// is NULL or a live mask, and prev_cpu was validated.
+unsafe fn select_cpu_restricted(
+    p: *mut task_struct, prev_cpu: c_int, allowed: *const cpumask,
+    flags: u64, migration_disabled: bool,
+) -> c_int {
+    // SAFETY: See above. An empty mask makes the first CPU invalid, which is
+    // only ever passed to the bitmap test, as in C.
+    unsafe {
+        let cpu = if migration_disabled {
+            lupos_scx_idle_task_cpu(p)
+        } else {
+            lupos_scx_idle_mask_first((*p).cpus_ptr) as c_int
+        };
+        if !lupos_scx_idle_mask_test(cpu, (*p).cpus_ptr) { return -EBUSY; }
+        if !allowed.is_null() && !lupos_scx_idle_mask_test(cpu, allowed) { return -EBUSY; }
+        if flags & SCX_PICK_IDLE_IN_NODE != 0
+            && scx_cpu_node_if_enabled(cpu) != scx_cpu_node_if_enabled(prev_cpu)
+        {
+            return -EBUSY;
+        }
+        if !scx_idle_test_and_clear_cpu(cpu) { return -EBUSY; }
+        cpu
+    }
+}
 unsafe fn select_cpu_from_kfunc(
     sch: *mut scx_sched, p: *mut task_struct, prev_cpu: c_int,
     wake_flags: u64, allowed: *const cpumask, flags: u64,
@@ -584,12 +612,14 @@ unsafe fn select_cpu_from_kfunc(
         } else {
             _pi = Some(PiGuard::lock(p));
         }
-        let allowed = if allowed.is_null() { (*p).cpus_ptr } else { allowed };
-        if (*p).nr_cpus_allowed == 1 || is_bpf_migration_disabled(p) {
-            if lupos_scx_idle_mask_test(prev_cpu, allowed) && scx_idle_test_and_clear_cpu(prev_cpu) {
-                prev_cpu
-            } else { -EBUSY }
+        // This may also be called from ops.enqueue(), so per-CPU tasks have to
+        // be handled as well. For these, skip general idle CPU selection and
+        // validate the task's only usable CPU directly.
+        let migration_disabled = is_bpf_migration_disabled(p);
+        if (*p).nr_cpus_allowed == 1 || migration_disabled {
+            select_cpu_restricted(p, prev_cpu, allowed, flags, migration_disabled)
         } else {
+            let allowed = if allowed.is_null() { (*p).cpus_ptr } else { allowed };
             scx_select_cpu_dfl(p, prev_cpu, wake_flags, allowed, flags)
         }
     }
@@ -659,18 +689,13 @@ pub unsafe extern "C" fn __scx_bpf_select_cpu_and(
 /// # Safety
 /// Native verifier supplies live p/allowed and a permitted KF_RCU selection
 /// context. No sub-scheduler may use this scheduler-identity-free interface.
-/// If attached children trigger the early rejection, p's pi_lock or rq lock
-/// must already be held for the retained native scx_task_sched(p) diagnostic;
-/// this path does not reach the later lock acquisition. That precondition for
-/// unlocked BPF callers remains an admission blocker, not satisfied by RCU.
 #[export_name = "lupos_scx_idle_bpf_select_cpu_compat"]
 pub unsafe extern "C" fn scx_bpf_select_cpu_and(
     p: *mut task_struct, prev_cpu: c_int, wake_flags: u64,
     allowed: *const cpumask, flags: u64,
 ) -> c_int {
     // SAFETY: RCU pins root and its child list; native cfg gates that access.
-    // The early compatibility diagnostic additionally requires the caller's
-    // task lock documented above; RCU does not replace scx_task_sched's lock.
+    // The early rejection reads p's scheduler under the same RCU section.
     unsafe {
         let _rcu = RcuGuard::lock();
         let sch = lupos_scx_idle_root();

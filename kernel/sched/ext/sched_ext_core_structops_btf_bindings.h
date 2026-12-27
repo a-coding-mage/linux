@@ -47,6 +47,7 @@ enum lupos_scx_structops_native_consts {
 	LUPOS_SCX_ST_CGROUP_INIT = offsetof(struct sched_ext_ops, cgroup_init),
 	LUPOS_SCX_ST_CGROUP_EXIT = offsetof(struct sched_ext_ops, cgroup_exit),
 	LUPOS_SCX_ST_CGROUP_PREP_MOVE = offsetof(struct sched_ext_ops, cgroup_prep_move),
+	LUPOS_SCX_ST_CGROUP_SET_BANDWIDTH = offsetof(struct sched_ext_ops, cgroup_set_bandwidth),
 #endif
 #ifdef CONFIG_EXT_SUB_SCHED
 	LUPOS_SCX_ST_SUB_CGROUP_ID = offsetof(struct sched_ext_ops, sub_cgroup_id),

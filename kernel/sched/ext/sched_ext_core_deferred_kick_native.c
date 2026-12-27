@@ -14,11 +14,11 @@ void lupos_scx_core_deferred_add_local_guard(struct rq *rq,
 	guard(raw_spinlock_irqsave)(&rq->scx.deferred_reenq_lock);
 	lupos_scx_core_deferred_add_local_body(rq, drl, reenq_flags);
 }
-void lupos_scx_core_deferred_add_user_guard(struct rq *rq,
+bool lupos_scx_core_deferred_add_user_guard(struct rq *rq, struct scx_dispatch_q *dsq,
         struct scx_deferred_reenq_user *dru, u64 reenq_flags)
 {
 	guard(raw_spinlock_irqsave)(&rq->scx.deferred_reenq_lock);
-	lupos_scx_core_deferred_add_user_body(rq, dru, reenq_flags);
+	return lupos_scx_core_deferred_add_user_body(rq, dsq, dru, reenq_flags);
 }
 struct scx_sched *lupos_scx_core_deferred_pop_local_guard(struct rq *rq, u64 *flags)
 {

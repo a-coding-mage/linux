@@ -34,6 +34,16 @@ struct scx_sched *lupos_scx_sub_lifecycle_task_sched(struct task_struct *p)
 {
 	return scx_task_sched(p);
 }
+void lupos_scx_sub_lifecycle_cpus_read_lock(void)
+{
+	cpus_read_lock();
+}
+
+void lupos_scx_sub_lifecycle_cpus_read_unlock(void)
+{
+	cpus_read_unlock();
+}
+
 bool lupos_scx_sub_lifecycle_task_on_sched(struct scx_sched *sch, struct task_struct *p)
 {
 	return scx_task_on_sched(sch, p);

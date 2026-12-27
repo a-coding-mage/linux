@@ -19,6 +19,8 @@ FAIR_LEAF(void, write_once_bool, (bool *value, bool new), { WRITE_ONCE(*value, n
 FAIR_LEAF(struct task_struct *, read_once_task, (struct task_struct * const *value), { return READ_ONCE(*value); })
 FAIR_LEAF(void, write_once_task, (struct task_struct **value, struct task_struct *new), { WRITE_ONCE(*value, new); })
 FAIR_LEAF(struct sched_entity *, read_once_entity, (struct sched_entity * const *value), { return READ_ONCE(*value); })
+FAIR_LEAF(struct sched_cache_group *, read_once_cache_group, (struct sched_cache_group * const *value), { return READ_ONCE(*value); })
+FAIR_LEAF(void, write_once_cache_group, (struct sched_cache_group **value, struct sched_cache_group *new_value), { WRITE_ONCE(*value, new_value); })
 FAIR_LEAF(void, write_once_entity, (struct sched_entity **value, struct sched_entity *new), { WRITE_ONCE(*value, new); })
 FAIR_LEAF(unsigned int, num_online_cpus, (void), { return num_online_cpus(); })
 FAIR_LEAF(unsigned long, scale_load, (unsigned long x), { return scale_load(x); })
@@ -232,6 +234,11 @@ FAIR_LEAF(bool, hrtick_active, (struct rq *rq), { return hrtick_active(rq); })
 #ifdef CONFIG_NO_HZ_FULL
 FAIR_LEAF(bool, tick_nohz_full_cpu, (int cpu), { return tick_nohz_full_cpu(cpu); })
 #endif
+#if defined(CONFIG_NUMA_BALANCING) || defined(CONFIG_SCHED_CACHE)
+FAIR_LEAF(void, refcount_set, (refcount_t *r, int n), { refcount_set(r, n); })
+FAIR_LEAF(bool, refcount_inc_not_zero, (refcount_t *r), { return refcount_inc_not_zero(r); })
+FAIR_LEAF(bool, refcount_dec_and_test, (refcount_t *r), { return refcount_dec_and_test(r); })
+#endif
 #ifdef CONFIG_NUMA_BALANCING
 FAIR_LEAF(bool, node_is_toptier, (int node), { return node_is_toptier(node); })
 FAIR_LEAF(struct numa_group *, deref_task_numa_group, (struct task_struct *p), { return rcu_dereference_check(p->numa_group, p == current || (lockdep_is_held(__rq_lockp(task_rq(p))) && !READ_ONCE(p->on_cpu))); })
@@ -271,9 +278,6 @@ FAIR_LEAF(bool, cpupid_match_pid, (struct task_struct *p, int cpupid), { return 
 FAIR_LEAF(int, xchg_numa_migrate_on, (struct rq *rq, int v), { return xchg(&rq->numa_migrate_on, v); })
 FAIR_LEAF(void, trace_sched_stick_numa, (struct task_struct *p, int src, struct task_struct *q, int dst), { trace_sched_stick_numa(p, src, q, dst); })
 FAIR_LEAF(unsigned int, refcount_read, (const refcount_t *r), { return refcount_read(r); })
-FAIR_LEAF(void, refcount_set, (refcount_t *r, int n), { refcount_set(r, n); })
-FAIR_LEAF(bool, refcount_inc_not_zero, (refcount_t *r), { return refcount_inc_not_zero(r); })
-FAIR_LEAF(bool, refcount_dec_and_test, (refcount_t *r), { return refcount_dec_and_test(r); })
 FAIR_LEAF(void, kfree_numa_group_rcu, (struct numa_group *group), { kfree_rcu(group, rcu); })
 FAIR_LEAF(void, init_numa_group_lock, (spinlock_t *lock), { spin_lock_init(lock); })
 FAIR_LEAF(unsigned int, hash_pid, (pid_t pid), { return hash_32(pid, ilog2(BITS_PER_LONG)); })

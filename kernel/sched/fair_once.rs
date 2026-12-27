@@ -43,3 +43,9 @@ fair_once_type!(
     rust_fair_read_once_entity,
     rust_fair_write_once_entity
 );
+#[cfg(CONFIG_SCHED_CACHE)]
+fair_once_type!(
+    *mut b::sched_cache_group,
+    rust_fair_read_once_cache_group,
+    rust_fair_write_once_cache_group
+);

@@ -107,7 +107,9 @@ pub unsafe extern "C" fn schedule_dsq_reenq(
                 || lupos_scx_core_deferred_flags_read_once(ptr::addr_of_mut!((*dru).flags))
                     & reenq_flags != reenq_flags
             {
-                lupos_scx_core_deferred_add_user_guard(rq, dru, reenq_flags);
+                if !lupos_scx_core_deferred_add_user_guard(rq, dsq, dru, reenq_flags) {
+                    return;
+                }
             }
         } else {
             lupos_scx_core_deferred_error_dsq(sch, dsq);
@@ -144,12 +146,17 @@ pub unsafe extern "C" fn lupos_scx_core_deferred_add_local_body(
 /// Native counted IRQ guard continuation for a user DSQ request.
 ///
 /// # Safety
-/// rq/dru live and rq.scx.deferred_reenq_lock is held by the native envelope.
+/// rq/dsq/dru live and rq.scx.deferred_reenq_lock is held by the native envelope.
+/// Returns false if dsq is being destroyed and nothing may be queued for it.
 #[no_mangle]
 pub unsafe extern "C" fn lupos_scx_core_deferred_add_user_body(
-    rq: *mut rq, dru: *mut scx_deferred_reenq_user, reenq_flags: u64,
-) {
+    rq: *mut rq, dsq: *mut scx_dispatch_q, dru: *mut scx_deferred_reenq_user, reenq_flags: u64,
+) -> bool {
     unsafe {
+        // See lupos_scx_core_object_free_dsq_irq_body().
+        if lupos_scx_core_deferred_dsq_id_read_once(dsq) == SCX_DSQ_INVALID as u64 {
+            return false;
+        }
         if lupos_scx_core_deferred_list_empty(ptr::addr_of_mut!((*dru).node)) {
             lupos_scx_core_deferred_list_move_tail(
                 ptr::addr_of_mut!((*dru).node), ptr::addr_of_mut!((*rq).scx.deferred_reenq_users),
@@ -158,6 +165,7 @@ pub unsafe extern "C" fn lupos_scx_core_deferred_add_user_body(
         lupos_scx_core_deferred_flags_write_once(
             ptr::addr_of_mut!((*dru).flags), (*dru).flags | reenq_flags,
         );
+        true
     }
 }
 
@@ -219,6 +227,25 @@ unsafe fn local_task_should_reenq(
     }
 }
 
+/// Wait for a dispatch in progress to finish before operating on a task.
+///
+/// The dispatcher runs ops.dequeue() and stores the final ops_state after
+/// dropping the DSQ lock, so p can be found on a DSQ while still
+/// SCX_OPSS_DISPATCHING.
+///
+/// # Safety
+/// p is live and the caller holds its rq lock, which the dispatcher does not
+/// need to finish. See wait_ops_state().
+#[no_mangle]
+pub unsafe extern "C" fn scx_wait_dispatching(p: *mut task_struct) {
+    // SAFETY: See above.
+    unsafe {
+        if lupos_scx_core_ops_state_read_acquire(p) as c_ulong == SCX_OPSS_DISPATCHING as c_ulong {
+            wait_ops_state(p, SCX_OPSS_DISPATCHING as c_ulong);
+        }
+    }
+}
+
 /// Keep a self-referential native LIST_HEAD at its stable native address.
 ///
 /// # Safety
@@ -257,6 +284,7 @@ pub unsafe extern "C" fn lupos_scx_core_deferred_reenq_local_body(
                 && scx_is_descendant(task_sch, sch)
                 && local_task_should_reenq(rq, p, &mut reenq_flags, &mut reason)
             {
+                scx_wait_dispatching(p);
                 scx_dispatch_dequeue(rq, p);
                 if lupos_scx_core_deferred_warn_local_reason(p) {
                     scx_shared_flags_and(ptr::addr_of_mut!((*p).scx), !(SCX_TASK_REENQ_REASON_MASK as u32));
@@ -387,6 +415,7 @@ pub unsafe extern "C" fn lupos_scx_core_deferred_reenq_user_body(
                 locked_rq = task_rq;
                 if nldsq_cursor_lost_task(cursor, task_rq, dsq, p) { continue; }
             }
+            scx_wait_dispatching(p);
             dispatch_dequeue_locked(p, dsq);
             lupos_scx_core_deferred_dsq_unlock(dsq);
             if lupos_scx_core_deferred_warn_user_reason(p) {

@@ -29,29 +29,29 @@ const _: () = {
             == LUPOS_PID_OFFSET_ns_common___ns_ref as usize
     );
     assert!(
-        core::mem::offset_of!(ns_common, __bindgen_anon_2.rust_ns_tree.ns_id)
+        core::mem::offset_of!(ns_common, __bindgen_anon_2.__bindgen_anon_1.rust_ns_tree.ns_id)
             == LUPOS_PID_OFFSET_ns_common_ns_id as usize
     );
     assert!(
-        core::mem::offset_of!(ns_common, __bindgen_anon_2.rust_ns_tree.__ns_ref_active)
+        core::mem::offset_of!(ns_common, __bindgen_anon_2.__bindgen_anon_1.rust_ns_tree.__ns_ref_active)
             == LUPOS_PID_OFFSET_ns_common___ns_ref_active as usize
     );
     assert!(
         core::mem::offset_of!(
             ns_common,
-            __bindgen_anon_2.rust_ns_tree.ns_unified_node.ns_list_entry
+            __bindgen_anon_2.__bindgen_anon_1.rust_ns_tree.ns_unified_node.ns_list_entry
         ) == LUPOS_PID_OFFSET_ns_common_ns_unified_node_ns_list_entry as usize
     );
     assert!(
-        core::mem::offset_of!(ns_common, __bindgen_anon_2.rust_ns_tree.ns_tree_node.ns_list_entry)
+        core::mem::offset_of!(ns_common, __bindgen_anon_2.__bindgen_anon_1.rust_ns_tree.ns_tree_node.ns_list_entry)
             == LUPOS_PID_OFFSET_ns_common_ns_tree_node_ns_list_entry as usize
     );
     assert!(
-        core::mem::offset_of!(ns_common, __bindgen_anon_2.rust_ns_tree.ns_owner_node.ns_list_entry)
+        core::mem::offset_of!(ns_common, __bindgen_anon_2.__bindgen_anon_1.rust_ns_tree.ns_owner_node.ns_list_entry)
             == LUPOS_PID_OFFSET_ns_common_ns_owner_node_ns_list_entry as usize
     );
     assert!(
-        core::mem::offset_of!(ns_common, __bindgen_anon_2.rust_ns_tree.ns_owner_root.ns_list_head)
+        core::mem::offset_of!(ns_common, __bindgen_anon_2.__bindgen_anon_1.rust_ns_tree.ns_owner_root.ns_list_head)
             == LUPOS_PID_OFFSET_ns_common_ns_owner_root_ns_list_head as usize
     );
     assert!(core::mem::size_of::<ns_tree>() == LUPOS_PID_SIZE_ns_tree as usize);

@@ -79,10 +79,6 @@ void lupos_scx_core_consume_queue_balance(struct rq *rq)
 				deferred_bal_cb_workfn);
 }
 
-void lupos_scx_core_consume_assert_local_src(struct scx_dispatch_q *src_dsq)
-{
-	lockdep_assert_held(&src_dsq->lock);
-}
 void lupos_scx_core_consume_assert_local_dst(struct rq *dst_rq)
 {
 	lockdep_assert_rq_held(dst_rq);

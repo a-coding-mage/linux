@@ -350,21 +350,35 @@ unsafe fn bypass_locked(sch: *mut scx_sched, bypass: bool) {
     // and runnable-list changes hold the rq lock, always followed by lock_drop
     // before unlocking. No cpus_read_lock/mutex/rwsem is introduced.
     unsafe {
+        let changed;
         if bypass {
-            if !inc_bypass_depth(sch) { return; }
-            enable_bypass_dsp(sch);
-        } else if !dec_bypass_depth(sch) {
-            return;
+            changed = inc_bypass_depth(sch);
+            if changed { enable_bypass_dsp(sch); }
+        } else {
+            changed = dec_bypass_depth(sch);
         }
+
+        // A descendant's depth is the sum of its own bypasses and its
+        // ancestors', so every call propagates whether or not sch changed
+        // state. The descendants' claims are released below with sch's, after
+        // their tasks have moved.
         lupos_scx_core_bypass_raw_lock(lupos_scx_core_sched_lock());
         let mut pos = ptr::null_mut();
         loop {
             pos = lupos_scx_core_bypass_next_descendant(pos, sch);
             if pos.is_null() { break; }
             if pos == sch { continue; }
-            if bypass { inc_bypass_depth(pos); } else { dec_bypass_depth(pos); }
+            if bypass {
+                if inc_bypass_depth(pos) { enable_bypass_dsp(pos); }
+            } else {
+                dec_bypass_depth(pos);
+            }
         }
         lupos_scx_core_bypass_raw_unlock(lupos_scx_core_sched_lock());
+
+        // A descendant's depth is at least sch's, so no bypass state changed
+        // unless sch's did.
+        if !changed { return; }
 
         let mut cpu = -1;
         loop {
@@ -422,7 +436,16 @@ unsafe fn bypass_locked(sch: *mut scx_sched, bypass: bool) {
             lupos_scx_core_raw_spin_rq_unlock(rq);
         }
         // All tasks have left bypass DSQs before this dispatch reference drops.
-        if !bypass { scx_disable_bypass_dsp(sch); }
+        if !bypass {
+            lupos_scx_core_bypass_raw_lock(lupos_scx_core_sched_lock());
+            pos = ptr::null_mut();
+            loop {
+                pos = lupos_scx_core_bypass_next_descendant(pos, sch);
+                if pos.is_null() { break; }
+                if (*pos).bypass_depth == 0 { scx_disable_bypass_dsp(pos); }
+            }
+            lupos_scx_core_bypass_raw_unlock(lupos_scx_core_sched_lock());
+        }
     }
 }
 

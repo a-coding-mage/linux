@@ -224,9 +224,15 @@ pub unsafe extern "C" fn lupos_scx_root_enable_work_body(work: *mut kthread_work
         }
         #[cfg(CONFIG_EXT_SUB_SCHED)]
         lupos_scx_root_cgroup_get(cgrp);
+        // Transition to ENABLING to arm the disable path. Allocation failure
+        // still unwinds locally. Full disabling on failure applies only after
+        // scx_alloc_and_add_sched() succeeds.
+        lupos_scx_root_warn_set_enabling();
+        lupos_scx_root_warn_root_present();
         let sch = scx_alloc_and_add_sched(cmd, cgrp, ptr::null_mut());
         if lupos_scx_root_is_err_sched(sch) {
             let ret = lupos_scx_root_sched_ptr_err(sch) as c_int;
+            lupos_scx_root_warn_disabled_alloc_failed();
             if (*ops).flags & SCX_OPS_TID_TO_TASK as u64 != 0 {
                 lupos_scx_root_tid_hash_free();
             }
@@ -236,8 +242,6 @@ pub unsafe extern "C" fn lupos_scx_root_enable_work_body(work: *mut kthread_work
             return;
         }
         if (*sch).is_cid_type { lupos_scx_core_cid_type_enable(); }
-        lupos_scx_root_warn_set_enabling();
-        lupos_scx_root_warn_root_present();
         lupos_scx_core_rejected_reset();
         let mut cpu = lupos_scx_root_next_possible_cpu(-1);
         while (cpu as c_uint) < lupos_scx_root_possible_cpu_limit() {
@@ -272,7 +276,7 @@ pub unsafe extern "C" fn lupos_scx_root_enable_work_body(work: *mut kthread_work
             scx_cid_publish_tables();
             let ret = scx_arena_pool_init(sch);
             if ret != 0 { lupos_scx_root_cpus_read_unlock(); break 'enable ret; }
-            let ret = scx_set_cmask_scratch_alloc(sch);
+            let ret = scx_alloc_kern_arena_objs(sch);
             if ret != 0 { lupos_scx_root_cpus_read_unlock(); break 'enable ret; }
             let ret = lupos_scx_root_alloc_pshards(sch);
             if ret != 0 { lupos_scx_root_cpus_read_unlock(); break 'enable ret; }

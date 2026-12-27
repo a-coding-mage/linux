@@ -130,6 +130,6 @@ void lupos_scx_bpf_cid_override(const s32 *cpu_to_cid, u32 cpu_count,
 			      const struct bpf_prog_aux *aux);
 s32 lupos_scx_bpf_cid_to_cpu(s32 cid, const struct bpf_prog_aux *aux);
 s32 lupos_scx_bpf_cpu_to_cid(s32 cpu, const struct bpf_prog_aux *aux);
-void lupos_scx_bpf_cid_topo(s32 cid, struct scx_cid_topo *out,
+void lupos_scx_bpf_cid_topo(s32 cid, struct scx_cid_topo *out, size_t out_sz,
 			  const struct bpf_prog_aux *aux);
 #endif /* LUPOS_SCHED_EXT_CID_BINDINGS_H */

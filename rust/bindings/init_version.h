@@ -12,13 +12,13 @@
 #include <generated/utsrelease.h>
 /*
  * libclang describes the MS anonymous tagged member in ns_common, but
- * bindgen 0.71 drops it. Give the very same union arm a second, named view;
- * retain the original anonymous arm and all promoted canonical fields.
+ * bindgen 0.71 drops it. Put it in a union with a second, named view of the
+ * same storage; the promoted canonical fields stay available.
  * The completed tag is included first so its definition is not rewritten.
  * Native tests compare the entire object and every relocation with C.
  */
 #include <linux/ns/nstree_types.h>
-#define ns_tree ns_tree; struct ns_tree rust_ns_tree
+#define ns_tree { union { struct ns_tree; struct ns_tree rust_ns_tree; }; }
 #include <linux/ns/ns_common_types.h>
 #undef ns_tree
 #include <linux/init.h>

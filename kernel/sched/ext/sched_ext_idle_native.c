@@ -239,7 +239,19 @@ void lupos_scx_idle_error_per_node_mask(struct scx_sched *sch) { scx_error(sch, 
 void lupos_scx_idle_error_invalid_node(struct scx_sched *sch, int node) { scx_error(sch, "invalid node %d", node); }
 void lupos_scx_idle_error_unavailable_node(struct scx_sched *sch, int node) { scx_error(sch, "unavailable node %d", node); }
 void lupos_scx_idle_error_cross_task(struct scx_sched *sch, struct task_struct *p) { scx_error(sch, "select_cpu kfunc called cross-task on %s[%d]", p->comm, p->pid); }
-void lupos_scx_idle_error_compat(struct task_struct *p) { scx_error(scx_task_sched(p), "__scx_bpf_select_cpu_and() must be used"); }
+void lupos_scx_idle_error_compat(struct task_struct *p)
+{
+	/*
+	 * @p's locks aren't necessarily held here, so read its scheduler under
+	 * RCU. @p may be a task past sched_ext_dead() or an idle task, in which
+	 * case there is nothing obviously wrong to report.
+	 */
+	struct scx_sched *tsch = scx_task_sched_rcu(p);
+
+	if (tsch)
+		scx_error(tsch, "__scx_bpf_select_cpu_and() must be used");
+}
+int lupos_scx_idle_task_cpu(struct task_struct *p) { return task_cpu(p); }
 #define LUPOS_IDLE_UNLIKELY(name) bool name(bool value) { return unlikely(value); }
 LUPOS_IDLE_UNLIKELY(lupos_scx_idle_unlikely_cpu_node)
 LUPOS_IDLE_UNLIKELY(lupos_scx_idle_unlikely_select_dfl)

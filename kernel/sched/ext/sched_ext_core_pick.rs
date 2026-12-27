@@ -20,16 +20,16 @@ unsafe fn dispatch_one(rq: *mut rq, prev: *mut task_struct) -> scx_dsp_verdict {
     // SAFETY: Every post-dispatch decision reloads task/queue state. The in-
     // dispatch flag encloses caps sync, cpu_acquire and all dispatch decisions.
     unsafe {
-        let sch = lupos_scx_core_pick_root_protected_live();
+        let root_sch = lupos_scx_core_pick_root_protected_live();
         let cpu = lupos_scx_core_pick_cpu_of(rq);
         lupos_scx_core_pick_assert_dispatch_rq(rq);
         (*rq).scx.flags |= SCX_RQ_IN_DISPATCH as u32;
         lupos_scx_core_pick_process_sync_ecaps(rq, prev);
-        if lupos_scx_core_task_ops_flags(sch) & SCX_OPS_HAS_CPU_PREEMPT as u64 != 0
+        if lupos_scx_core_task_ops_flags(root_sch) & SCX_OPS_HAS_CPU_PREEMPT as u64 != 0
             && lupos_scx_core_pick_unlikely_cpu_released(rq)
         {
-            if lupos_scx_core_pick_has_cpu_acquire(sch) {
-                lupos_scx_core_pick_call_cpu_acquire(sch, rq, cpu);
+            if lupos_scx_core_pick_has_cpu_acquire(root_sch) {
+                lupos_scx_core_pick_call_cpu_acquire(root_sch, rq, cpu);
             }
             (*rq).scx.cpu_released = false;
         }
@@ -41,7 +41,7 @@ unsafe fn dispatch_one(rq: *mut rq, prev: *mut task_struct) -> scx_dsp_verdict {
                 update_curr_scx(rq);
                 if scx_shared_flags_read(ptr::addr_of!((*prev).scx)) & SCX_TASK_QUEUED as u32 != 0
                     && scx_shared_slice_read(ptr::addr_of!((*prev).scx)) != 0
-                    && !lupos_scx_core_bypassing(sch, cpu)
+                    && !lupos_scx_core_bypassing(lupos_scx_core_task_sched(prev), cpu)
                 {
                     break 'has_tasks SCX_DSP_PREV;
                 }
@@ -49,17 +49,23 @@ unsafe fn dispatch_one(rq: *mut rq, prev: *mut task_struct) -> scx_dsp_verdict {
             if (*rq).scx.local_dsq.nr != 0 {
                 break 'has_tasks SCX_DSP_LOCAL;
             }
-            let verdict = scx_dispatch_sched(sch, rq, prev, false);
+            let verdict = scx_dispatch_sched(root_sch, rq, prev, false);
             if verdict != SCX_DSP_NONE {
                 break 'has_tasks verdict;
             }
-            if scx_shared_flags_read(ptr::addr_of!((*prev).scx)) & SCX_TASK_QUEUED as u32 != 0
-                && (lupos_scx_core_task_ops_flags(sch) & SCX_OPS_ENQ_LAST as u64 == 0
-                    || lupos_scx_core_bypassing(sch, cpu))
-                && lupos_scx_core_pick_can_stay(rq, prev)
-            {
-                lupos_scx_core_pick_event_keep_last(sch);
-                break 'has_tasks SCX_DSP_PREV;
+            // Keep running prev unless its own scheduler set SCX_OPS_ENQ_LAST
+            // and takes the enqueue instead, see put_prev_task_scx(). Read the
+            // scheduler here as the dispatch above may have dropped the rq lock
+            // while prev changed class or scheduler.
+            if scx_shared_flags_read(ptr::addr_of!((*prev).scx)) & SCX_TASK_QUEUED as u32 != 0 {
+                let prev_sch = lupos_scx_core_task_sched(prev);
+                if (lupos_scx_core_task_ops_flags(prev_sch) & SCX_OPS_ENQ_LAST as u64 == 0
+                    || lupos_scx_core_bypassing(prev_sch, cpu))
+                    && lupos_scx_core_pick_can_stay(rq, prev)
+                {
+                    lupos_scx_core_pick_event_keep_last(prev_sch);
+                    break 'has_tasks SCX_DSP_PREV;
+                }
             }
             (*rq).scx.flags &= !(SCX_RQ_IN_DISPATCH as u32);
             return SCX_DSP_NONE;
@@ -222,6 +228,13 @@ pub unsafe extern "C" fn put_prev_task_scx(
             {
                 lupos_scx_core_pick_warn_enq_last(rq, sch);
                 scx_do_enqueue_task(rq, p, SCX_ENQ_LAST as u64, -1);
+                // A task put on the local DSQ runs, as anywhere else. Here the
+                // insert can't reschedule on its own: the pick has settled on
+                // next and p is still curr, so resched_curr() would flag p and
+                // __schedule() clears that right after the pick. Flag next.
+                if (*p).scx.dsq == ptr::addr_of_mut!((*rq).scx.local_dsq) {
+                    lupos_scx_core_pick_set_need_resched(next);
+                }
             } else {
                 scx_do_enqueue_task(rq, p, 0, -1);
             }

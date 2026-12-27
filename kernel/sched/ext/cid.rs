@@ -623,26 +623,30 @@ pub unsafe extern "C" fn scx_bpf_cpu_to_cid(cpu: c_int, aux: *const bpf_prog_aux
 /// Copy topology through the native BTF adapter.
 ///
 /// # Safety
-/// out is writable native scx_cid_topo storage and aux is the implicit BPF arg.
+/// out is writable for out_sz bytes and aux is the implicit BPF arg. The
+/// program's struct may be older or newer than the kernel's: the smaller of both
+/// sizes is copied and the rest reads as -1, as do all error cases.
 #[export_name = "lupos_scx_bpf_cid_topo"]
 pub unsafe extern "C" fn scx_bpf_cid_topo(
     cid: c_int,
     out: *mut scx_cid_topo,
+    out_sz: usize,
     aux: *const bpf_prog_aux,
 ) {
-    // SAFETY: out receives initialized fields on every path, and the RCU
+    // SAFETY: out receives initialized bytes on every path, and the RCU
     // guard covers the source copy. No Rust reference aliases shared storage.
     unsafe {
+        let len = out_sz.min(size_of::<scx_cid_topo>());
+        ptr::write_bytes(out.cast::<u8>(), 0xff, out_sz);
         let _rcu = RcuGuard::lock();
         let sch = lupos_scx_cid_prog_sched(aux);
         let topo = lupos_scx_cid_topo_dereference();
         if lupos_scx_cid_unlikely_topo_no_sched(sch.is_null()) || !cid_valid(sch, cid)
             || lupos_scx_cid_unlikely_topo_no_table(topo.is_null())
         {
-            out.write(SCX_CID_TOPO_NEG);
             return;
         }
-        ptr::copy(topo.add(cid as usize), out, 1);
+        ptr::copy(topo.add(cid as usize).cast::<u8>(), out.cast::<u8>(), len);
     }
 }
 

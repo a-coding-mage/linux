@@ -74,6 +74,15 @@ void lupos_scx_core_pt_exit_hotplug(struct scx_sched *sch, s32 cpu, bool online)
 		 online ? "online" : "offline");
 }
 void lupos_scx_core_pt_rescue_flush(struct rq *rq) { scx_rescue_flush(rq); }
+bool lupos_scx_core_pt_cpu_active(s32 cpu) { return cpu_active(cpu); }
+void lupos_scx_core_pt_offline_cycle_task(struct task_struct *p)
+{
+	guard(sched_change)(p, DEQUEUE_SAVE | DEQUEUE_MOVE | DEQUEUE_NOCLOCK);
+}
+void lupos_scx_core_pt_assign_online_cid(struct scx_cmask *mask, s32 cid, bool online)
+{
+	__assign_bit(cid, (unsigned long *)mask->bits, online);
+}
 
 bool lupos_scx_core_pt_check_timeouts_locked(struct rq *rq)
 {

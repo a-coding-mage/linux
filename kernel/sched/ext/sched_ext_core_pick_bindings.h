@@ -99,8 +99,9 @@ bool lupos_scx_core_pick_inline_task_on_sched(struct scx_sched *sch,
 bool lupos_scx_core_pick_inline_bypass_enabled(struct scx_sched *sch);
 #ifdef CONFIG_EXT_SUB_SCHED
 struct scx_sched_pcpu *lupos_scx_core_pick_inline_pcpu(struct scx_sched *sch, s32 cpu);
-void lupos_scx_core_pick_inline_event_sub_bypass(struct scx_sched *sch);
 #endif
+void lupos_scx_core_pick_inline_event_sub_bypass(struct scx_sched *sch);
+void lupos_scx_core_pick_set_need_resched(struct task_struct *p);
 bool lupos_scx_core_pick_inline_unlikely_no_dispatch(struct scx_sched *sch);
 void lupos_scx_core_pick_inline_call_dispatch(struct scx_sched *sch, struct rq *rq,
         s32 cpu, struct task_struct *prev, bool prev_on_sch);

@@ -186,8 +186,7 @@ pub unsafe extern "C" fn __scx_bpf_dsq_insert_vtime(
 ///
 /// # Safety
 /// Native guard(rcu) spans root lookup and this entire body; p's original
-/// kfunc lifetime/context is preserved, including the source's protected
-/// scx_task_sched(p) diagnostic when CONFIG_EXT_SUB_SCHED is enabled.
+/// kfunc lifetime/context is preserved.
 #[export_name = "lupos_scx_core_kd_insert_vtime_compat_body"]
 pub unsafe extern "C" fn scx_bpf_dsq_insert_vtime(
     p: *mut task_struct, dsq_id: u64, slice: u64, vtime: u64, enq_flags: u64,
@@ -238,10 +237,6 @@ unsafe fn scx_dsq_move(
         if lupos_scx_core_kd_unlikely_move_aborting(sch) {
             return false;
         }
-        if lupos_scx_core_kd_unlikely_move_not_owned(sch, p) {
-            lupos_scx_core_kd_error_move_not_owned(sch, p);
-            return false;
-        }
         let src_rq = lupos_scx_core_kd_task_rq(p);
         let flags = lupos_scx_core_kd_irq_save();
         let locked_rq = lupos_scx_core_locked_rq();
@@ -256,6 +251,12 @@ unsafe fn scx_dsq_move(
         lupos_scx_core_kd_dsq_lock(src_dsq);
         let dispatched;
         if nldsq_cursor_lost_task(ptr::addr_of_mut!((*kit).cursor), src_rq, src_dsq, p) {
+            lupos_scx_core_kd_dsq_unlock(src_dsq);
+            dispatched = false;
+        } else if lupos_scx_core_kd_unlikely_move_not_owned(sch, p) {
+            // p has been on src_dsq and can't move anymore. If p is not on sch,
+            // the caller didn't have authority over p at the time of the call.
+            lupos_scx_core_kd_error_move_not_owned(sch, p);
             lupos_scx_core_kd_dsq_unlock(src_dsq);
             dispatched = false;
         } else {
