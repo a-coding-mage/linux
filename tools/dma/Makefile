@@ -11,6 +11,9 @@ ifeq ($(strip $(srctree)),)
 srctree := $(abspath $(CURDIR)/../..)
 endif
 ifndef building_out_of_srctree
+update_srctree := 1
+endif
+ifeq ($(update_srctree),1)
 srctree := $(patsubst %/,%,$(dir $(CURDIR)))
 srctree := $(patsubst %/,%,$(dir $(srctree)))
 endif
