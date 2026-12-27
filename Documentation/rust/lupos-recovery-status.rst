@@ -300,6 +300,16 @@ two do not change the behaviour. In QEMU a test module with its own interrupt ch
 of the interrupt of the serial port and the timers for 64-bit and 32-bit system calls pass
 on the C, the Rust and the debug kernel. Not built for arm64.
 
+The base is Linux 7.3. ``kernel/irq/autoprobe.c``, ``kernel/irq/spurious.c``,
+``kernel/irq/devres.c``, ``uid16`` and ``exec_state`` are replaced and on by default
+(``RUST_IRQ_AUTOPROBE``, ``RUST_IRQ_SPURIOUS``, ``RUST_IRQ_DEVRES``, ``RUST_UID16``,
+``RUST_EXEC_STATE``). Locks, messages, the poll timer and the entries of the system calls
+stay native in the ``*_helpers.c`` files. There is no comparison on the host for these. In
+QEMU a test module with its own interrupts, the 16-bit system calls of a 32-bit program and
+the dumpable mode give the same output on the C, the Rust and the debug kernel. The part of
+``devres.rs`` for generic interrupt chips is not built by any tested configuration. Not
+built for arm64.
+
 Open: the line-by-line review against C is not complete. The hotplug stress leaves out deadline tasks during CPU
 offline, because the C scheduler with lockdep moves a throttled one to an offline
 CPU (``dl_task_offline_migration()``) and hangs.

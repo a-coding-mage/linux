@@ -29,7 +29,7 @@ else
 range-provider := range.o
 endif
 
-obj-y     = fork.o $(exec-domain-provider) exec_state.o panic.o \
+obj-y     = fork.o $(exec-domain-provider) $(if $(CONFIG_RUST_EXEC_STATE),exec_state_rust.o exec_state_helpers.o,exec_state.o) panic.o \
 	    cpu.o exit.o softirq.o resource.o \
 	    sysctl.o capability.o ptrace.o user.o \
 	    signal.o sys.o umh.o workqueue.o pid.o task_work.o \
@@ -116,7 +116,7 @@ obj-$(CONFIG_SMP) += smp.o
 ifneq ($(CONFIG_SMP),y)
 obj-y += up.o
 endif
-obj-$(CONFIG_UID16) += uid16.o
+obj-$(CONFIG_UID16) += $(if $(CONFIG_RUST_UID16),uid16_rust.o uid16_helpers.o,uid16.o)
 obj-$(CONFIG_MODULE_SIG_FORMAT) += module_signature.o
 obj-$(CONFIG_KALLSYMS) += kallsyms.o
 obj-$(CONFIG_KALLSYMS_SELFTEST) += kallsyms_selftest.o

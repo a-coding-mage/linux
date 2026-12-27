@@ -194,3 +194,45 @@ config RUST_ITIMER
 	  Build kernel/time/itimer.rs, the system calls alarm(), getitimer() and
 	  setitimer(). Their entries, locks and tracepoints stay native in
 	  kernel/time/itimer_helpers.c.
+
+config RUST_IRQ_AUTOPROBE
+	bool "Rust implementation of the autodetection of interrupts"
+	depends on RUST && 64BIT && GENERIC_IRQ_PROBE
+	default y
+	help
+	  Build kernel/irq/autoprobe.rs, which finds the interrupt of a device.
+	  Locks stay native in kernel/irq/autoprobe_helpers.c.
+
+config RUST_IRQ_SPURIOUS
+	bool "Rust implementation of the handling of spurious interrupts"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/irq/spurious.rs, which disables interrupts that nobody
+	  handles. The parameters, the timer and messages stay native in
+	  kernel/irq/spurious_helpers.c.
+
+config RUST_IRQ_DEVRES
+	bool "Rust implementation of the interrupts of managed devices"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/irq/devres.rs, which frees interrupts together with their
+	  device. The message of a failure stays native in
+	  kernel/irq/devres_helpers.c.
+
+config RUST_UID16
+	bool "Rust implementation of the system calls with 16-bit IDs"
+	depends on RUST && 64BIT && UID16
+	default y
+	help
+	  Build kernel/uid16.rs, the old system calls of 32-bit programs. Their
+	  entries stay native in kernel/uid16_helpers.c.
+
+config RUST_EXEC_STATE
+	bool "Rust implementation of the state that execve() replaces"
+	depends on RUST && 64BIT
+	default y
+	help
+	  Build kernel/exec_state.rs, which has the dumpable mode of a task.
+	  Checks of locks stay native in kernel/exec_state_helpers.c.

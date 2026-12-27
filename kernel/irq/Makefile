@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0
 
-obj-y := irqdesc.o handle.o manage.o spurious.o $(if $(CONFIG_RUST_IRQ_RESEND),resend_rust.o resend_helpers.o,resend.o) chip.o dummychip.o devres.o kexec.o
+obj-y := irqdesc.o handle.o manage.o $(if $(CONFIG_RUST_IRQ_SPURIOUS),spurious_rust.o spurious_helpers.o,spurious.o) $(if $(CONFIG_RUST_IRQ_RESEND),resend_rust.o resend_helpers.o,resend.o) chip.o dummychip.o $(if $(CONFIG_RUST_IRQ_DEVRES),devres_rust.o devres_helpers.o,devres.o) kexec.o
 obj-$(CONFIG_GENERIC_IRQ_CHIP) += generic-chip.o
-obj-$(CONFIG_GENERIC_IRQ_PROBE) += autoprobe.o
+obj-$(CONFIG_GENERIC_IRQ_PROBE) += $(if $(CONFIG_RUST_IRQ_AUTOPROBE),autoprobe_rust.o autoprobe_helpers.o,autoprobe.o)
 obj-$(CONFIG_IRQ_DOMAIN) += irqdomain.o
 obj-$(CONFIG_IRQ_SIM) += irq_sim.o
 obj-$(CONFIG_PROC_FS) += proc.o

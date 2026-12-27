@@ -1,176 +1,349 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Wrapper functions for 16bit uid back compatibility. All nicely tied
- * together in the faint hope we can take the out in five years time.
- *
- * Declarations supplied by the Linux kernel headers are intentionally left as
- * external Rust symbols.
+ *	Wrapper functions for 16bit uid back compatibility. All nicely tied
+ *	together in the faint hope we can take the out in five years time.
  */
+use core::ffi::{c_int, c_long};
 
-extern "C" {
-    fn ksys_chown(filename: *const kernel::ffi::c_char, user: uid_t, group: gid_t) -> long;
-    fn ksys_lchown(filename: *const kernel::ffi::c_char, user: uid_t, group: gid_t) -> long;
-    fn ksys_fchown(fd: kernel::ffi::c_uint, user: uid_t, group: gid_t) -> long;
-    fn __sys_setregid(rgid: gid_t, egid: gid_t) -> long;
-    fn __sys_setgid(gid: gid_t) -> long;
-    fn __sys_setreuid(ruid: uid_t, euid: uid_t) -> long;
-    fn __sys_setuid(uid: uid_t) -> long;
-    fn __sys_setresuid(ruid: uid_t, euid: uid_t, suid: uid_t) -> long;
-    fn __sys_setresgid(rgid: gid_t, egid: gid_t, sgid: gid_t) -> long;
-    fn __sys_setfsuid(uid: uid_t) -> long;
-    fn __sys_setfsgid(gid: gid_t) -> long;
-    fn current_cred() -> *const cred;
-    fn current_user_ns() -> *mut user_namespace;
-    fn current_uid() -> kuid_t;
-    fn current_euid() -> kuid_t;
-    fn current_gid() -> kgid_t;
-    fn current_egid() -> kgid_t;
-    fn from_kuid_munged(ns: *mut user_namespace, uid: kuid_t) -> uid_t;
-    fn from_kgid_munged(ns: *mut user_namespace, gid: kgid_t) -> gid_t;
-    fn high2lowuid(uid: uid_t) -> old_uid_t;
-    fn high2lowgid(gid: gid_t) -> old_gid_t;
-    fn low2highuid(uid: old_uid_t) -> uid_t;
-    fn low2highgid(gid: old_gid_t) -> gid_t;
-    fn put_user<T>(value: T, ptr: *mut T) -> int;
-    fn get_user<T>(value: *mut T, ptr: *const T) -> int;
-    fn current_user_ns() -> *mut user_namespace;
-    fn make_kgid(ns: *mut user_namespace, gid: gid_t) -> kgid_t;
-    fn gid_valid(gid: kgid_t) -> bool;
-    fn may_setgroups() -> bool;
-    fn groups_alloc(size: int) -> *mut group_info;
-    fn put_group_info(info: *mut group_info);
-    fn groups_sort(info: *mut group_info);
-    fn set_current_groups(info: *mut group_info) -> int;
-}
+use crate::layout::{cred, group_info, kgid_t, kuid_t, user_namespace};
 
-#[repr(C)]
-pub struct cred {
-    pub user_ns: *mut user_namespace,
-    pub uid: kuid_t,
-    pub euid: kuid_t,
-    pub suid: kuid_t,
-    pub gid: kgid_t,
-    pub egid: kgid_t,
-    pub sgid: kgid_t,
-    pub group_info: *mut group_info,
-}
-
-#[repr(C)]
-pub struct group_info {
-    pub ngroups: int,
-    pub gid: *mut kgid_t,
-}
-
-pub enum user_namespace {}
-pub type old_uid_t = u16;
-pub type old_gid_t = u16;
-pub type uid_t = u32;
-pub type gid_t = u32;
-pub type kuid_t = u32;
-pub type kgid_t = u32;
-pub type int = i32;
-pub type long = isize;
-
-const EFAULT: int = 14;
-const EINVAL: int = 22;
-const EPERM: int = 1;
-const ENOMEM: int = 12;
+const EPERM: c_long = 1;
+const ENOMEM: c_long = 12;
+const EFAULT: c_long = 14;
+const EINVAL: c_long = 22;
 const NGROUPS_MAX: u32 = 65536;
 
-pub unsafe fn chown16(filename: *const kernel::ffi::c_char, user: old_uid_t, group: old_gid_t) -> long {
-    ksys_chown(filename, low2highuid(user), low2highgid(group))
+/// A 16-bit ID, `old_uid_t` or `old_gid_t`.
+type OldId = u16;
+
+#[allow(improper_ctypes)]
+extern "C" {
+    static overflowuid: c_int;
+    static overflowgid: c_int;
+
+    fn __sys_setuid(uid: u32) -> c_long;
+    fn __sys_setgid(gid: u32) -> c_long;
+    fn __sys_setreuid(ruid: u32, euid: u32) -> c_long;
+    fn __sys_setregid(rgid: u32, egid: u32) -> c_long;
+    fn __sys_setresuid(ruid: u32, euid: u32, suid: u32) -> c_long;
+    fn __sys_setresgid(rgid: u32, egid: u32, sgid: u32) -> c_long;
+    fn __sys_setfsuid(uid: u32) -> c_long;
+    fn __sys_setfsgid(gid: u32) -> c_long;
+    fn ksys_fchown(fd: u32, user: u32, group: u32) -> c_int;
+
+    fn from_kuid_munged(ns: *mut user_namespace, uid: kuid_t) -> u32;
+    fn from_kgid_munged(ns: *mut user_namespace, gid: kgid_t) -> u32;
+    fn make_kgid(ns: *mut user_namespace, gid: u32) -> kgid_t;
+    fn may_setgroups() -> bool;
+    fn groups_alloc(count: c_int) -> *mut group_info;
+    fn groups_sort(info: *mut group_info);
+    fn set_current_groups(info: *mut group_info) -> c_int;
+
+    // Inline functions of C, in uid16_helpers.c.
+    fn lupos_uid16_chown(name: *const u8, user: u32, group: u32, follow: bool) -> c_long;
+    fn lupos_uid16_cred() -> *const cred;
+    fn lupos_uid16_put(id: OldId, to: *mut OldId) -> c_int;
+    fn lupos_uid16_get(id: *mut OldId, from: *const OldId) -> c_int;
+    fn lupos_uid16_put_groups(info: *mut group_info);
 }
 
-pub unsafe fn lchown16(filename: *const kernel::ffi::c_char, user: old_uid_t, group: old_gid_t) -> long {
-    ksys_lchown(filename, low2highuid(user), low2highgid(group))
+/// `low2highuid()` and `low2highgid()`: -1 is different in 16 bits than it is in 32 bits.
+fn widen(id: OldId) -> u32 {
+    if id == OldId::MAX {
+        u32::MAX
+    } else {
+        u32::from(id)
+    }
 }
 
-pub unsafe fn fchown16(fd: kernel::ffi::c_uint, user: old_uid_t, group: old_gid_t) -> long {
-    ksys_fchown(fd, low2highuid(user), low2highgid(group))
+fn narrow(id: u32, overflow: *const c_int) -> OldId {
+    match OldId::try_from(id) {
+        Ok(id) => id,
+        // SAFETY: One of the two sysctls, which can change at any time.
+        Err(_) => unsafe { overflow.read_volatile() as OldId },
+    }
 }
 
-pub unsafe fn setregid16(rgid: old_gid_t, egid: old_gid_t) -> long { __sys_setregid(low2highgid(rgid), low2highgid(egid)) }
-pub unsafe fn setgid16(gid: old_gid_t) -> long { __sys_setgid(low2highgid(gid)) }
-pub unsafe fn setreuid16(ruid: old_uid_t, euid: old_uid_t) -> long { __sys_setreuid(low2highuid(ruid), low2highuid(euid)) }
-pub unsafe fn setuid16(uid: old_uid_t) -> long { __sys_setuid(low2highuid(uid)) }
-pub unsafe fn setresuid16(ruid: old_uid_t, euid: old_uid_t, suid: old_uid_t) -> long { __sys_setresuid(low2highuid(ruid), low2highuid(euid), low2highuid(suid)) }
-
-pub unsafe fn getresuid16(ruidp: *mut old_uid_t, euidp: *mut old_uid_t, suidp: *mut old_uid_t) -> long {
-    let cred = &*current_cred();
-    let ruid = high2lowuid(from_kuid_munged(cred.user_ns, cred.uid));
-    let euid = high2lowuid(from_kuid_munged(cred.user_ns, cred.euid));
-    let suid = high2lowuid(from_kuid_munged(cred.user_ns, cred.suid));
-    let mut retval = put_user(ruid, ruidp);
-    if retval == 0 { retval = put_user(euid, euidp); }
-    if retval == 0 { retval = put_user(suid, suidp); }
-    retval as long
+/// `high2lowuid(from_kuid_munged())`.
+///
+/// # Safety
+/// `ns` is valid.
+unsafe fn low_uid(ns: *mut user_namespace, uid: kuid_t) -> OldId {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { narrow(from_kuid_munged(ns, uid), &raw const overflowuid) }
 }
 
-pub unsafe fn setresgid16(rgid: old_gid_t, egid: old_gid_t, sgid: old_gid_t) -> long { __sys_setresgid(low2highgid(rgid), low2highgid(egid), low2highgid(sgid)) }
-
-pub unsafe fn getresgid16(rgidp: *mut old_gid_t, egidp: *mut old_gid_t, sgidp: *mut old_gid_t) -> long {
-    let cred = &*current_cred();
-    let rgid = high2lowgid(from_kgid_munged(cred.user_ns, cred.gid));
-    let egid = high2lowgid(from_kgid_munged(cred.user_ns, cred.egid));
-    let sgid = high2lowgid(from_kgid_munged(cred.user_ns, cred.sgid));
-    let mut retval = put_user(rgid, rgidp);
-    if retval == 0 { retval = put_user(egid, egidp); }
-    if retval == 0 { retval = put_user(sgid, sgidp); }
-    retval as long
+/// `high2lowgid(from_kgid_munged())`.
+///
+/// # Safety
+/// `ns` is valid.
+unsafe fn low_gid(ns: *mut user_namespace, gid: kgid_t) -> OldId {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { narrow(from_kgid_munged(ns, gid), &raw const overflowgid) }
 }
 
-pub unsafe fn setfsuid16(uid: old_uid_t) -> long { __sys_setfsuid(low2highuid(uid)) }
-pub unsafe fn setfsgid16(gid: old_gid_t) -> long { __sys_setfsgid(low2highgid(gid)) }
-
-unsafe fn groups16_to_user(grouplist: *mut old_gid_t, group_info: *mut group_info) -> int {
-    let user_ns = current_user_ns();
-    for i in 0..(*group_info).ngroups {
-        let kgid = *(*group_info).gid.add(i as usize);
-        let group = high2lowgid(from_kgid_munged(user_ns, kgid));
-        if put_user(group, grouplist.add(i as usize)) != 0 { return -EFAULT; }
+/// Write three IDs to user space, up to the first error.
+///
+/// # Safety
+/// Called from a system call.
+unsafe fn put_three(ids: [OldId; 3], to: [*mut OldId; 3]) -> c_long {
+    for (id, to) in ids.into_iter().zip(to) {
+        // SAFETY: Guaranteed by the caller; the leaf checks the address.
+        let err = unsafe { lupos_uid16_put(id, to) };
+        if err != 0 {
+            return c_long::from(err);
+        }
     }
     0
 }
 
-unsafe fn groups16_from_user(group_info: *mut group_info, grouplist: *const old_gid_t) -> int {
-    let user_ns = current_user_ns();
-    for i in 0..(*group_info).ngroups {
-        let mut group: old_gid_t = 0;
-        if get_user(&mut group, grouplist.add(i as usize)) != 0 { return -EFAULT; }
-        let kgid = make_kgid(user_ns, low2highgid(group));
-        if !gid_valid(kgid) { return -EINVAL; }
-        *(*group_info).gid.add(i as usize) = kgid;
+/// chown16() and lchown16().
+///
+/// # Safety
+/// Called from the system calls. `name` is checked when it is used.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_chown16(
+    name: *const u8,
+    user: OldId,
+    group: OldId,
+    follow: bool,
+) -> c_long {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { lupos_uid16_chown(name, widen(user), widen(group), follow) }
+}
+
+/// fchown16().
+#[no_mangle]
+pub extern "C" fn lupos_fchown16(fd: u32, user: OldId, group: OldId) -> c_long {
+    // SAFETY: Takes any descriptor.
+    unsafe { c_long::from(ksys_fchown(fd, widen(user), widen(group))) }
+}
+
+/// setregid16().
+#[no_mangle]
+pub extern "C" fn lupos_setregid16(rgid: OldId, egid: OldId) -> c_long {
+    // SAFETY: Takes any IDs.
+    unsafe { __sys_setregid(widen(rgid), widen(egid)) }
+}
+
+/// setgid16().
+#[no_mangle]
+pub extern "C" fn lupos_setgid16(gid: OldId) -> c_long {
+    // SAFETY: Takes any ID.
+    unsafe { __sys_setgid(widen(gid)) }
+}
+
+/// setreuid16().
+#[no_mangle]
+pub extern "C" fn lupos_setreuid16(ruid: OldId, euid: OldId) -> c_long {
+    // SAFETY: Takes any IDs.
+    unsafe { __sys_setreuid(widen(ruid), widen(euid)) }
+}
+
+/// setuid16().
+#[no_mangle]
+pub extern "C" fn lupos_setuid16(uid: OldId) -> c_long {
+    // SAFETY: Takes any ID.
+    unsafe { __sys_setuid(widen(uid)) }
+}
+
+/// setresuid16().
+#[no_mangle]
+pub extern "C" fn lupos_setresuid16(ruid: OldId, euid: OldId, suid: OldId) -> c_long {
+    // SAFETY: Takes any IDs.
+    unsafe { __sys_setresuid(widen(ruid), widen(euid), widen(suid)) }
+}
+
+/// getresuid16().
+///
+/// # Safety
+/// Called from the system call. The addresses are checked when they are used.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_getresuid16(
+    ruidp: *mut OldId,
+    euidp: *mut OldId,
+    suidp: *mut OldId,
+) -> c_long {
+    // SAFETY: The credentials of the current task stay valid.
+    unsafe {
+        let cred = lupos_uid16_cred();
+        let ns = (*cred).user_ns;
+        put_three(
+            [
+                low_uid(ns, (*cred).uid),
+                low_uid(ns, (*cred).euid),
+                low_uid(ns, (*cred).suid),
+            ],
+            [ruidp, euidp, suidp],
+        )
+    }
+}
+
+/// setresgid16().
+#[no_mangle]
+pub extern "C" fn lupos_setresgid16(rgid: OldId, egid: OldId, sgid: OldId) -> c_long {
+    // SAFETY: Takes any IDs.
+    unsafe { __sys_setresgid(widen(rgid), widen(egid), widen(sgid)) }
+}
+
+/// getresgid16().
+///
+/// # Safety
+/// Called from the system call. The addresses are checked when they are used.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_getresgid16(
+    rgidp: *mut OldId,
+    egidp: *mut OldId,
+    sgidp: *mut OldId,
+) -> c_long {
+    // SAFETY: The credentials of the current task stay valid.
+    unsafe {
+        let cred = lupos_uid16_cred();
+        let ns = (*cred).user_ns;
+        put_three(
+            [
+                low_gid(ns, (*cred).gid),
+                low_gid(ns, (*cred).egid),
+                low_gid(ns, (*cred).sgid),
+            ],
+            [rgidp, egidp, sgidp],
+        )
+    }
+}
+
+/// setfsuid16().
+#[no_mangle]
+pub extern "C" fn lupos_setfsuid16(uid: OldId) -> c_long {
+    // SAFETY: Takes any ID.
+    unsafe { __sys_setfsuid(widen(uid)) }
+}
+
+/// setfsgid16().
+#[no_mangle]
+pub extern "C" fn lupos_setfsgid16(gid: OldId) -> c_long {
+    // SAFETY: Takes any ID.
+    unsafe { __sys_setfsgid(widen(gid)) }
+}
+
+/// getgroups16().
+///
+/// # Safety
+/// Called from the system call. `list` is checked when it is used.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_getgroups16(size: c_int, list: *mut OldId) -> c_long {
+    if size < 0 {
+        return -EINVAL;
+    }
+
+    // SAFETY: The credentials of the current task and their groups stay valid.
+    unsafe {
+        let cred = lupos_uid16_cred();
+        let info = (*cred).group_info;
+        let count = (*info).ngroups;
+        if size != 0 {
+            if count > size {
+                return -EINVAL;
+            }
+            let gids: *const kgid_t = (&raw const (*info).gid).cast();
+            for i in 0..count as usize {
+                let group = low_gid((*cred).user_ns, *gids.add(i));
+                if lupos_uid16_put(group, list.wrapping_add(i)) != 0 {
+                    return -EFAULT;
+                }
+            }
+        }
+        c_long::from(count)
+    }
+}
+
+/// # Safety
+/// `info` has room for its groups and is not shared yet.
+unsafe fn groups_from_user(info: *mut group_info, list: *const OldId) -> c_long {
+    // SAFETY: Guaranteed by the caller; the leaf checks the addresses of user space.
+    unsafe {
+        let ns = (*lupos_uid16_cred()).user_ns;
+        let gids: *mut kgid_t = (&raw mut (*info).gid).cast();
+        for i in 0..(*info).ngroups as usize {
+            let mut group = 0;
+            if lupos_uid16_get(&mut group, list.wrapping_add(i)) != 0 {
+                return -EFAULT;
+            }
+
+            let kgid = make_kgid(ns, widen(group));
+            if kgid.val == u32::MAX {
+                return -EINVAL;
+            }
+            gids.add(i).write(kgid);
+        }
     }
     0
 }
 
-pub unsafe fn getgroups16(gidsetsize: int, grouplist: *mut old_gid_t) -> int {
-    let cred = &*current_cred();
-    if gidsetsize < 0 { return -EINVAL; }
-    let mut i = (*cred.group_info).ngroups;
-    if gidsetsize != 0 {
-        if i > gidsetsize { i = -EINVAL; }
-        else if groups16_to_user(grouplist, cred.group_info) != 0 { i = -EFAULT; }
+/// setgroups16().
+///
+/// # Safety
+/// Called from the system call. `list` is checked when it is used.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_setgroups16(size: c_int, list: *const OldId) -> c_long {
+    // SAFETY: The groups are ours until they are installed, which takes another reference.
+    unsafe {
+        if !may_setgroups() {
+            return -EPERM;
+        }
+        if size as u32 > NGROUPS_MAX {
+            return -EINVAL;
+        }
+
+        let info = groups_alloc(size);
+        if info.is_null() {
+            return -ENOMEM;
+        }
+        let mut ret = groups_from_user(info, list);
+        if ret == 0 {
+            groups_sort(info);
+            ret = c_long::from(set_current_groups(info));
+        }
+        lupos_uid16_put_groups(info);
+        ret
     }
-    i
 }
 
-pub unsafe fn setgroups16(gidsetsize: int, grouplist: *const old_gid_t) -> int {
-    if !may_setgroups() { return -EPERM; }
-    if gidsetsize as u32 > NGROUPS_MAX { return -EINVAL; }
-    let group_info = groups_alloc(gidsetsize);
-    if group_info.is_null() { return -ENOMEM; }
-    let retval = groups16_from_user(group_info, grouplist);
-    if retval != 0 { put_group_info(group_info); return retval; }
-    groups_sort(group_info);
-    let retval = set_current_groups(group_info);
-    put_group_info(group_info);
-    retval
+/// getuid16().
+#[no_mangle]
+pub extern "C" fn lupos_getuid16() -> c_long {
+    // SAFETY: The credentials of the current task stay valid.
+    unsafe {
+        let cred = lupos_uid16_cred();
+        c_long::from(low_uid((*cred).user_ns, (*cred).uid))
+    }
 }
 
-pub unsafe fn getuid16() -> old_uid_t { high2lowuid(from_kuid_munged(current_user_ns(), current_uid())) }
-pub unsafe fn geteuid16() -> old_uid_t { high2lowuid(from_kuid_munged(current_user_ns(), current_euid())) }
-pub unsafe fn getgid16() -> old_gid_t { high2lowgid(from_kgid_munged(current_user_ns(), current_gid())) }
-pub unsafe fn getegid16() -> old_gid_t { high2lowgid(from_kgid_munged(current_user_ns(), current_egid())) }
+/// geteuid16().
+#[no_mangle]
+pub extern "C" fn lupos_geteuid16() -> c_long {
+    // SAFETY: The credentials of the current task stay valid.
+    unsafe {
+        let cred = lupos_uid16_cred();
+        c_long::from(low_uid((*cred).user_ns, (*cred).euid))
+    }
+}
 
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
+/// getgid16().
+#[no_mangle]
+pub extern "C" fn lupos_getgid16() -> c_long {
+    // SAFETY: The credentials of the current task stay valid.
+    unsafe {
+        let cred = lupos_uid16_cred();
+        c_long::from(low_gid((*cred).user_ns, (*cred).gid))
+    }
+}
+
+/// getegid16().
+#[no_mangle]
+pub extern "C" fn lupos_getegid16() -> c_long {
+    // SAFETY: The credentials of the current task stay valid.
+    unsafe {
+        let cred = lupos_uid16_cred();
+        c_long::from(low_gid((*cred).user_ns, (*cred).egid))
+    }
+}

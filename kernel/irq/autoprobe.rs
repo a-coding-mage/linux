@@ -4,156 +4,233 @@
  *
  * This file contains the interrupt probing code and driver APIs.
  */
+use core::ffi::{c_int, c_long};
 
-// Dependencies supplied by the surrounding kernel translation.
+use crate::layout::irq_desc;
 
-/*
- * Autodetection depends on the fact that any interrupt that
- * comes in on to an unassigned handler will get stuck with
- * "IRQS_WAITING" cleared and the interrupt disabled.
- */
-static probing_active: Mutex = DEFINE_MUTEX!();
+const IRQ_NOPROBE: u32 = 1 << 10;
+const IRQ_TYPE_PROBE: u32 = 0x10;
+const IRQS_AUTODETECT: u32 = 0x1;
+const IRQS_WAITING: u32 = 0x80;
+const IRQS_PENDING: u32 = 0x200;
 
-/**
- * probe_irq_on - begin an interrupt autodetect
- *
- * Commence probing for an interrupt. The interrupts are scanned
- * and a mask of potential interrupt lines is returned.
- */
-pub unsafe fn probe_irq_on() -> c_ulong {
-    let mut desc: *mut irq_desc;
-    let mut mask: c_ulong = 0;
-    let mut i: c_int;
+#[allow(improper_ctypes)]
+extern "C" {
+    fn irq_get_nr_irqs() -> u32;
+    fn irq_to_desc(irq: u32) -> *mut irq_desc;
+    fn irq_activate_and_startup(desc: *mut irq_desc, resend: bool) -> c_int;
+    fn irq_shutdown_and_deactivate(desc: *mut irq_desc);
+    fn async_synchronize_full();
+    fn msleep(msecs: u32);
 
-    /* quiesce the kernel, or at least the asynchronous portion */
-    async_synchronize_full();
-    mutex_lock(&probing_active);
-
-    /*
-     * something may have generated an irq long ago and we want
-     * to flush such a longstanding irq before considering it as spurious.
-     */
-    for_each_irq_desc_reverse!(i, desc, {
-        guard!(raw_spinlock_irq, (*desc).lock);
-        if (*desc).action.is_null() && irq_settings_can_probe(desc) {
-            /* Some chips need to know about probing in progress. */
-            if !(*(*desc).irq_data.chip).irq_set_type.is_none() {
-                ((*(*desc).irq_data.chip).irq_set_type.unwrap())(
-                    &mut (*desc).irq_data,
-                    IRQ_TYPE_PROBE,
-                );
-            }
-            irq_activate_and_startup(desc, IRQ_NORESEND);
-        }
-    });
-
-    /* Wait for longstanding interrupts to trigger. */
-    msleep(20);
-
-    /*
-     * enable any unassigned irqs
-     * (we must startup again here because if a longstanding irq
-     * happened in the previous stage, it may have masked itself)
-     */
-    for_each_irq_desc_reverse!(i, desc, {
-        guard!(raw_spinlock_irq, (*desc).lock);
-        if (*desc).action.is_null() && irq_settings_can_probe(desc) {
-            (*desc).istate |= IRQS_AUTODETECT | IRQS_WAITING;
-            if irq_activate_and_startup(desc, IRQ_NORESEND) != 0 {
-                (*desc).istate |= IRQS_PENDING;
-            }
-        }
-    });
-
-    /* Wait for spurious interrupts to trigger. */
-    msleep(100);
-
-    /* Now filter out any obviously spurious interrupts. */
-    for_each_irq_desc!(i, desc, {
-        guard!(raw_spinlock_irq, (*desc).lock);
-        if (*desc).istate & IRQS_AUTODETECT != 0 {
-            /* It triggered already - consider it spurious. */
-            if (*desc).istate & IRQS_WAITING == 0 {
-                (*desc).istate &= !IRQS_AUTODETECT;
-                irq_shutdown_and_deactivate(desc);
-            } else if i < 32 {
-                mask |= 1 << i;
-            }
-        }
-    });
-
-    mask
+    // The mutex and the lock of a descriptor, in autoprobe_helpers.c.
+    fn lupos_irq_probe_begin();
+    fn lupos_irq_probe_end();
+    fn lupos_irq_probe_lock(desc: *mut irq_desc);
+    fn lupos_irq_probe_unlock(desc: *mut irq_desc);
 }
 
-EXPORT_SYMBOL!(probe_irq_on);
-
-/**
- * probe_irq_mask - scan a bitmap of interrupt lines
- * @val: mask of interrupts to consider
- *
- * Scan the interrupt lines and return a bitmap of active autodetect
- * interrupts. The interrupt probe logic state is then returned to its
- * previous value.
- */
-pub unsafe fn probe_irq_mask(val: c_ulong) -> c_uint {
-    let mut mask: c_uint = 0;
-    let mut desc: *mut irq_desc;
-    let mut i: c_int;
-
-    for_each_irq_desc!(i, desc, {
-        guard!(raw_spinlock_irq, (*desc).lock);
-        if (*desc).istate & IRQS_AUTODETECT != 0 {
-            if i < 16 && (*desc).istate & IRQS_WAITING == 0 {
-                mask |= 1 << i;
-            }
-            (*desc).istate &= !IRQS_AUTODETECT;
-            irq_shutdown_and_deactivate(desc);
+/// Call `f` with the number and the locked descriptor of an interrupt, if it exists.
+///
+/// # Safety
+/// Called from a task, with interrupts enabled. Descriptors must not be freed meanwhile,
+/// which C does not ensure either.
+unsafe fn with_desc(irq: c_int, f: &mut impl FnMut(c_int, *mut irq_desc)) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let desc = irq_to_desc(irq as u32);
+        if !desc.is_null() {
+            lupos_irq_probe_lock(desc);
+            f(irq, desc);
+            lupos_irq_probe_unlock(desc);
         }
-    });
-    mutex_unlock(&probing_active);
-
-    mask & val as c_uint
+    }
 }
 
-EXPORT_SYMBOL!(probe_irq_mask);
+/// `for_each_irq_desc()`, with the lock of the descriptor.
+///
+/// # Safety
+/// As for `with_desc()`.
+unsafe fn for_each_desc(mut f: impl FnMut(c_int, *mut irq_desc)) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        for irq in 0..irq_get_nr_irqs() as c_int {
+            with_desc(irq, &mut f);
+        }
+    }
+}
 
-/**
- * probe_irq_off - end an interrupt autodetect
- * @val: mask of potential interrupts (unused)
- *
- * Scans the unused interrupt lines and returns the line which appears to
- * have triggered the interrupt. If no interrupt was found then zero is
- * returned. If more than one interrupt is found then minus the first
- * candidate is returned to indicate their is doubt.
- */
-pub unsafe fn probe_irq_off(_val: c_ulong) -> c_int {
-    let mut irq_found: c_int = 0;
-    let mut nr_of_irqs: c_int = 0;
-    let mut desc: *mut irq_desc;
-    let mut i: c_int;
+/// `for_each_irq_desc_reverse()`, with the lock of the descriptor.
+///
+/// # Safety
+/// As for `with_desc()`.
+unsafe fn for_each_desc_reverse(mut f: impl FnMut(c_int, *mut irq_desc)) {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        for irq in (0..irq_get_nr_irqs() as c_int).rev() {
+            with_desc(irq, &mut f);
+        }
+    }
+}
 
-    for_each_irq_desc!(i, desc, {
-        guard!(raw_spinlock_irq, (*desc).lock);
-        if (*desc).istate & IRQS_AUTODETECT != 0 {
-            if (*desc).istate & IRQS_WAITING == 0 {
-                if nr_of_irqs == 0 {
-                    irq_found = i;
+/// Whether the interrupt has no handler and may be probed.
+///
+/// # Safety
+/// `desc` is valid and locked.
+unsafe fn can_probe(desc: *const irq_desc) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (*desc).action.is_null() && (*desc).status_use_accessors & IRQ_NOPROBE == 0 }
+}
+
+/// Begin an interrupt autodetect.
+///
+/// Commence probing for an interrupt. The interrupts are scanned
+/// and a mask of potential interrupt lines is returned.
+///
+/// Autodetection depends on the fact that any interrupt that
+/// comes in on to an unassigned handler will get stuck with
+/// "IRQS_WAITING" cleared and the interrupt disabled.
+///
+/// # Safety
+/// Called from a task that can sleep. `probe_irq_off()` or `probe_irq_mask()` must follow.
+#[no_mangle]
+pub unsafe extern "C" fn probe_irq_on() -> usize {
+    let mut mask: c_long = 0;
+
+    // SAFETY: Guaranteed by the caller; descriptors are used with their lock held.
+    unsafe {
+        // quiesce the kernel, or at least the asynchronous portion
+        async_synchronize_full();
+        lupos_irq_probe_begin();
+
+        // something may have generated an irq long ago and we want to
+        // flush such a longstanding irq before considering it as spurious.
+        for_each_desc_reverse(|_, desc| {
+            if can_probe(desc) {
+                // Some chips need to know about probing in
+                // progress:
+                let data = &raw mut (*desc).irq_data;
+                if let Some(set_type) = (*(*data).chip).irq_set_type {
+                    set_type(data, IRQ_TYPE_PROBE);
                 }
-                nr_of_irqs += 1;
+                irq_activate_and_startup(desc, false);
             }
-            (*desc).istate &= !IRQS_AUTODETECT;
-            irq_shutdown_and_deactivate(desc);
-        }
-    });
-    mutex_unlock(&probing_active);
+        });
 
-    if nr_of_irqs > 1 {
-        irq_found = -irq_found;
+        // Wait for longstanding interrupts to trigger.
+        msleep(20);
+
+        // enable any unassigned irqs
+        // (we must startup again here because if a longstanding irq
+        // happened in the previous stage, it may have masked itself)
+        for_each_desc_reverse(|_, desc| {
+            if can_probe(desc) {
+                let state = &raw mut (*desc).core_internal_state__do_not_mess_with_it;
+                *state |= IRQS_AUTODETECT | IRQS_WAITING;
+                if irq_activate_and_startup(desc, false) != 0 {
+                    *state |= IRQS_PENDING;
+                }
+            }
+        });
+
+        // Wait for spurious interrupts to trigger
+        msleep(100);
+
+        // Now filter out any obviously spurious interrupts
+        for_each_desc(|irq, desc| {
+            let state = &raw mut (*desc).core_internal_state__do_not_mess_with_it;
+            if *state & IRQS_AUTODETECT != 0 {
+                // It triggered already - consider it spurious.
+                if *state & IRQS_WAITING == 0 {
+                    *state &= !IRQS_AUTODETECT;
+                    irq_shutdown_and_deactivate(desc);
+                } else if irq < 32 {
+                    // An int in C: bit 31 is also copied to the bits above it.
+                    mask |= c_long::from(1i32 << irq);
+                }
+            }
+        });
+    }
+    mask as usize
+}
+
+/// Scan a bitmap of interrupt lines.
+///
+/// `val` is the mask of interrupts to consider. Returns a bitmap of active
+/// autodetect interrupts. The interrupt probe logic state
+/// is then returned to its previous value.
+///
+/// Note: we need to scan all the irq's even though we will
+/// only return autodetect irq numbers - just so that we reset
+/// them all to a known state.
+///
+/// # Safety
+/// Follows `probe_irq_on()`, in the same task.
+#[no_mangle]
+pub unsafe extern "C" fn probe_irq_mask(val: usize) -> u32 {
+    let mut mask = 0;
+
+    // SAFETY: Guaranteed by the caller; descriptors are used with their lock held.
+    unsafe {
+        for_each_desc(|irq, desc| {
+            let state = &raw mut (*desc).core_internal_state__do_not_mess_with_it;
+            if *state & IRQS_AUTODETECT != 0 {
+                if irq < 16 && *state & IRQS_WAITING == 0 {
+                    mask |= 1u32 << irq;
+                }
+
+                *state &= !IRQS_AUTODETECT;
+                irq_shutdown_and_deactivate(desc);
+            }
+        });
+        lupos_irq_probe_end();
+    }
+    mask & val as u32
+}
+
+/// End an interrupt autodetect.
+///
+/// Scans the unused interrupt lines and returns the line which
+/// appears to have triggered the interrupt. If no interrupt was
+/// found then zero is returned. If more than one interrupt is
+/// found then minus the first candidate is returned to indicate
+/// their is doubt.
+///
+/// The interrupt probe logic state is returned to its previous
+/// value.
+///
+/// BUGS: When used in a module (which arguably shouldn't happen)
+/// nothing prevents two IRQ probe callers from overlapping. The
+/// results of this are non-optimal.
+///
+/// # Safety
+/// Follows `probe_irq_on()`, in the same task.
+#[no_mangle]
+pub unsafe extern "C" fn probe_irq_off(_val: usize) -> c_int {
+    let mut found = 0;
+    let mut count = 0;
+
+    // SAFETY: Guaranteed by the caller; descriptors are used with their lock held.
+    unsafe {
+        for_each_desc(|irq, desc| {
+            let state = &raw mut (*desc).core_internal_state__do_not_mess_with_it;
+            if *state & IRQS_AUTODETECT != 0 {
+                if *state & IRQS_WAITING == 0 {
+                    if count == 0 {
+                        found = irq;
+                    }
+                    count += 1;
+                }
+                *state &= !IRQS_AUTODETECT;
+                irq_shutdown_and_deactivate(desc);
+            }
+        });
+        lupos_irq_probe_end();
     }
 
-    irq_found
+    if count > 1 {
+        -found
+    } else {
+        found
+    }
 }
-
-EXPORT_SYMBOL!(probe_irq_off);
-
-// SOURCE-COMMIT: d482bb509b7d065808de40ce78b5bca39f40b783
