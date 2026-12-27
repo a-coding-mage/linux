@@ -29,8 +29,12 @@ unsafe fn __schedule(sched_mode: c_int) {
         preempt = sched_mode == LUPOS_CORE_SM_PREEMPT;
         // READ_ONCE must retain the control dependency into dequeue/block.
         let mut prev_state = lupos_core_read_once_uint(addr_of!((*prev).__state)) as c_ulong;
-        let idle_fast =
-            sched_mode == LUPOS_CORE_SM_IDLE && (*rq).nr_running == 0 && !lupos_core_scx_enabled();
+        // SCX must consult the BPF scheduler to tell if rq is empty, and core scheduling may
+        // need pick_next_task() to end forced idle.
+        let idle_fast = sched_mode == LUPOS_CORE_SM_IDLE
+            && (*rq).nr_running == 0
+            && !lupos_core_scx_enabled()
+            && !sched_core_idle_needs_pick(rq);
         let mut keep_resched = false;
         let next;
         if idle_fast {
@@ -38,7 +42,14 @@ unsafe fn __schedule(sched_mode: c_int) {
             (*rq).next_class = addr_of!(idle_sched_class);
         } else {
             if sched_mode != LUPOS_CORE_SM_IDLE && !preempt && prev_state != 0 {
-                try_to_block_task(rq, prev, &mut prev_state, !lupos_core_task_is_blocked(prev));
+                // Keep mutex-blocked tasks on the runqueue for proxy execution only when their
+                // scheduling class allows it.
+                try_to_block_task(
+                    rq,
+                    prev,
+                    &mut prev_state,
+                    !lupos_core_task_is_blocked(prev) || !lupos_core_scx_allow_proxy_exec(prev),
+                );
                 switch_count = addr_of_mut!((*prev).nvcsw);
             }
             next = loop {
@@ -60,6 +71,7 @@ unsafe fn __schedule(sched_mode: c_int) {
                         }
                         if picked == (*rq).idle {
                             zap_balance_callbacks(rq);
+                            lupos_core_scx_proxy_reenqueue_retry(rq, picked);
                             keep_resched = true;
                             break picked;
                         }
@@ -67,8 +79,10 @@ unsafe fn __schedule(sched_mode: c_int) {
                     if lupos_core_rq_donor(rq) == prev_donor && prev != picked {
                         let donor = lupos_core_rq_donor(rq);
                         (*(*donor).sched_class).put_prev_task.unwrap()(rq, donor, donor);
-                        (*(*donor).sched_class).set_next_task.unwrap()(rq, donor, true);
+                        (*(*donor).sched_class).set_next_task.unwrap()(rq, donor, SNT_PICK);
                     }
+                    lupos_core_scx_proxy_donor_start(rq);
+                    lupos_core_scx_proxy_reenqueue_retry(rq, picked);
                 } else {
                     lupos_core_rq_set_donor(rq, picked);
                 }

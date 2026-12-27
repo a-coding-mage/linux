@@ -660,11 +660,11 @@ mod batched_rcu {
         RCU_RECLAIM_WQ = rust_slab_common_rcu_alloc_workqueue(RSC_RCU_WQ_FLAGS as UInt);
         rust_slab_common_rcu_warn_workqueue(RCU_RECLAIM_WQ.is_null());
         let maximum = (100 as Int).wrapping_mul(RSC_RCU_MSEC_PER_SEC as Int);
-        if rust_slab_common_rcu_delay_page_cache_fill_msec < 0
+        if rust_slab_common_rcu_delay_page_cache_fill_msec < 1
             || rust_slab_common_rcu_delay_page_cache_fill_msec > maximum
         {
             rust_slab_common_rcu_delay_page_cache_fill_msec = min(
-                max(rust_slab_common_rcu_delay_page_cache_fill_msec, 0),
+                max(rust_slab_common_rcu_delay_page_cache_fill_msec, 1),
                 maximum,
             );
             #[cfg(CONFIG_PRINTK)]

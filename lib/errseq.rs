@@ -214,26 +214,30 @@ pub unsafe extern "C" fn errseq_check_and_advance(eseq: *mut errseq_t, since: *m
          * so that the common case of no error is handled without needing
          * to take the lock that protects the "since" value.
          */
-        let old = read_volatile(eseq);
-        if old != *since {
+        let mut old = read_volatile(eseq);
+        while old != *since {
             /*
              * Set the flag and try to swap it into place if it has
              * changed.
              *
-             * We don't care about the outcome of the swap here. If the
-             * swap doesn't occur, then it has either been updated by a
-             * writer who is altering the value in some way (updating
-             * counter or resetting the error), or another reader who is
-             * just setting the "seen" flag. Either outcome is OK, and we
-             * can advance "since" and return an error based on what we
-             * have.
+             * If the swap fails, a writer or another reader changed the
+             * value under us, so retry with the new value.  "since" must
+             * only ever be set to a value that was stored with the SEEN
+             * flag: errseq_set() does not bump the counter while the
+             * flag is clear, so an unstored value could come back later
+             * and hide the errors that were recorded in the meantime.
              */
             let new = old | ERRSEQ_SEEN;
             if new != old {
-                lupos_errseq_cmpxchg(eseq, old, new);
+                let cur = lupos_errseq_cmpxchg(eseq, old, new);
+                if cur != old {
+                    old = cur;
+                    continue;
+                }
             }
             *since = new;
             err = (new & ERRNO_MASK).wrapping_neg() as c_int;
+            break;
         }
     }
     err

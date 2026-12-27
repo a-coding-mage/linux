@@ -88,6 +88,17 @@ unsafe fn __folio_migrate_mapping(
                 mod_lruvec_state(old_lruvec, NR_SHMEM_THPS, nr.wrapping_neg());
                 mod_lruvec_state(new_lruvec, NR_SHMEM_THPS, nr);
             }
+        } else if !folio_test_swapbacked(folio) && folio_test_pmd_mappable(folio) {
+            mod_lruvec_state(old_lruvec, NR_FILE_THPS, nr.wrapping_neg());
+            mod_lruvec_state(new_lruvec, NR_FILE_THPS, nr);
+        }
+        if b::rust_migrate_mapping_kernel_file(mapping) {
+            b::rust_migrate___mod_node_page_state(
+                zone_pgdat(oldzone),
+                NR_KERNEL_FILE_PAGES,
+                nr.wrapping_neg(),
+            );
+            b::rust_migrate___mod_node_page_state(zone_pgdat(newzone), NR_KERNEL_FILE_PAGES, nr);
         }
         #[cfg(CONFIG_SWAP)]
         if folio_test_swapcache(folio) {

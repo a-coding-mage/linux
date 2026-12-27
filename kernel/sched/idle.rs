@@ -305,6 +305,7 @@ pub unsafe extern "C" fn play_idle_precise(duration_ns: u64, latency_ns: u64) {
     while read_volatile(addr_of!((*it).done)) == 0 {
         do_idle();
     }
+    lupos_idle_hrtimer_destroy(addr_of_mut!((*it).timer));
     lupos_idle_use_deepest_state(0);
     (*lupos_idle_current()).flags &= !LUPOS_IDLE_PF_IDLE;
     lupos_idle_preempt_fold_need_resched();
@@ -388,8 +389,11 @@ unsafe fn update_idle_rq_clock_pelt(rq: *mut rq) {
 pub unsafe extern "C" fn lupos_idle_set_next_task(
     rq: *mut rq,
     next: *mut task_struct,
-    _first: bool,
+    kind: snt_e,
 ) {
+    if kind == SNT_REPICK {
+        return;
+    }
     if lupos_idle_smt_active() {
         __update_idle_core(rq);
     }
@@ -455,6 +459,11 @@ pub unsafe extern "C" fn lupos_idle_update_curr(rq: *mut rq) {
         return;
     }
     (*se).exec_start = now;
+    // Forced idle was not time available to any class on this rq, so don't let the deferred
+    // servers consume their runtime on it.
+    if lupos_idle_forced_idle_rq(rq) {
+        return;
+    }
     dl_server_update_idle(addr_of_mut!((*rq).fair_server), delta_exec);
     #[cfg(CONFIG_SCHED_CLASS_EXT)]
     dl_server_update_idle(addr_of_mut!((*rq).ext_server), delta_exec);

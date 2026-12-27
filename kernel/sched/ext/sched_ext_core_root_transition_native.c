@@ -120,6 +120,17 @@ void lupos_scx_root_detach_fair(struct rq *rq)
 	guard(rq_lock_irqsave)(rq);
 	lupos_scx_root_detach_fair_body(rq);
 }
+void lupos_scx_root_attach_fair(struct rq *rq)
+{
+	guard(rq_lock_irqsave)(rq);
+	update_rq_clock(rq);
+	dl_server_attach_bw(&rq->fair_server);
+}
+/* empty inlines without CONFIG_EXT_SUB_SCHED */
+void lupos_scx_root_cid_sched_updated_enable(struct scx_sched *sch)
+{ scx_ops_cid_sched_updated_enable(sch); }
+void lupos_scx_root_cid_sched_updated_disable(struct scx_sched *sch)
+{ scx_ops_cid_sched_updated_disable(sch); }
 int lupos_scx_root_dl_attach_ext(struct rq *rq) { return dl_server_attach_bw(&rq->ext_server); }
 bool lupos_scx_root_warn_dl_swap(struct rq *rq)
 { return WARN_ON_ONCE(dl_server_swap_bw(&rq->ext_server, &rq->fair_server)); }

@@ -326,6 +326,7 @@ unsafe fn barn_init(barn: *mut node_barn) {
     rust_slub_spin_lock_init(addr_of_mut!((*barn).lock));
     rust_slub_init_list_head(addr_of_mut!((*barn).sheaves_full));
     rust_slub_init_list_head(addr_of_mut!((*barn).sheaves_empty));
+    (*barn).sheaf_partial = null_mut();
     (*barn).nr_full = 0;
     (*barn).nr_empty = 0;
 }
@@ -339,6 +340,13 @@ unsafe fn barn_shrink(s: *mut kmem_cache, barn: *mut node_barn) {
     (*barn).nr_full = 0;
     rust_slub_list_splice_init(addr_of_mut!((*barn).sheaves_empty), &mut empty_list);
     (*barn).nr_empty = 0;
+    if !(*barn).sheaf_partial.is_null() {
+        rust_slub_list_add(
+            rust_slub_sheaf_list((*barn).sheaf_partial),
+            &mut full_list,
+        );
+        (*barn).sheaf_partial = null_mut();
+    }
     rust_slub_spin_unlock_irqrestore(addr_of_mut!((*barn).lock), flags);
     let mut entry = full_list.next;
     while entry != addr_of_mut!(full_list) {

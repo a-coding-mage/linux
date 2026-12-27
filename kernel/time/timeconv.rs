@@ -50,7 +50,7 @@ const SECS_PER_DAY: c_long = SECS_PER_HOUR * 24;
 #[no_mangle]
 pub unsafe extern "C" fn time64_to_tm(totalsecs: time64_t, offset: c_int, result: *mut tm) {
     // div_s64_rem(totalsecs, SECS_PER_DAY, &remainder)
-    let mut days: c_long = (totalsecs / SECS_PER_DAY as i64) as c_long;
+    let mut days: i64 = totalsecs / SECS_PER_DAY as i64;
     let remainder = (totalsecs % SECS_PER_DAY as i64) as c_int;
     let mut rem: c_long = remainder as c_long;
     rem = rem.wrapping_add(offset as c_long);
@@ -71,7 +71,7 @@ pub unsafe extern "C" fn time64_to_tm(totalsecs: time64_t, offset: c_int, result
         (*result).tm_sec = (rem % 60) as c_int;
 
         /* January 1, 1970 was a Thursday. */
-        (*result).tm_wday = (4_isize.wrapping_add(days) % 7) as c_int;
+        (*result).tm_wday = (days.wrapping_add(4) % 7) as c_int;
         if (*result).tm_wday < 0 {
             (*result).tm_wday += 7;
         }

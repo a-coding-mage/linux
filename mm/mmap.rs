@@ -1379,17 +1379,11 @@ pub unsafe extern "C" fn dup_mmap(mm: *mut mm_struct, oldmm: *mut mm_struct) -> 
     let mut uf: list_head = zeroed();
     init_list(&mut uf);
     let mut vmi = iterator(mm, 0);
-    if rust_mmap_mmap_write_lock_killable(oldmm) != 0 {
-        return -(EINTR as c_int);
-    }
+    rust_mmap_mmap_assert_write_locked(oldmm);
     rust_mmap_flush_cache_dup_mm(oldmm);
     rust_mmap_uprobe_dup_mmap(oldmm, mm);
     rust_mmap_mmap_write_lock_nested(mm, SINGLE_DEPTH_NESTING as _);
     dup_mm_exe_file(mm, oldmm);
-    *rust_mmap_mm_total_vm(mm) = *rust_mmap_mm_total_vm(oldmm);
-    *rust_mmap_mm_data_vm(mm) = *rust_mmap_mm_data_vm(oldmm);
-    *rust_mmap_mm_exec_vm(mm) = *rust_mmap_mm_exec_vm(oldmm);
-    *rust_mmap_mm_stack_vm(mm) = *rust_mmap_mm_stack_vm(oldmm);
     let mut retval = __mt_dup(
         rust_mmap_mm_mm_mt(oldmm),
         rust_mmap_mm_mm_mt(mm),

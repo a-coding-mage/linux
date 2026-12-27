@@ -109,7 +109,11 @@ pub unsafe extern "C" fn rust_filemap_cachestat_syscall(
             (csr.off.wrapping_add(csr.len).wrapping_sub(1) >> PAGE_SHIFT) as Pgoff
         };
         let mut cs: cachestat = zeroed();
-        filemap_cachestat(file_mapping(fd_file(f)), first_index, last_index, &mut cs);
+        let mapping = file_mapping(fd_file(f));
+        // DAX mappings have no page cache; report all zeros.
+        if !b::rust_filemap_dax_mapping(mapping) {
+            filemap_cachestat(mapping, first_index, last_index, &mut cs);
+        }
         if copy_to_user(
             cstat.cast(),
             addr_of!(cs).cast(),

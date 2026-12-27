@@ -5,4 +5,4 @@
 --allowlist-item '^(_printk|panic|sized_strscpy|strlen|strcmp|strncmp|strstr|scnprintf|kstrtoint|kstrtouint|kfree)$'
 --allowlist-item '^(init_mount|init_chdir|init_pivot_root|init_umount|init_unlink|init_mknod|initrd_load|list_bdev_fs_names|printk_all_partitions|flush_delayed_fput|task_work_run)$'
 --allowlist-item '^(nfs_root_data|cifs_root_data|get_fs_type|put_filesystem|early_lookup_bdev|driver_probe_done|wait_for_device_probe|async_synchronize_full|ktime_get_raw|msleep|md_run_setup|devtmpfs_mount)$'
---allowlist-item '^(ramfs_init_fs_context|shmem_init_fs_context|kill_anon_super|rust_init_root_mounts_alloc_data_page|rust_init_root_mounts_alloc_fs_names|rust_init_root_mounts_alloc_nodev_names)$'
+--allowlist-item '^(ramfs_init_fs_context|ramfs_kill_sb|shmem_init_fs_context|kill_anon_super|rust_init_root_mounts_alloc_data_page|rust_init_root_mounts_alloc_fs_names|rust_init_root_mounts_alloc_nodev_names)$'

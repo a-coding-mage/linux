@@ -6,7 +6,7 @@ void rust_dl_yield_task_dl(struct rq *);
 void rust_dl_wakeup_preempt_dl(struct rq *, struct task_struct *, int);
 struct task_struct *rust_dl_pick_task_dl(struct rq *, struct rq_flags *);
 void rust_dl_put_prev_task_dl(struct rq *, struct task_struct *, struct task_struct *);
-void rust_dl_set_next_task_dl(struct rq *, struct task_struct *, bool);
+void rust_dl_set_next_task_dl(struct rq *, struct task_struct *, enum snt_e);
 int rust_dl_balance_dl(struct rq *, struct rq_flags *);
 int rust_dl_select_task_rq_dl(struct task_struct *, int, int);
 void rust_dl_migrate_task_rq_dl(struct task_struct *, int);

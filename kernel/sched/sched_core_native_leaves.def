@@ -131,6 +131,10 @@ LUPOS_CORE_VOID(lupos_core_psi_enqueue, (struct task_struct *p, int flags), psi_
 LUPOS_CORE_VOID(lupos_core_psi_dequeue, (struct task_struct *p, int flags), psi_dequeue(p, flags))
 LUPOS_CORE_VOID(lupos_core_psi_ttwu_dequeue, (struct task_struct *p), psi_ttwu_dequeue(p))
 LUPOS_CORE_VOID(lupos_core_delayacct_blkio_end, (struct task_struct *p), delayacct_blkio_end(p))
+LUPOS_CORE_VOID(lupos_core_delayacct_blkio_start, (void), delayacct_blkio_start())
+LUPOS_CORE_VALUE(bool, lupos_core_scx_allow_proxy_exec, (const struct task_struct *p), scx_allow_proxy_exec(p))
+LUPOS_CORE_VOID(lupos_core_scx_proxy_donor_start, (struct rq *rq), scx_proxy_donor_start(rq))
+LUPOS_CORE_VOID(lupos_core_scx_proxy_reenqueue_retry, (struct rq *rq, struct task_struct *next), scx_proxy_reenqueue_retry(rq, next))
 LUPOS_CORE_VOID(lupos_core_block_task, (struct rq *rq, struct task_struct *p), __block_task(rq,p))
 LUPOS_CORE_VOID(lupos_core_clear_task_blocked_on, (struct task_struct *p), clear_task_blocked_on(p, NULL))
 LUPOS_CORE_VOID(lupos_core_put_prev_set_next_task, (struct rq *rq, struct task_struct *prev, struct task_struct *next), put_prev_set_next_task(rq, prev, next))
@@ -608,6 +612,7 @@ LUPOS_CORE_VOID(lupos_core_uclamp_se_set_bucket_id, (struct uclamp_se *se, unsig
 #ifdef CONFIG_SCHED_PROXY_EXEC
 LUPOS_CORE_VALUE(struct mutex *, lupos_core_get_task_blocked_on_locked, (struct task_struct *p), __get_task_blocked_on(p))
 LUPOS_CORE_VALUE(struct task_struct *, lupos_core_mutex_owner, (struct mutex *lock), __mutex_owner(lock))
+LUPOS_CORE_VALUE(bool, lupos_core_sched_cpu_cookie_match, (struct rq *rq, struct task_struct *p), sched_cpu_cookie_match(rq, p))
 #endif
 #ifdef CONFIG_SCHED_MM_CID
 LUPOS_CORE_VALUE(bool, lupos_core_cid_on_cpu, (unsigned int cid), cid_on_cpu(cid))

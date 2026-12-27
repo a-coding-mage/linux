@@ -39,7 +39,10 @@ unsafe fn get_range(str_: *mut *mut c_char, mut pint: *mut c_int, mut n: c_int) 
     unsafe {
         *str_ = (*str_).add(1);
         let upper_range = simple_strtol(*str_, core::ptr::null_mut(), 0) as c_int;
-        let inc_counter = upper_range.wrapping_sub(*pint);
+        // Keep the sign of the result when the difference doesn't fit.
+        let inc_counter = upper_range
+            .checked_sub(*pint)
+            .unwrap_or(if upper_range < *pint { -1 } else { c_int::MAX });
         let mut x = *pint;
         while n != 0 && x < upper_range {
             *pint = x;
@@ -117,6 +120,15 @@ pub unsafe extern "C" fn get_options(str_: *const c_char, nints: c_int, ints: *m
                 let n = if validate { 0 } else { nints.wrapping_sub(i) };
                 let range_nums = get_range(&mut str_, pint, n);
                 if range_nums < 0 {
+                    break;
+                }
+                // The range didn't fit, so the array is full.
+                if !validate && range_nums > n {
+                    i = nints;
+                    break;
+                }
+                // Leave room for the upper number of the range.
+                if range_nums >= c_int::MAX - i {
                     break;
                 }
                 i = i.wrapping_add(range_nums.wrapping_sub(1));

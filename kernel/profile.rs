@@ -212,7 +212,7 @@ pub unsafe extern "C" fn lupos_profile_read(
     // SAFETY: Guaranteed by the caller; the leaves check the addresses of user space.
     unsafe {
         let mut p = *ppos as usize;
-        let step = (1usize << SHIFT.load(Relaxed)).to_ne_bytes();
+        let step = ((1usize << SHIFT.load(Relaxed)) as u32).to_ne_bytes();
         let size = (LEN.load(Relaxed) + 1) * COUNTER;
 
         if p >= size {

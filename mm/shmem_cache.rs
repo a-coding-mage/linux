@@ -127,12 +127,15 @@ unsafe fn shmem_delete_from_page_cache(folio: *mut folio, radswap: *mut c_void) 
     folio_put_refs(folio, nr as _);
     rust_shmem_bug(error != 0);
 }
+/// Remove a swap entry or swapin-error marker wholly within `[index, end]`.
+/// Returns whether it was removed, counting freed swap pages in `freed`.
 unsafe fn shmem_free_swap(
     mapping: *mut address_space,
     index: Pgoff,
     end: Pgoff,
     radswap: *mut c_void,
-) -> c_long {
+    freed: &mut c_long,
+) -> bool {
     let mut xs = MaybeUninit::<xa_state>::uninit();
     rust_shmem_xas_init(xs.as_mut_ptr(), addr_of_mut!((*mapping).i_pages), index, 0);
     let xas = xs.as_mut_ptr();
@@ -148,10 +151,13 @@ unsafe fn shmem_free_swap(
         }
     }
     rust_shmem_xas_unlock_irq(xas);
-    if nr != 0 {
-        swap_put_entries_direct(radix_to_swp_entry(radswap), nr as c_int);
+    // A swapin-error marker holds no swap slot, so just drop it.
+    let swp = radix_to_swp_entry(radswap);
+    if nr != 0 && rust_shmem_softleaf_is_swap(swp) {
+        swap_put_entries_direct(swp, nr as c_int);
+        *freed = freed.wrapping_add(nr as c_long);
     }
-    nr as c_long
+    nr != 0
 }
 #[no_mangle]
 pub unsafe extern "C" fn shmem_partial_swap_usage(
@@ -216,19 +222,35 @@ pub unsafe extern "C" fn shmem_unlock_mapping(mapping: *mut address_space) {
     }
 }
 unsafe fn shmem_get_partial_folio(inode: *mut inode, index: Pgoff) -> *mut folio {
-    let mut folio = filemap_get_entry((*inode).i_mapping, index).cast::<folio>();
-    if folio.is_null() {
-        return folio;
-    }
-    if !xa_is_value(folio.cast()) {
-        folio_lock(folio);
-        if (*rust_shmem_folio_mapping_ptr(folio)) == (*inode).i_mapping {
+    let gfp = mapping_gfp_mask((*inode).i_mapping);
+    loop {
+        let mut folio = filemap_get_entry((*inode).i_mapping, index).cast::<folio>();
+        if folio.is_null() {
             return folio;
         }
-        folio_unlock(folio);
-        folio_put(folio);
+        if !xa_is_value(folio.cast()) {
+            folio_lock(folio);
+            if (*rust_shmem_folio_mapping_ptr(folio)) == (*inode).i_mapping {
+                return folio;
+            }
+            // The folio has been swapped out.
+            folio_unlock(folio);
+            folio_put(folio);
+            continue;
+        }
+        // Truncation can look up a large swap entry at or beyond i_size. Swap it in
+        // directly to bypass the size check in shmem_get_folio().
+        let error = shmem_swapin_folio(
+            inode,
+            index,
+            &mut folio,
+            SGP_READ,
+            gfp,
+            null_mut(),
+            null_mut(),
+        );
+        if error != -(RUST_SHMEM_EEXIST as c_int) {
+            return folio;
+        }
     }
-    folio = null_mut();
-    shmem_get_folio(inode, index, 0, &mut folio, SGP_READ);
-    folio
 }

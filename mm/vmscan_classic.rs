@@ -260,7 +260,8 @@ unsafe fn pageout(
     if folio_ref_count(f) as ULong != folio_nr_pages(f).wrapping_add(1) || mapping.is_null() {
         return Pageout::Keep;
     }
-    if !shmem_mapping(mapping) && !folio_test_anon(f) {
+    // Anonymous folios outside swapcache returned Keep above.
+    if !shmem_mapping(mapping) && !folio_test_swapcache(f) {
         return Pageout::Activate;
     }
     if !folio_clear_dirty_for_io(f) {
@@ -326,8 +327,7 @@ unsafe fn __remove_mapping(
         if reclaimed && !mapping_exiting(mapping) {
             shadow = workingset_eviction(f, target);
         }
-        __memcg1_swapout(f, ci);
-        __swap_cache_del_folio(ci, f, swap, shadow);
+        __swap_cache_del_folio(ci, f, swap, shadow, true);
         swap_cluster_unlock_irq(ci);
     } else {
         let free_folio = (*(*mapping).a_ops).free_folio;
@@ -658,6 +658,11 @@ unsafe fn shrink_folio_list(
                         flags |= TTU_SYNC;
                     }
                     try_to_unmap(f, flags);
+                    // Flush deferred writable TLB entries before we could drop the folio
+                    // lock and others could start writeback.
+                    if folio_test_dirty(f) {
+                        try_to_unmap_flush_dirty();
+                    }
                     if folio_mapped(f) {
                         (*stat).nr_unmap_fail = (*stat).nr_unmap_fail.wrapping_add(nr_pages);
                         if !was_swapbacked && folio_test_swapbacked(f) {
@@ -682,7 +687,6 @@ unsafe fn shrink_folio_list(
                     if !may_enter_fs(f, (*sc).gfp_mask) || (*sc).may_writepage() == 0 {
                         break 'process FolioExit::KeepLocked;
                     }
-                    try_to_unmap_flush_dirty();
                     match pageout(&mut ctx, mapping, f, list) {
                         Pageout::Keep => break 'process FolioExit::KeepLocked,
                         Pageout::Activate => {

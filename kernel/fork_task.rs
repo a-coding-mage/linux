@@ -365,7 +365,9 @@ unsafe fn task_struct_whitelist(offset: *mut c_ulong, size: *mut c_ulong) {
 #[no_mangle]
 #[link_section = ".init.text"]
 pub unsafe extern "C" fn fork_init() {
-    let align = (RUST_FORK_L1_CACHE_BYTES as usize).max(RUST_FORK_ARCH_MIN_TASKALIGN as usize);
+    let align = (RUST_FORK_L1_CACHE_BYTES as usize)
+        .max(RUST_FORK_ARCH_MIN_TASKALIGN as usize)
+        .max(RUST_FORK_TASK_ALIGN as usize);
     let (mut offset, mut size) = (0, 0);
     task_struct_whitelist(&mut offset, &mut size);
     task_struct_cachep = rust_fork_kmem_cache_create_usercopy(
@@ -472,7 +474,9 @@ unsafe fn dup_task_struct(orig: *mut task_struct, mut node: c_int) -> *mut task_
         (*tsk).cpus_ptr = addr_of!((*tsk).cpus_mask);
     }
     dup_user_cpus_ptr(tsk, orig, node);
-    rust_fork_refcount_set(addr_of_mut!((*tsk).rcu_users), 2);
+    // Nobody can keep the task while copy_process() may still fail, which frees it
+    // no matter what.
+    rust_fork_refcount_set(addr_of_mut!((*tsk).rcu_users), 0);
     rust_fork_refcount_set(addr_of_mut!((*tsk).usage), 1);
     #[cfg(CONFIG_BLK_DEV_IO_TRACE)]
     {

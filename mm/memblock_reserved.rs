@@ -335,7 +335,15 @@ pub unsafe extern "C" fn rust_memblock_reserve_mem(mut p: *mut CChar) -> i32 {
     if *p != b':' as CChar {
         return reserve_mem_bad_param();
     }
-    align = max(align, RUST_MEMBLOCK_SMP_CACHE_BYTES as Phys);
+    if (size | align) & (PAGE_BYTES - 1) != 0 {
+        info!(c"\x013reserve_mem: size and align must be multiples of the page size\n");
+        return -(EINVAL as i32);
+    }
+    // memblock_phys_alloc() doesn't like a zero size align, but it is OK for this
+    // command to have it.
+    if align == 0 {
+        align = PAGE_BYTES;
+    }
     let name = p.add(1);
     let len = strlen(name);
     if len == 0 || len >= RESERVE_MEM_NAME_SIZE {

@@ -93,17 +93,33 @@ unsafe extern "C" fn folio_referenced_one(
             rust_rmap_page_vma_mapped_walk_done(&mut pvmw);
             return false;
         }
-        if !pvmw.pte.is_null() && rust_rmap_folio_test_large(folio) {
-            let end = rust_rmap_pmd_addr_end(address, rust_rmap_vma_end(vma));
-            let max_nr = (end.wrapping_sub(address) >> RUST_RMAP_PAGE_SHIFT) as c_uint;
-            nr = rust_rmap_folio_pte_batch(folio, pvmw.pte, rust_rmap_ptep_get(pvmw.pte), max_nr);
+        let mut pteval: pte_t = core::mem::zeroed();
+        let mut present = false;
+        if !pvmw.pte.is_null() {
+            pteval = rust_rmap_ptep_get(pvmw.pte);
+            present = rust_rmap_pte_present(pteval);
         }
-        if rust_rmap_lru_gen_enabled() && !rust_rmap_lru_gen_switching() && !pvmw.pte.is_null() {
+        if present && rust_rmap_folio_test_large(folio) {
+            let end = rust_rmap_pte_table_clamped_end(address, rust_rmap_vma_end(vma));
+            let max_nr = (end.wrapping_sub(address) >> RUST_RMAP_PAGE_SHIFT) as c_uint;
+            nr = rust_rmap_folio_pte_batch(folio, pvmw.pte, pteval, max_nr);
+        }
+        if rust_rmap_lru_gen_enabled() && !rust_rmap_lru_gen_switching() && present {
             if rust_rmap_lru_gen_look_around(&mut pvmw, nr) {
                 referenced = referenced.wrapping_add(1);
             }
         } else if !pvmw.pte.is_null() {
-            if rust_rmap_clear_flush_young_ptes_notify(vma, address, pvmw.pte, nr) != 0 {
+            // PFN swap PTEs, such as device-exclusive ones, that actually map pages
+            // are "old" from a CPU perspective. The MMU notifier takes care of any
+            // device aspects.
+            let mut young = present
+                && rust_rmap_clear_flush_young_ptes(vma, address, pvmw.pte, nr);
+            young |= rust_rmap_mmu_notifier_clear_flush_young(
+                (*vma).vm_mm,
+                address,
+                address.wrapping_add((nr as c_ulong).wrapping_mul(RUST_RMAP_PAGE_SIZE as c_ulong)),
+            );
+            if young {
                 referenced = referenced.wrapping_add(1);
             }
         } else {

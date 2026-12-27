@@ -137,7 +137,7 @@ unsafe fn __shmem_get_inode(
             (*inode).i_size = 2 * RUST_SHMEM_BOGO_DIRENT_SIZE as loff_t;
             (*inode).i_op = addr_of!(rust_shmem_data_shmem_dir_inode_operations);
             (*rust_shmem_inode_fop_ptr(inode)) = addr_of!(simple_offset_dir_operations);
-            simple_offset_init(shmem_get_offset_ctx(inode));
+            simple_offset_init(shmem_get_offset_ctx(inode), inode);
         }
         x if x == RUST_SHMEM_S_IFLNK as c_uint => {
             mpol_shared_policy_init(addr_of_mut!((*info).policy), null_mut());

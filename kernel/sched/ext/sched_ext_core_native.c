@@ -63,6 +63,8 @@ static atomic_t scx_enable_state_var = ATOMIC_INIT(SCX_DISABLED);
 static DEFINE_RAW_SPINLOCK(scx_bypass_lock);
 static bool scx_init_task_enabled;
 static bool scx_switching_all;
+/* all __scx_enabled sites are patched, tasks may be routed to SCX */
+static bool scx_task_switch_enabled;
 DEFINE_STATIC_KEY_FALSE(__scx_switched_all);
 static DEFINE_STATIC_KEY_FALSE(__scx_tid_to_task_enabled);
 
@@ -576,6 +578,13 @@ unsigned int lupos_scx_core_slice_bypass_us_read_once(void)
 /* F12 semantic owner. Borrowing an address does not grant its lock/lifetime. */
 struct mutex *lupos_scx_core_enable_mutex(void) { return &scx_enable_mutex; }
 void lupos_scx_core_switching_all_write_once(bool value) { WRITE_ONCE(scx_switching_all, value); }
+bool lupos_scx_core_task_switch_enabled_acquire(void)
+{ return likely(smp_load_acquire(&scx_task_switch_enabled)); }
+void lupos_scx_core_task_switch_enabled_release(void)
+{ smp_store_release(&scx_task_switch_enabled, true); }
+void lupos_scx_core_task_switch_enabled_clear(void)
+{ WRITE_ONCE(scx_task_switch_enabled, false); }
+void lupos_scx_core_warn_task_switch_enabled(void) { WARN_ON_ONCE(scx_task_switch_enabled); }
 void lupos_scx_core_init_task_enabled_write(bool value) { scx_init_task_enabled = value; }
 void lupos_scx_core_cgroup_enabled_write(bool value) { scx_cgroup_enabled = value; }
 void lupos_scx_core_rejected_reset(void) { atomic_long_set(&scx_nr_rejected, 0); }

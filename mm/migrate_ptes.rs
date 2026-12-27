@@ -82,6 +82,17 @@ unsafe extern "C" fn remove_migration_pte(
         {
             continue;
         }
+        if !folio_test_anon(folio)
+            && !folio_test_hugetlb(folio)
+            && b::rust_migrate_folio_ref_count_over_limit(folio)
+        {
+            // File contents remain available for a later fault.
+            b::rust_migrate_drop_file_pte(vma, pvmw.address, pvmw.pte);
+            b::rust_migrate_cond_install_uffd_wp_ptes(vma, pvmw.address, pvmw.pte, old_pte, 1);
+            b::rust_migrate_update_hiwater_rss(vma_mm(vma));
+            b::rust_migrate_dec_mm_counter_file(vma_mm(vma), folio);
+            continue;
+        }
         folio_get(folio);
         let new = folio_page(folio, idx);
         let mut pte = mk_pte(new, vma_page_prot_read_once(vma));

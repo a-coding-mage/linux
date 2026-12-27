@@ -416,6 +416,25 @@ pub unsafe extern "C" fn scx_enable_task(sch: *mut scx_sched, p: *mut task_struc
     }
 }
 
+/// Reset the SCX-managed fields when p leaves the BPF scheduler's control.
+///
+/// # Safety
+/// rq is p's rq and is locked.
+unsafe fn scx_reset_task_fields(rq: *mut rq, p: *mut task_struct) {
+    // SAFETY: The rq lock protects all of these fields.
+    unsafe {
+        lupos_scx_core_task_assert_reset_rq(rq);
+        scx_shared_vtime_write(ptr::addr_of_mut!((*p).scx), 0);
+        super::scx_task_slice_ended(rq, p);
+        super::scx_set_task_slice(p, 0);
+        (*p).scx.reenq_cnt = 0;
+        // If p is runnable but not running, its wait started at runnable_at,
+        // which ops_dequeue() didn't reset. Leaving the scheduler ends the wait,
+        // so that the watchdog doesn't count the time p spends elsewhere.
+        scx_shared_flags_or(ptr::addr_of_mut!((*p).scx), SCX_TASK_RESET_RUNNABLE_AT as u32);
+    }
+}
+
 /// Disable an enabled task and reset SCX-owned fields after its callback.
 ///
 /// # Safety
@@ -435,10 +454,8 @@ pub(crate) unsafe fn scx_disable_task(sch: *mut scx_sched, p: *mut task_struct) 
             lupos_scx_core_task_call_disable(sch, rq, p);
         }
         scx_set_task_state(p, SCX_TASK_READY);
-        scx_shared_vtime_write(ptr::addr_of_mut!((*p).scx), 0);
-        super::scx_task_slice_ended(rq, p);
-        super::scx_set_task_slice(p, 0);
-        (*p).scx.reenq_cnt = 0;
+        // After ops.disable() has observed the final values.
+        scx_reset_task_fields(rq, p);
         lupos_scx_core_task_warn_disable_custody(p);
     }
 }
@@ -473,6 +490,9 @@ pub unsafe extern "C" fn __scx_disable_and_exit_task(sch: *mut scx_sched, p: *mu
         if lupos_scx_core_task_has_exit(sch) {
             lupos_scx_core_task_call_exit(sch, p, args);
         }
+        // After ops.disable() and ops.exit_task() have seen the final values.
+        // ops.exit_task() can still write them while p is on sch.
+        scx_reset_task_fields(lupos_scx_core_task_rq(p), p);
     }
 }
 
@@ -645,19 +665,21 @@ pub unsafe extern "C" fn scx_fork(p: *mut task_struct, kargs: *mut kernel_clone_
 /// may cross either C ABI boundary or bypass guard destruction.
 #[no_mangle]
 pub unsafe extern "C" fn scx_post_fork(p: *mut task_struct) {
-    // SAFETY: READY precedes optional rq-locked enable. Task publication and
+    // SAFETY: Only this moves p from INIT to READY. Until then, a class switch
+    // or a re-home leaves enabling p to us. Set READY and test the class under
+    // the rq lock they hold, so that neither can run in between. Publication and
     // optional hash insertion share the exact native raw_spinlock_irq guard,
     // which uses refcounted interrupt disabling in the pinned headers. Its
     // destructor completes before the fork semaphore is released.
     unsafe {
         if lupos_scx_core_init_task_enabled() {
+            let mut rf = MaybeUninit::<rq_flags>::uninit();
+            let rq = lupos_scx_core_task_rq_lock(p, rf.as_mut_ptr());
             scx_set_task_state(p, SCX_TASK_READY);
             if scx_shared_class_read(p) == lupos_scx_core_ext_class() {
-                let mut rf = MaybeUninit::<rq_flags>::uninit();
-                let rq = lupos_scx_core_task_rq_lock(p, rf.as_mut_ptr());
                 scx_enable_task(lupos_scx_core_task_sched(p), p);
-                lupos_scx_core_task_rq_unlock(rq, p, rf.as_mut_ptr());
             }
+            lupos_scx_core_task_rq_unlock(rq, p, rf.as_mut_ptr());
         }
         lupos_scx_core_task_post_fork_publish(p);
         lupos_scx_core_task_fork_up_read();
@@ -729,28 +751,30 @@ pub(crate) unsafe fn task_dead_and_done(p: *mut task_struct) -> bool {
 /// raw_spinlock_irqsave scoped guard and later task_rq_lock; task/hash reader
 /// lifetime protection remains. The guard/body C ABI calls must return normally
 /// without unwinding or bypassing the native guard destructor.
-/// The original state read before rq locking is retained, including concurrent
-/// init completion; see scx_get_task_state's unresolved race qualification.
 #[no_mangle]
 pub unsafe extern "C" fn sched_ext_dead(p: *mut task_struct) {
     // SAFETY: List/hash removal completes before rq acquisition. INIT_BEGIN
     // skips ops because init is still running, then marks DEAD for its owner's
-    // post-init cancellation. NONE tasks retain the original no-mark behavior.
+    // post-init cancellation.
     unsafe {
-        lupos_scx_core_task_dead_unpublish(p);
-        if scx_get_task_state(p) != SCX_TASK_NONE {
-            let mut rf = MaybeUninit::<rq_flags>::uninit();
-            let rq = lupos_scx_core_task_rq_lock(p, rf.as_mut_ptr());
-            if scx_get_task_state(p) != SCX_TASK_INIT_BEGIN {
-                scx_disable_and_exit_task(lupos_scx_core_task_sched(p), p);
-            }
-            scx_set_task_state(p, SCX_TASK_DEAD);
-            lupos_scx_core_task_rq_unlock(rq, p, rf.as_mut_ptr());
+        if lupos_scx_core_task_dead_unpublish(p) {
+            return;
         }
+        let mut rf = MaybeUninit::<rq_flags>::uninit();
+        let rq = lupos_scx_core_task_rq_lock(p, rf.as_mut_ptr());
+        if scx_get_task_state(p) != SCX_TASK_INIT_BEGIN {
+            scx_disable_and_exit_task(lupos_scx_core_task_sched(p), p);
+        }
+        scx_set_task_state(p, SCX_TASK_DEAD);
+        lupos_scx_core_task_rq_unlock(rq, p, rf.as_mut_ptr());
     }
 }
 
 /// Unpublish a dead task inside the original native scoped guard.
+///
+/// Returns true if sched_ext is disabled and the task is finished with. p is then
+/// NONE with no scheduler and, being off the task list, can't be picked up by a
+/// racing root enable, so the rq lock isn't needed.
 ///
 /// # Safety
 /// Only the synchronous dead-task native guard adapter calls this body. It
@@ -758,7 +782,7 @@ pub unsafe extern "C" fn sched_ext_dead(p: *mut task_struct) {
 /// remains pinned through removal and every original hash/RCU reader lifetime.
 /// Return normally without unwinding, sleeping or releasing the adapter's lock.
 #[no_mangle]
-pub unsafe extern "C" fn lupos_scx_core_task_dead_unpublish_body(p: *mut task_struct) {
+pub unsafe extern "C" fn lupos_scx_core_task_dead_unpublish_body(p: *mut task_struct) -> bool {
     // SAFETY: List/hash removal stays in Rust under the exact native guard.
     // Its destructor runs before sched_ext_dead tests state or takes p's rq.
     unsafe {
@@ -766,6 +790,11 @@ pub unsafe extern "C" fn lupos_scx_core_task_dead_unpublish_body(p: *mut task_st
         if lupos_scx_core_tid_to_task_enabled() {
             lupos_scx_core_task_tid_remove(p);
         }
+        if scx_enable_state() == SCX_DISABLED {
+            scx_set_task_state(p, SCX_TASK_DEAD);
+            return true;
+        }
+        false
     }
 }
 
@@ -818,7 +847,11 @@ pub unsafe extern "C" fn lupos_scx_core_task_switching_to_body(rq: *mut rq, p: *
         if task_dead_and_done(p) {
             return;
         }
-        scx_enable_task(sch, p);
+        // A task being forked is INIT until scx_post_fork(), which enables it if
+        // it is on the ext class by then.
+        if scx_get_task_state(p) != SCX_TASK_INIT {
+            scx_enable_task(sch, p);
+        }
         // The cid form gets its mask from scx_enable_task().
         if !lupos_scx_core_is_cid_type() && lupos_scx_core_task_has_cpumask(sch) {
             scx_call_op_set_cpumask(sch, rq, p, (*p).cpus_ptr.cast_mut());
@@ -832,14 +865,21 @@ pub unsafe extern "C" fn lupos_scx_core_task_switching_to_body(rq: *mut rq, p: *
 /// The original class-switch protocol holds p's rq and associated scheduler
 /// lifetime; any SCX task state still present belongs to this transition.
 #[no_mangle]
-pub unsafe extern "C" fn lupos_scx_core_task_switched_from_body(_rq: *mut rq, p: *mut task_struct) {
+pub unsafe extern "C" fn lupos_scx_core_task_switched_from_body(rq: *mut rq, p: *mut task_struct) {
     // SAFETY: NONE is intentionally skipped after the dead-task test, avoiding
-    // a bogus NONE-to-READY transition during parent teardown handback.
+    // a bogus NONE-to-READY transition during parent teardown handback. INIT
+    // means p is being forked and hasn't been enabled.
     unsafe {
+        // A class change of the running task put p with no successor, which
+        // leaves the rq's sched set.
+        if lupos_scx_core_enq_task_current_donor(rq, p) {
+            lupos_scx_core_pick_cid_sched_update(rq, ptr::null_mut());
+        }
         if task_dead_and_done(p) {
             return;
         }
-        if scx_get_task_state(p) == SCX_TASK_NONE {
+        let state = scx_get_task_state(p);
+        if state == SCX_TASK_NONE || state == SCX_TASK_INIT {
             return;
         }
         scx_disable_task(lupos_scx_core_task_sched(p), p);
@@ -888,6 +928,12 @@ pub unsafe extern "C" fn task_should_scx(policy: c_int) -> bool {
     // can route forks to skipped fair class and deadlock teardown/helper spawn.
     unsafe {
         if !lupos_scx_core_task_enabled() {
+            return false;
+        }
+        // Enabling the static key patches its call sites one by one. Wait until
+        // all of them are patched before routing tasks to SCX, so that
+        // __schedule() never sees it disabled with a task on SCX.
+        if !lupos_scx_core_task_switch_enabled_acquire() {
             return false;
         }
         if lupos_scx_core_switching_all_read_once() {

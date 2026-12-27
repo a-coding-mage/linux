@@ -83,6 +83,7 @@ pub unsafe extern "C" fn migrate_misplaced_folio_prepare(
 #[no_mangle]
 pub unsafe extern "C" fn migrate_misplaced_folio(folio: *mut folio, node: c_int) -> c_int {
     let pgdat = node_data(node);
+    let src_node = folio_nid(folio);
     let mut nr_succeeded: c_uint = 0;
     let mut migratepages: list_head = zeroed();
     init_list_head(&mut migratepages);
@@ -105,7 +106,7 @@ pub unsafe extern "C" fn migrate_misplaced_folio(folio: *mut folio, node: c_int)
         count_vm_numa_events(NUMA_PAGE_MIGRATE, nr_succeeded as _);
         count_memcg_events(memcg, NUMA_PAGE_MIGRATE, nr_succeeded as _);
         if numa_balancing_mode() & RUST_MIGRATE_NUMA_BALANCING_MEMORY_TIERING as c_int != 0
-            && !node_is_toptier(folio_nid(folio))
+            && !node_is_toptier(src_node)
             && node_is_toptier(node)
         {
             mod_lruvec_state(lruvec, PGPROMOTE_SUCCESS, nr_succeeded as c_long);

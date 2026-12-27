@@ -183,12 +183,19 @@ unsafe fn folio_wait_bit_common(
         delayacct_thrashing_end(in_thrashing.as_mut_ptr());
         psi_memstall_leave(pflags.as_mut_ptr());
     }
-    let mask = if behavior == Behavior::Exclusive {
-        RUST_FILEMAP_WQ_FLAG_DONE
+    // WOKEN is sufficient for a non-exclusive waiter, but an exclusive one must also acquire
+    // the bit.
+    let success = if behavior == Behavior::Exclusive {
+        // We might have just been woken up and the waker will not wake up anybody else. If we
+        // ignore that now, the remaining waiters may not get woken up: take the bit now if it
+        // is still free.
+        (*wait).flags & RUST_FILEMAP_WQ_FLAG_DONE != 0
+            || ((*wait).flags & RUST_FILEMAP_WQ_FLAG_WOKEN != 0
+                && !test_and_set_bit(bit_nr as c_ulong, folio_flags_field(folio)))
     } else {
-        RUST_FILEMAP_WQ_FLAG_WOKEN
+        (*wait).flags & RUST_FILEMAP_WQ_FLAG_WOKEN != 0
     };
-    if (*wait).flags & mask != 0 {
+    if success {
         0
     } else {
         -(EINTR as c_int)

@@ -319,6 +319,7 @@ unsafe fn prepare_nsset(flags: c_uint, nsset: *mut nsset) -> c_int {
     // current's setns context; this function owns partial preparation cleanup.
     unsafe {
         let me = current();
+        (*nsset).flags = flags;
         (*nsset).nsproxy = create_new_namespaces(0, me, current_user_ns(), b::rust_nsproxy_task_fs(me));
         // Allocation failure owns no cleanup. In particular, never free ERR_PTR.
         if b::rust_nsproxy_is_err_nsproxy((*nsset).nsproxy) {
@@ -332,8 +333,6 @@ unsafe fn prepare_nsset(flags: c_uint, nsset: *mut nsset) -> c_int {
             (*nsset).fs = copy_fs_struct(b::rust_nsproxy_task_fs(me));
             if (*nsset).fs.is_null() { put_nsset(nsset); return -ENOMEM; }
         }
-        // Preserve the C oracle's publication point, including partial-state unwind.
-        (*nsset).flags = flags;
         0
     }
 }

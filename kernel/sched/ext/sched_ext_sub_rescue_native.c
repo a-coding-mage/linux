@@ -35,7 +35,9 @@ void lupos_scx_sub_timer_setup(struct rq *rq)
 {
 	timer_setup(&rq->scx.rescue.timer, scx_rescue_timerfn, TIMER_PINNED);
 }
-void lupos_scx_sub_set_slice(struct task_struct *p, u64 slice) { scx_set_task_slice(p, slice); }
+bool lupos_scx_sub_set_slice(struct task_struct *p, u64 slice) { return scx_set_task_slice(p, slice); }
+bool lupos_scx_sub_warn_slice_refused(bool accepted) { return WARN_ON_ONCE(!accepted); }
+struct scx_sched *lupos_scx_sub_exec_sched(struct scx_sched *sch, s32 cpu) { return scx_exec_sched(sch, cpu); }
 void lupos_scx_sub_warn_rescue_current(struct rq *rq) { WARN_ON_ONCE(rq->scx.rescue.curr); }
 struct task_struct *lupos_scx_sub_dsq_first(struct scx_dispatch_q *dsq)
 {

@@ -63,6 +63,23 @@ void lupos_scx_sub_call_ecaps_op(struct scx_sched *sch, struct rq *rq, s32 cpu, 
 	SCX_CALL_OP(sch, sub_ecaps_updated, rq, scx_cpu_arg(cpu), old, caps);
 }
 void lupos_scx_sub_ps_lock(struct scx_pshard *ps) { raw_spin_lock(&ps->lock); }
+unsigned long lupos_scx_sub_ps_lock_irqsave(struct scx_pshard *ps)
+{
+	unsigned long flags;
+
+	raw_spin_lock_irqsave(&ps->lock, flags);
+	return flags;
+}
+void lupos_scx_sub_ps_unlock_irqrestore(struct scx_pshard *ps, unsigned long flags)
+{
+	raw_spin_unlock_irqrestore(&ps->lock, flags);
+}
+bool lupos_scx_sub_has_child_ecaps_op(struct scx_sched *parent) { return SCX_HAS_OP(parent, sub_child_ecaps_updated); }
+void lupos_scx_sub_call_child_ecaps_op(struct scx_sched *parent, struct rq *rq, u64 cgroup_id,
+				       s32 cpu, u64 old, u64 caps)
+{
+	SCX_CALL_OP(parent, sub_child_ecaps_updated, rq, cgroup_id, scx_cpu_arg(cpu), old, caps);
+}
 void lupos_scx_sub_ps_lock_nested(struct scx_pshard *ps) { raw_spin_lock_nested(&ps->lock, SINGLE_DEPTH_NESTING); }
 void lupos_scx_sub_ps_unlock(struct scx_pshard *ps) { raw_spin_unlock(&ps->lock); }
 bool lupos_scx_sub_enabled(void) { return scx_enabled(); }

@@ -35,6 +35,7 @@ struct msg_receiver {
  int r_mode;
  long r_msgtype, r_maxsize;
  struct msg_msg *r_msg;
+	bool r_expunge;
 };
 struct msg_sender {
  struct list_head list;

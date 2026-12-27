@@ -239,7 +239,11 @@ pub unsafe extern "C" fn ksmbd_has_stream_without_delete_share(fp: *mut ksmbd_fi
         node = (*node).next;
         if prev == fp || !ksmbd_stream_fd(prev) { continue; }
         if rvc_file_inode((*fp).filp) != rvc_file_inode((*prev).filp) { continue; }
-        if (*prev).saccess & RVC_SHARE_DELETE == 0 { ret = true; break; }
+        // A stream open with none of the checked rights, implied writes
+        // included, never conflicts.
+        if (*prev).saccess & RVC_SHARE_DELETE == 0
+            && ksmbd_sharing_daccess(prev) & RVC_SHARE_CHECKED_ACCESS != 0
+        { ret = true; break; }
     }
     up_read(addr_of_mut!((*ci).m_lock));
     ret

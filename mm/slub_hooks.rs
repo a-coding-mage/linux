@@ -427,14 +427,14 @@ unsafe fn slab_free_hook(
     if rust_slub_kfence_free(x) {
         return false;
     }
-    if rust_slub_kasan_slab_pre_free(s, x) {
+    if rust_slub_kasan_slab_pre_free(s, x, after_rcu_delay) {
         return false;
     }
     #[cfg(CONFIG_SLUB_RCU_DEBUG)]
     if still_accessible {
         let delayed = rust_slub_kmalloc_rcu_delayed().cast::<rcu_delayed_free>();
         if !delayed.is_null() {
-            rust_slub_kasan_record_aux_stack(x);
+            rust_slub_kasan_mark_rcu_free_pending(x);
             (*delayed).object = x;
             call_rcu(
                 addr_of_mut!((*delayed).head),

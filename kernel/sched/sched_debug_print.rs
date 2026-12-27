@@ -192,6 +192,7 @@ pub unsafe extern "C" fn print_cfs_rq(m: *mut seq_file, cpu: c_int, cfs_rq: *mut
         out!(m, 1115, "  .%-30s: %lu\n", cstr!("tg_load_avg_contrib"), (*cfs_rq).tg_load_avg_contrib);
         out!(m, 1117, "  .%-30s: %ld\n", cstr!("tg_load_avg"), b::lupos_debug_atomic_long_read(addr_of!((*(*cfs_rq).tg).load_avg)));
         out!(m, 1119, "  .%-30s: %lu\n", cstr!("h_load"), (*cfs_rq).h_load);
+        out!(m, 1121, "  .%-30s: %d\n", cstr!("idle"), (*cfs_rq).idle);
     }
     #[cfg(CONFIG_CFS_BANDWIDTH)] {
         out!(m, 1123, "  .%-30s: %d\n", cstr!("throttled"), b::lupos_debug_cfs_throttled(cfs_rq) as c_int);

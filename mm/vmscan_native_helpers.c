@@ -187,8 +187,7 @@ void rust_vs_try_to_unmap_flush_dirty(void) { try_to_unmap_flush_dirty(); }
 struct swap_info_struct * rust_vs___swap_entry_to_info(swp_entry_t entry) { return __swap_entry_to_info(entry); }
 struct swap_cluster_info * rust_vs_swap_cluster_get_and_lock_irq(struct folio *f) { return swap_cluster_get_and_lock_irq(f); }
 void rust_vs_swap_cluster_unlock_irq(struct swap_cluster_info *ci) { swap_cluster_unlock_irq(ci); }
-void rust_vs___memcg1_swapout(struct folio *f, struct swap_cluster_info *ci) { __memcg1_swapout(f, ci); }
-void rust_vs___swap_cache_del_folio(struct swap_cluster_info *ci, struct folio *f, swp_entry_t entry, void *shadow) { __swap_cache_del_folio(ci, f, entry, shadow); }
+void rust_vs___swap_cache_del_folio(struct swap_cluster_info *ci, struct folio *f, swp_entry_t entry, void *shadow, bool reclaim) { __swap_cache_del_folio(ci, f, entry, shadow, reclaim); }
 int rust_vs_swap_writeout(struct swap_io_ctx *ctx, struct folio *f) { return swap_writeout(ctx, f); }
 void rust_vs_swap_write_submit(struct swap_io_ctx *ctx) { swap_write_submit(ctx); }
 bool rust_vs_shmem_mapping(struct address_space *m) { return shmem_mapping(m); }

@@ -109,6 +109,7 @@ bool rust_zcrx_pp_unref_and_test(netmem_ref n);
 void rust_zcrx_pp_ref(netmem_ref n);
 void rust_zcrx_pp_fragment(netmem_ref n, long nr);
 bool rust_zcrx_pp_dma_map(struct page_pool *pp);
+void rust_zcrx_pp_disable_dma_sync(struct page_pool *pp);
 void *rust_zcrx_kzalloc(size_t size);
 void *rust_zcrx_kmalloc_array(size_t nr, size_t size);
 void *rust_zcrx_kvmalloc_array(size_t nr, size_t size);

@@ -54,7 +54,7 @@ unsafe fn find_vma_and_prepare_anon(mm: *mut mm_struct, addr: c_ulong) -> *mut v
     if v.is_null() {
         return err_ptr(ENOENT);
     }
-    if vflags(v) & RUST_UFFD_VM_SHARED == 0 && anon_vma_prepare(v) != 0 {
+    if vma_is_cow_mapping(v) && anon_vma_prepare(v) != 0 {
         return err_ptr(ENOMEM);
     }
     v
@@ -63,7 +63,7 @@ unsafe fn find_vma_and_prepare_anon(mm: *mut mm_struct, addr: c_ulong) -> *mut v
 unsafe fn uffd_lock_vma(mm: *mut mm_struct, address: c_ulong) -> *mut vm_area_struct {
     let mut v = lock_vma_under_rcu(mm, address);
     if !v.is_null() {
-        if vflags(v) & RUST_UFFD_VM_SHARED == 0 && (*v).anon_vma.is_null() {
+        if vma_is_cow_mapping(v) && (*v).anon_vma.is_null() {
             vma_end_read(v);
         } else {
             return v;
@@ -217,6 +217,8 @@ unsafe fn mfill_atomic_install_pte(
         error(EFAULT)
     } else if !pte_none(old) && !pte_is_uffd_marker(old) {
         error(EEXIST)
+    } else if cached && folio_ref_count_over_limit(folio) {
+        error(ENOMEM)
     } else {
         if cached {
             folio_add_file_rmap_pte(folio, p, v);
@@ -668,22 +670,27 @@ unsafe fn mwriteprotect_range(
     down_read(addr_of_mut!((*c).map_changing_lock));
     let mut ret = error(EAGAIN) as c_long;
     if atomic_read(addr_of!((*c).mmap_changing)) == 0 {
+        // Validate every spanned VMA before changing any of them, so an invalid range is
+        // rejected without changing part of it.
         ret = error(ENOENT) as c_long;
-        loop {
+        let valid = loop {
+            let v = vma_find(&mut i, end);
+            if v.is_null() {
+                break true;
+            }
+            if !userfaultfd_wp(v) {
+                break false;
+            }
+            if is_vm_hugetlb_page(v) && (start | len) & (vma_kernel_pagesize(v) - 1) != 0 {
+                ret = error(EINVAL) as c_long;
+                break false;
+            }
+        };
+        vma_iter_set(&mut i, start);
+        while valid {
             let v = vma_find(&mut i, end);
             if v.is_null() {
                 break;
-            }
-            if !userfaultfd_wp(v) {
-                ret = error(ENOENT) as c_long;
-                break;
-            }
-            if is_vm_hugetlb_page(v) {
-                ret = error(EINVAL) as c_long;
-                let mask = vma_kernel_pagesize(v) - 1;
-                if (start | len) & mask != 0 {
-                    break;
-                }
             }
             let a = core::cmp::max(vstart(v), start);
             let b = core::cmp::min(vend(v), end);

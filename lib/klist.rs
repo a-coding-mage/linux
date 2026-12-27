@@ -36,7 +36,9 @@
 // Dependencies: linux/klist.h, linux/export.h, linux/sched.h.
 
 use core::mem::offset_of;
-use core::ptr::{addr_of, addr_of_mut, null_mut, read_volatile, write_volatile};
+use core::ptr::{addr_of_mut, null_mut};
+use core::sync::atomic::AtomicI32;
+use core::sync::atomic::Ordering::{Acquire, Release};
 use kernel::bindings::{get_current, klist, klist_iter, klist_node, kref, list_head, mb, schedule,
                        task_struct, wake_up_process};
 use kernel::ffi::{c_int, c_ulong, c_void};
@@ -44,6 +46,7 @@ use kernel::ffi::{c_int, c_ulong, c_void};
 /// Callback type of `struct klist`'s `get` and `put` members.
 type KlistNodeFn = Option<unsafe extern "C" fn(*mut klist_node)>;
 
+#[allow(improper_ctypes)]
 extern "C" {
     fn lupos_klist_lock_init(k: *mut klist);
     fn lupos_klist_lock(k: *mut klist);
@@ -62,6 +65,8 @@ extern "C" {
     fn lupos_klist_kref_dec_and_test(kref: *mut kref) -> bool;
     fn lupos_klist_set_current_uninterruptible();
     fn lupos_klist_set_current_running();
+    fn lupos_klist_get_task(p: *mut task_struct);
+    fn lupos_klist_put_task(p: *mut task_struct);
     fn lupos_klist_warn_set_dead();
     fn lupos_klist_warn_kill_dead();
     fn lupos_klist_warn_release_live();
@@ -282,6 +287,7 @@ unsafe fn klist_release(kref: *mut kref) {
             lupos_klist_warn_release_live();
         }
         lupos_klist_list_del(addr_of_mut!((*n).n_node));
+        knode_set_klist(n, null_mut());
         lupos_klist_remove_lock();
         let head = addr_of_mut!(KLIST_REMOVE_WAITERS);
         let mut pos = (*head).next;
@@ -290,15 +296,18 @@ unsafe fn klist_release(kref: *mut kref) {
             let waiter = pos.byte_sub(offset_of!(KlistWaiter, list)).cast::<KlistWaiter>();
 
             if (*waiter).node == n {
+                let p = (*waiter).process;
+                lupos_klist_get_task(p);
                 lupos_klist_list_del(addr_of_mut!((*waiter).list));
-                write_volatile(addr_of_mut!((*waiter).woken), 1);
+                // Publish only after the final waiter and n accesses.
+                AtomicI32::from_ptr(addr_of_mut!((*waiter).woken)).store(1, Release);
                 mb();
-                wake_up_process((*waiter).process);
+                wake_up_process(p);
+                lupos_klist_put_task(p);
             }
             pos = tmp;
         }
         lupos_klist_remove_unlock();
-        knode_set_klist(n, null_mut());
     }
 }
 
@@ -381,7 +390,8 @@ pub unsafe extern "C" fn klist_remove(n: *mut klist_node) {
 
         loop {
             lupos_klist_set_current_uninterruptible();
-            if read_volatile(addr_of!(waiter.woken)) != 0 {
+            // Pairs with the release store in klist_release().
+            if AtomicI32::from_ptr(addr_of_mut!(waiter.woken)).load(Acquire) != 0 {
                 break;
             }
             schedule();

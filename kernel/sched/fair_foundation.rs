@@ -267,7 +267,8 @@ unsafe fn se_is_idle(se: *mut b::sched_entity) -> c_int {
     // original C caller-side synchronization required by this operation.
     unsafe {
         if b::rust_fair_entity_is_task(se) {
-            b::rust_fair_task_has_idle_policy(b::rust_fair_task_of(se)) as c_int
+            (b::rust_fair_task_has_idle_policy(b::rust_fair_task_of(se)) as c_int != 0
+                || cfs_rq_is_idle(b::rust_fair_cfs_rq_of(se)) != 0) as c_int
         } else {
             cfs_rq_is_idle(b::rust_fair_group_cfs_rq(se))
         }
@@ -2232,10 +2233,8 @@ unsafe fn set_delayed(mut se: *mut b::sched_entity) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        if !b::rust_fair_entity_is_task(se) {
-            (*se).sched_delayed = 1;
-            return;
-        }
+        // Only tasks can be delayed.
+        b::rust_fair_warn_set_delayed_1(!b::rust_fair_entity_is_task(se));
         // Drop a task leaving the runnable set, before sched_delayed is set.
         // clear_delayed() mirrors this after clearing the flag.
         pref_llc_running_dec(
@@ -2250,14 +2249,20 @@ unsafe fn set_delayed(mut se: *mut b::sched_entity) {
         }
     }
 }
+unsafe fn __clear_delayed(se: *mut b::sched_entity) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        // Only tasks can be delayed.
+        b::rust_fair_warn_clear_delayed_1(!b::rust_fair_entity_is_task(se));
+        (*se).sched_delayed = 0;
+    }
+}
 unsafe fn clear_delayed(mut se: *mut b::sched_entity) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        (*se).sched_delayed = 0;
-        if !b::rust_fair_entity_is_task(se) {
-            return;
-        }
+        __clear_delayed(se);
         // Re-add on wake. On a final delayed dequeue account_llc_dequeue()
         // already cleared pref_llc_queued, so this does nothing.
         pref_llc_running_inc(
@@ -2635,7 +2640,8 @@ unsafe fn dequeue_throttled_task(p: *mut b::task_struct, flags: c_int) {
     unsafe {
         b::rust_fair_warn_dequeue_throttled_task_1((*p).se.on_rq != 0);
         b::rust_fair_list_del_init(addr_of_mut!((*p).throttle_node));
-        if flags & b::DEQUEUE_SLEEP as c_int != 0 {
+        // Task blocked after throttling or is leaving the fair class.
+        if flags & (b::DEQUEUE_SLEEP | b::DEQUEUE_CLASS) as c_int != 0 {
             (*p).throttled = false;
             return;
         }
@@ -5133,6 +5139,7 @@ unsafe fn update_task_scan_period(p: *mut b::task_struct, shared: c_ulong, priva
             );
             (*(*p).mm).__bindgen_anon_1.numa_next_scan = b::rust_fair_jiffies()
                 .wrapping_add(b::rust_fair_msecs_to_jiffies((*p).numa_scan_period));
+            core::ptr::write_bytes(addr_of_mut!((*p).numa_faults_locality), 0, 1);
             return;
         }
         let slot = (*p).numa_scan_period.wrapping_add(9) / 10;

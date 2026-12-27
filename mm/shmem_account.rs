@@ -96,6 +96,12 @@ unsafe fn shmem_inode_unacct_blocks(inode: *mut inode, pages: c_long) {
     shmem_unacct_blocks((*info).flags, pages);
 }
 #[no_mangle]
+pub unsafe extern "C" fn shmem_file(file: *mut file) -> bool {
+    !file.is_null()
+        && (*rust_shmem_inode_fop_ptr(file_inode(file)))
+            == addr_of!(rust_shmem_data_shmem_file_operations)
+}
+#[no_mangle]
 pub unsafe extern "C" fn shmem_mapping(mapping: *const address_space) -> bool {
     (*mapping).a_ops == addr_of!(rust_shmem_data_shmem_aops)
 }

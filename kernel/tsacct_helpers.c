@@ -13,6 +13,7 @@
 #include <linux/sched/cputime.h>
 #include <linux/sched/mm.h>
 #include <linux/sched/signal.h>
+#include <linux/timekeeping.h>
 #include <linux/taskstats.h>
 
 /* The same as Ids in kernel/tsacct.rs */
@@ -35,6 +36,8 @@ const u64 lupos_tsacct_tick_nsec = TICK_NSEC;
 
 void lupos_tsacct_get_ids(struct user_namespace *user_ns, struct pid_namespace *pid_ns,
 			  struct task_struct *tsk, struct lupos_tsacct_ids *ids);
+u64 lupos_tsacct_group_start_time(struct task_struct *tsk);
+s64 lupos_tsacct_start_seconds(struct task_struct *tsk);
 void lupos_tsacct_cputime(struct task_struct *tsk, u64 *utime, u64 *stime);
 void lupos_tsacct_cputime_scaled(struct task_struct *tsk, u64 *utime, u64 *stime);
 unsigned long lupos_tsacct_rss(struct mm_struct *mm);
@@ -57,6 +60,25 @@ void lupos_tsacct_get_ids(struct user_namespace *user_ns, struct pid_namespace *
 	ids->uid = from_kuid_munged(user_ns, tcred->uid);
 	ids->gid = from_kgid_munged(user_ns, tcred->gid);
 	rcu_read_unlock();
+}
+
+u64 lupos_tsacct_group_start_time(struct task_struct *tsk)
+{
+	u64 start;
+
+	rcu_read_lock();
+	start = (pid_alive(tsk) ? tsk->group_leader : tsk)->start_time;
+	rcu_read_unlock();
+	return start;
+}
+
+s64 lupos_tsacct_start_seconds(struct task_struct *tsk)
+{
+	struct timespec64 btime;
+
+	getboottime64(&btime);
+	btime = timespec64_add(btime, ns_to_timespec64(tsk->start_boottime));
+	return btime.tv_sec;
 }
 
 void lupos_tsacct_cputime(struct task_struct *tsk, u64 *utime, u64 *stime)

@@ -205,6 +205,18 @@ unsafe fn copy_present_ptes(
     let page = vm_normal_page(src_vma, addr, pte);
     if !page.is_null() {
         let folio = rust_memory_page_folio(page);
+        if !rust_memory_folio_test_anon(folio) && rust_memory_folio_ref_count_over_limit(folio) {
+            // VM_MIXEDMAP may contain pages inserted by a driver at mmap time, with
+            // no fault handler to restore a missing PTE.
+            if rust_memory_vma_vm_flags(dst_vma) & RUST_MEMORY_VM_MIXEDMAP != 0
+                || rust_memory_userfaultfd_pte_rwp(dst_vma, pte)
+            {
+                return -(ENOMEM as c_int);
+            }
+            // Preserve uffd-wp protection when faulting the page back in.
+            cond_install_uffd_wp_ptes(dst_vma, addr, dst_pte, pte, 1);
+            return 1;
+        }
         if (*prealloc).is_null() && rust_memory_folio_test_large(folio) && max_nr != 1 {
             if rust_memory_vma_vm_flags(src_vma) & RUST_MEMORY_VM_SHARED == 0 {
                 flags |= RUST_MEMORY_FPB_RESPECT_DIRTY as fpb_t;
@@ -368,7 +380,7 @@ unsafe fn copy_pte_range(
                         rss.as_mut_ptr(),
                         &mut prealloc,
                     );
-                    if ret == -(EAGAIN as c_int) || ret == -(EHWPOISON as c_int) {
+                    if ret < 0 {
                         break;
                     }
                     if !prealloc.is_null() {
@@ -399,7 +411,10 @@ unsafe fn copy_pte_range(
                 break 'again;
             }
             entry.val = 0;
-        } else if ret == -(EBUSY as c_int) || ret == -(EHWPOISON as c_int) {
+        } else if ret == -(EBUSY as c_int)
+            || ret == -(ENOMEM as c_int)
+            || ret == -(EHWPOISON as c_int)
+        {
             break 'again;
         } else if ret == -(EAGAIN as c_int) {
             prealloc = folio_prealloc(src_mm, src_vma, addr, false);
@@ -476,7 +491,6 @@ unsafe fn copy_pud_range(
     end: c_ulong,
 ) -> c_int {
     let dst_mm = (*dst_vma).vm_mm;
-    let src_mm = (*src_vma).vm_mm;
     let mut dst_pud = rust_memory_pud_alloc(dst_mm, dst_p4d, addr);
     if dst_pud.is_null() {
         return -(ENOMEM as c_int);
@@ -492,7 +506,7 @@ unsafe fn copy_pud_range(
                 next.wrapping_sub(addr) != RUST_MEMORY_HPAGE_PUD_SIZE,
                 src_vma,
             );
-            let err = rust_memory_copy_huge_pud(dst_mm, src_mm, dst_pud, src_pud, addr, src_vma);
+            let err = rust_memory_copy_huge_pud(dst_vma, src_vma, dst_pud, src_pud, addr);
             if err == -(ENOMEM as c_int) {
                 return -(ENOMEM as c_int);
             }

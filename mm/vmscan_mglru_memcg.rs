@@ -159,8 +159,12 @@ unsafe fn __lru_gen_reparent_memcg(
     let c = addr_of_mut!((*child).lrugen);
     let p = addr_of_mut!((*parent).lrugen);
     let lru = typ as u32 * LRU_INACTIVE_FILE as u32;
-    for i in 0..get_nr_gens(child, typ) {
-        let gen = lru_gen_from_seq((*c).max_seq.wrapping_sub(i as ULong)) as usize;
+    // Move all lists, not only the gens from min_seq to max_seq. An earlier reparenting
+    // can leave a folio whose gen is older than the list it is on. Once min_seq passes
+    // that gen, sort_folio() puts the folio on the list for max_seq + 1, where it stays
+    // until the next aging. If that list were skipped, the folio would stay behind on a
+    // memcg that is about to be freed.
+    for gen in 0..MAX_NR_GENS as usize {
         let nr = (*c).nr_pages[gen][typ][zone];
         let ca = if lru_gen_is_active(child, gen as i32) {
             LRU_ACTIVE as u32

@@ -35,4 +35,4 @@ FAIR_WARNING(rust_fair_warn_switched_to_fair_1)
 #line 15257 "kernel/sched/fair.c"
 FAIR_WARNING(rust_fair_warn_set_next_task_fair_1)
 #line 15482 "kernel/sched/fair.c"
-FAIR_WARNING(rust_fair_warn_sched_group_set_idle_1)
+FAIR_WARNING(rust_fair_warn_enqueue_task_fair_1)

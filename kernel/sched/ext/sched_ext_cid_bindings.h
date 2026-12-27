@@ -60,6 +60,7 @@ u32 lupos_scx_cid_mask_scan(u32 offset, const struct cpumask *mask);
 u32 lupos_scx_cid_mask_scan_limit(void);
 u32 lupos_scx_cid_possible_cpu_scan(u32 offset);
 u32 lupos_scx_cid_possible_cpu_limit(void);
+u32 lupos_scx_cid_mask_first_and(const struct cpumask *a, const struct cpumask *b);
 u32 lupos_scx_cid_mask_first(const struct cpumask *mask);
 u32 lupos_scx_cid_mask_weight(const struct cpumask *mask);
 bool lupos_scx_cid_mask_empty(const struct cpumask *mask);
@@ -70,7 +71,7 @@ void lupos_scx_cid_mask_clear(s32 cpu, struct cpumask *mask);
 void lupos_scx_cid_mask_copy(struct cpumask *dst, const struct cpumask *src);
 void lupos_scx_cid_mask_and(struct cpumask *dst, const struct cpumask *a,
 			  const struct cpumask *b);
-s32 lupos_scx_cid_with_build_masks(struct scx_cid_tables *tbls, u32 shard_size);
+s32 lupos_scx_cid_with_build_masks(struct scx_sched *sch, struct scx_cid_tables *tbls, u32 shard_size);
 void lupos_scx_cid_with_seen(const s32 *cpu_to_cid, u32 cpu_count,
 			   const s32 *shard_start, u32 shard_count,
 			   const struct bpf_prog_aux *aux);
@@ -99,6 +100,7 @@ bool lupos_scx_cid_warn_llc(bool condition);
 bool lupos_scx_cid_warn_core(bool condition);
 void lupos_scx_cid_warn_cache(const struct cpumask *mask);
 void lupos_scx_cid_warn_notopo(const struct cpumask *mask);
+void lupos_scx_cid_error_core_size(struct scx_sched *sch, u32 nr_cpus);
 void lupos_scx_cid_error_invalid(struct scx_sched *sch, s32 cid);
 void lupos_scx_cid_error_cpu_count(struct scx_sched *sch, u32 expected, u32 got);
 void lupos_scx_cid_error_shard_count(struct scx_sched *sch, u32 count);
@@ -117,7 +119,7 @@ int lupos_scx_cid_register_syscall(void);
 
 /* Rust continuations; no old cid.c or ext.c algorithm is called. */
 void lupos_scx_cid_free_rcu(struct rcu_head *rcu);
-s32 lupos_scx_cid_build(struct scx_cid_tables *tbls, u32 shard_size,
+s32 lupos_scx_cid_build(struct scx_sched *sch, struct scx_cid_tables *tbls, u32 shard_size,
 		      struct cpumask *to_walk, struct cpumask *node_scratch,
 		      struct cpumask *llc_scratch, struct cpumask *core_scratch,
 		      struct cpumask *llc_fallback, struct cpumask *online_no_topo);

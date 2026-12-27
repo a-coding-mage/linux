@@ -261,6 +261,9 @@ pub unsafe extern "C" fn blk_mq_sched_try_insert_merge(q: *mut request_queue, rq
 unsafe fn blk_mq_sched_tags_teardown(q: *mut request_queue, flags: c_uint) {
     for_each_hctx!(q, hctx, index, { (*hctx).sched_tags = null_mut(); });
     if shared_tags(flags) { (*q).sched_shared_tags = null_mut(); }
+    lupos_sched_clear_sq_sched(q);
+    (*q).nr_requests = (*(*q).tag_set).queue_depth as _;
+    (*q).async_depth = (*(*q).tag_set).queue_depth as _;
 }
 
 #[no_mangle]

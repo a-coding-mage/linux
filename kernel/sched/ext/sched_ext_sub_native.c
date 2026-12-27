@@ -4,6 +4,32 @@
 #ifdef CONFIG_EXT_SUB_SCHED
 /* Only this sub-owner static key is defined here. Shared ext state stays external. */
 DEFINE_STATIC_KEY_FALSE(__scx_has_subs);
+/* On while a loaded sched implements ops.sub_cid_sched_updated(). */
+static DEFINE_STATIC_KEY_FALSE(__scx_ops_cid_sched_updated_enabled);
+bool lupos_scx_sub_cid_sched_updated_on(void)
+{
+	return static_branch_unlikely(&__scx_ops_cid_sched_updated_enabled);
+}
+void lupos_scx_sub_cid_sched_updated_set(bool on)
+{
+	if (on)
+		static_branch_enable(&__scx_ops_cid_sched_updated_enabled);
+	else
+		static_branch_disable(&__scx_ops_cid_sched_updated_enabled);
+}
+bool lupos_scx_sub_is_descendant(struct scx_sched *sch, struct scx_sched *ancestor)
+{
+	return scx_is_descendant(sch, ancestor);
+}
+bool lupos_scx_sub_has_cid_sched_op(struct scx_sched *sch) { return SCX_HAS_OP(sch, sub_cid_sched_updated); }
+void lupos_scx_sub_call_cid_sched_op(struct scx_sched *sch, struct rq *rq, s32 cid, u64 sched)
+{
+	SCX_CALL_OP(sch, sub_cid_sched_updated, rq, cid, sched);
+}
+void lupos_scx_sub_assert_cid_sched_rq(struct rq *rq) { lockdep_assert_rq_held(rq); }
+void lupos_scx_sub_assert_cid_sched_enable(void) { lockdep_assert_held(&scx_enable_mutex); }
+void lupos_scx_sub_assert_cid_sched_disable(void) { lockdep_assert_held(&scx_enable_mutex); }
+struct task_struct *lupos_scx_sub_rq_donor(struct rq *rq) { return rq->donor; }
 void lupos_scx_sub_cmask_init(struct scx_cmask *m, u32 base, u32 nr) { scx_cmask_init(m, base, nr); }
 void lupos_scx_sub_cmask_init_capacity(struct scx_cmask *m, u32 base, u32 nr, u32 capacity) { __scx_cmask_init(m, base, nr, capacity); }
 

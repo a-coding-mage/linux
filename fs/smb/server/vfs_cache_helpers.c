@@ -22,7 +22,6 @@ void rvc_atomic_dec(atomic_t *v) { atomic_dec(v); }
 bool rvc_atomic_inc_not_zero(atomic_t *v) { return atomic_inc_not_zero(v); }
 bool rvc_atomic_dec_and_test(atomic_t *v) { return atomic_dec_and_test(v); }
 bool rvc_atomic_sub_and_test(int i, atomic_t *v) { return atomic_sub_and_test(i, v); }
-void rvc_atomic_sub(int i, atomic_t *v) { atomic_sub(i, v); }
 void rvc_atomic_long_set(atomic_long_t *v, long i) { atomic_long_set(v, i); }
 long rvc_atomic_long_dec_return(atomic_long_t *v) { return atomic_long_dec_return(v); }
 void rvc_atomic_long_inc(atomic_long_t *v) { atomic_long_inc(v); }
@@ -97,3 +96,4 @@ void rvc_debug_reconnect(const char *name) { ksmbd_debug(SMB, "invalid name reco
 void rvc_err_durable(void *conn, void *tcon) { pr_err("Invalid durable fd [%p:%p]\n", conn, tcon); }
 void rvc_err_in_use(unsigned long long id) { pr_err("Still in use durable fd: %llu\n", id); }
 void rvc_err_cache(void) { pr_err("failed to allocate file cache\n"); }
+void rvc_share_config_put(struct ksmbd_share_config *share) { ksmbd_share_config_put(share); }

@@ -191,6 +191,14 @@ pub unsafe extern "C" fn generic_perform_write(iocb: *mut kiocb, i: *mut iov_ite
                 status = -(EINTR as c_long);
                 break 'write;
             }
+            // Some filesystems can extend i_size even when nothing was copied. Prefault writes
+            // beyond EOF to catch unreadable source buffers.
+            if pos > i_size_read(mapping_host(mapping))
+                && fault_in_iov_iter_readable(i, bytes) == bytes
+            {
+                status = -(EFAULT as c_long);
+                break 'write;
+            }
             let mut folio = MaybeUninit::<*mut folio>::uninit();
             status = (*a_ops).write_begin.unwrap_unchecked()(
                 iocb,

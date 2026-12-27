@@ -24,7 +24,7 @@ macro_rules! native_consts {
 // enum scx_ent_flags: sched_ext_entity.flags
 #[cfg(CONFIG_EXT_SUB_SCHED)]
 native_consts!(u32:
-    SCX_TASK_QUEUED SCX_TASK_IMMED SCX_TASK_PROTECTED
+    SCX_TASK_QUEUED SCX_TASK_RUN_TRACKED SCX_TASK_IMMED SCX_TASK_PROTECTED
     SCX_TASK_REENQ_REASON_MASK SCX_TASK_REENQ_CAP
 );
 
@@ -36,9 +36,12 @@ native_consts!(u64:
     SCX_ENQ_HEAD SCX_ENQ_PREEMPT SCX_ENQ_IMMED SCX_ENQ_RESCUE SCX_ENQ_REENQ
     SCX_ENQ_IGNORE_CAPS SCX_ENQ_APPLY_SLICE SCX_ENQ_SLICE_DFL
     SCX_REENQ_CAP_REVOKE
+    SCX_CID_SCHED_NONE SCX_CID_SCHED_SELF
 );
 #[cfg(CONFIG_EXT_SUB_SCHED)]
 include!("sched_ext_sub_tree.rs");
+#[cfg(CONFIG_EXT_SUB_SCHED)]
+include!("sched_ext_sub_cid_sched.rs");
 #[cfg(CONFIG_EXT_SUB_SCHED)]
 include!("sched_ext_sub_rescue.rs");
 #[cfg(CONFIG_EXT_SUB_SCHED)]

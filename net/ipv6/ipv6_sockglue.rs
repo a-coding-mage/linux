@@ -327,8 +327,7 @@ pub unsafe extern "C" fn do_ipv6_setsockopt(sk: *mut sock, _level: c_int, optnam
         _ => (),
     }
     rust_ip6_lock_sock(sk);
-    let ret = if rust_ip6_sk_family(sk) != AF_INET6 { -(ENOPROTOOPT as i32) }
-        else { setsockopt_locked(sk, np, net, optname as u32, optval, optlen, val) };
+    let ret = setsockopt_locked(sk, np, net, optname as u32, optval, optlen, val);
     rust_ip6_release_sock(sk);
     ret
 }
@@ -343,39 +342,6 @@ unsafe fn setsockopt_locked(sk: *mut sock, np: *mut ipv6_pinfo, net: *mut net, o
         }};
     }
     match optname {
-        IPV6_ADDRFORM => {
-            if optlen < 4 || val != PF_INET as i32 { return -(EINVAL as i32); }
-            if rust_ip6_sk_type(sk) == RUST_IP6_SOCK_RAW { return -(ENOPROTOOPT as i32); }
-            let protocol = rust_ip6_sk_protocol(sk);
-            if protocol == IPPROTO_UDP {
-                if rust_ip6_udp_pending(sk) == AF_INET6 as i32 { return -(EBUSY as i32); }
-            } else if protocol == IPPROTO_TCP {
-                if rust_ip6_prot(sk) != addr_of_mut!(tcpv6_prot) { return -(EBUSY as i32); }
-            } else { return -(ENOPROTOOPT as i32); }
-            if rust_ip6_sk_state(sk) != TCP_ESTABLISHED { return -(ENOTCONN as i32); }
-            if rust_ip6_only(sk) || !rust_ip6_v4mapped(rust_ip6_daddr(sk)) { return -(EADDRNOTAVAIL as i32); }
-            __ipv6_sock_mc_close(sk);
-            __ipv6_sock_ac_close(sk);
-            if protocol == IPPROTO_TCP {
-                rust_ip6_prot_inuse_add(net, rust_ip6_prot(sk), -1);
-                rust_ip6_prot_inuse_add(net, addr_of_mut!(tcp_prot), 1);
-                rust_ip6_set_prot(sk, addr_of_mut!(tcp_prot));
-                rust_ip6_set_af_ops(sk, addr_of!(ipv4_specific));
-                rust_ip6_set_ops(sk, addr_of!(inet_stream_ops));
-                rust_ip6_set_family(sk, PF_INET as u16);
-                tcp_sync_mss(sk, rust_ip6_pmtu_cookie(sk));
-            } else {
-                rust_ip6_prot_inuse_add(net, rust_ip6_prot(sk), -1);
-                rust_ip6_prot_inuse_add(net, addr_of_mut!(udp_prot), 1);
-                rust_ip6_set_prot(sk, addr_of_mut!(udp_prot));
-                rust_ip6_set_ops(sk, addr_of!(inet_dgram_ops));
-                rust_ip6_set_family(sk, PF_INET as u16);
-            }
-            (*np).rxopt.all = 0;
-            inet6_cleanup_sock(sk);
-            rust_ip6_module_put();
-            0
-        }
         IPV6_V6ONLY => {
             if optlen < 4 || rust_ip6_inet_num(sk) != 0 { return -(EINVAL as i32); }
             rust_ip6_set_only(sk, valbool);
@@ -624,11 +590,6 @@ pub unsafe extern "C" fn do_ipv6_getsockopt(sk: *mut sock, _level: c_int, optnam
     let mut len: i32 = 0;
     if copy_from(addr_of_mut!(len), optlen, size_of::<i32>()) != 0 { return -(EFAULT as i32); }
     let val: i32 = match optname as u32 {
-        IPV6_ADDRFORM => {
-            if rust_ip6_sk_protocol(sk) != IPPROTO_UDP && rust_ip6_sk_protocol(sk) != IPPROTO_TCP { return -(ENOPROTOOPT as i32); }
-            if rust_ip6_sk_state(sk) != TCP_ESTABLISHED { return -(ENOTCONN as i32); }
-            rust_ip6_sk_family(sk) as i32
-        }
         MCAST_MSFILTER => {
             return if rust_ip6_compat() { compat_ipv6_get_msfilter(sk, optval, optlen, len) } else { ipv6_get_msfilter(sk, optval, optlen, len) };
         }

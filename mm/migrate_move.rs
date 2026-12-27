@@ -65,20 +65,11 @@ unsafe fn migrate_folio_done(src: *mut folio, reason: migrate_reason) {
 }
 
 unsafe fn migrate_folio_unmap(
-    get_new_folio: NewFolio,
-    put_new_folio: FreeFolio,
-    private: c_ulong,
     src: *mut folio,
-    dstp: *mut *mut folio,
+    dst: *mut folio,
     mode: migrate_mode,
     mut ret: *mut list_head,
 ) -> c_int {
-    let dst = get_new_folio.unwrap()(src, private);
-    if dst.is_null() {
-        return E_NOMEM;
-    }
-    *dstp = dst;
-    folio_set_migrate_info(dst, 0);
     let mut old_folio_state = 0;
     let mut anon_vma = null_mut();
     let mut locked = false;
@@ -150,7 +141,9 @@ unsafe fn migrate_folio_unmap(
         locked,
         ret,
     );
-    migrate_folio_undo_dst(dst, dst_locked, put_new_folio, private);
+    if dst_locked {
+        folio_unlock(dst);
+    }
     rc
 }
 

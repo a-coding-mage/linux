@@ -53,7 +53,7 @@ PA_LATE(void, count_pgalloc, (int zid, long count), { __count_zid_vm_events(PGAL
 PA_LATE(unsigned long, zone_page_state_snapshot, (struct zone *z, enum zone_stat_item item), { return zone_page_state_snapshot(z, item); })
 PA_LATE(unsigned long, zone_page_state, (struct zone *z, enum zone_stat_item item), { return zone_page_state(z, item); })
 PA_LATE(void, mod_zone_page_state, (struct zone *z, enum zone_stat_item item, long delta), { __mod_zone_page_state(z, item, delta); })
-PA_LATE(void, trace_reclaim_retry_zone, (struct zoneref *z, unsigned int order, unsigned long reclaimable, unsigned long available, unsigned long mark, int loops, bool ok), { trace_reclaim_retry_zone(z, order, reclaimable, available, mark, loops, ok); })
+PA_LATE(void, trace_reclaim_retry_zone, (struct zone *z, unsigned int order, unsigned long reclaimable, unsigned long available, unsigned long mark, int loops, bool ok), { trace_reclaim_retry_zone(z, order, reclaimable, available, mark, loops, ok); })
 PA_LATE(unsigned long, jiffies, (void), { return jiffies; })
 PA_LATE(unsigned int, jiffies_to_msecs, (unsigned long value), { return jiffies_to_msecs(value); })
 PA_LATE(unsigned long, msecs_to_jiffies, (unsigned int value), { return msecs_to_jiffies(value); })

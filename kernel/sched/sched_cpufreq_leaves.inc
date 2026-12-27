@@ -81,6 +81,8 @@ SUGOV_LEAF(void, update_unlock_irqrestore, (struct sugov_policy *p, unsigned lon
 { raw_spin_unlock_irqrestore(&p->update_lock, flags); })
 SUGOV_LEAF(void, work_lock_init, (struct sugov_policy *p),
 { mutex_init(&p->work_lock); })
+SUGOV_LEAF(void, tunables_lock, (struct sugov_policy *p), { mutex_lock(&p->tunables->attr_set.update_lock); })
+SUGOV_LEAF(void, tunables_unlock, (struct sugov_policy *p), { mutex_unlock(&p->tunables->attr_set.update_lock); })
 SUGOV_LEAF(void, work_lock, (struct sugov_policy *p), { mutex_lock(&p->work_lock); })
 SUGOV_LEAF(void, work_unlock, (struct sugov_policy *p), { mutex_unlock(&p->work_lock); })
 SUGOV_LEAF(void, work_lock_destroy, (struct sugov_policy *p),

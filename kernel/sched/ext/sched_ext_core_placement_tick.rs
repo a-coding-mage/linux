@@ -104,6 +104,44 @@ pub unsafe extern "C" fn lupos_scx_core_pt_set_cpus_allowed_body(
     }
 }
 
+/// Move the tasks of a CPU going offline to its local DSQ.
+///
+/// An offline CPU no longer calls ops.dispatch(). Its tasks run from the local
+/// DSQ and balance_push() moves them off.
+///
+/// # Safety
+/// rq is locked and its clock is up to date. The predecessor is read before the
+/// current task is cycled, which appends it to the tail again.
+unsafe fn drain_offline_rq(rq: *mut rq) {
+    // SAFETY: The rq lock protects the runnable list.
+    unsafe {
+        lupos_scx_core_pt_rescue_flush(rq);
+        let head = ptr::addr_of_mut!((*rq).scx.runnable_list);
+        let mut node = (*head).prev;
+        while node != head {
+            let prev = (*node).prev;
+            let p = lupos_scx_core_pt_runnable_task(node);
+            if (*p).scx.dsq != ptr::addr_of_mut!((*rq).scx.local_dsq) {
+                lupos_scx_core_pt_offline_cycle_task(p);
+            }
+            node = prev;
+        }
+    }
+}
+
+/// Stop dispatching on a CPU going offline.
+///
+/// # Safety
+/// The native guard holds rq's lock and has updated its clock.
+#[no_mangle]
+pub unsafe extern "C" fn lupos_scx_core_pt_rq_offline_body(rq: *mut rq) {
+    // SAFETY: See above.
+    unsafe {
+        (*rq).scx.flags &= !(SCX_RQ_ONLINE as u32);
+        drain_offline_rq(rq);
+    }
+}
+
 /// Hotplug dispatch stays valid even before the global enabled key is set.
 ///
 /// # Safety
@@ -117,16 +155,21 @@ unsafe fn handle_hotplug(rq: *mut rq, online: bool) {
         let sch = lupos_scx_core_pt_root_protected();
         let cpu = lupos_scx_core_pt_cpu_of(rq);
         let mut cpu_or_cid = cpu;
+        if !online {
+            lupos_scx_core_pt_set_offline(rq);
+        }
         lupos_scx_core_hotplug_seq_inc();
         if sch.is_null() {
+            // No root to notify, set SCX_RQ_ONLINE right away.
+            if online {
+                lupos_scx_core_pt_set_online(rq);
+            }
             return;
         }
         if lupos_scx_core_pt_enabled() {
             lupos_scx_core_pt_update_topology(sch);
         }
-        if online {
-            lupos_scx_core_pt_online_ecaps(rq);
-        } else {
+        if !online {
             lupos_scx_core_pt_offline_ecaps(rq);
         }
         if lupos_scx_core_is_cid_type() {
@@ -156,6 +199,15 @@ unsafe fn handle_hotplug(rq: *mut rq, online: bool) {
         } else {
             lupos_scx_core_pt_exit_hotplug(sch, cpu, online);
         }
+        if online {
+            // The cpu must not call ops.enqueue() or ops.dispatch() before the
+            // root's ops.cpu_online(). The core's rq online state can't gate
+            // them, as a sched domain rebuild can put rq online before this
+            // runs. scx_online_ecaps() queues a reseed whose ops can insert
+            // into the local DSQ, so set the flag first.
+            lupos_scx_core_pt_set_online(rq);
+            lupos_scx_core_pt_online_ecaps(rq);
+        }
     }
 }
 
@@ -173,47 +225,6 @@ pub unsafe extern "C" fn scx_rq_activate(rq: *mut rq) {
 pub unsafe extern "C" fn scx_rq_deactivate(rq: *mut rq) {
     // SAFETY: Preserve the deactivation hook's false argument.
     unsafe { handle_hotplug(rq, false); }
-}
-
-/// # Safety
-/// rq is live in the native rq-online callback's scheduler lock context.
-#[no_mangle]
-pub unsafe extern "C" fn lupos_scx_core_pt_rq_online_body(rq: *mut rq) {
-    // SAFETY: Original plain rq flag update; no additional callback is implied.
-    unsafe { (*rq).scx.flags |= SCX_RQ_ONLINE as u32; }
-}
-
-/// # Safety
-/// rq is live in the native rq-offline callback's scheduler lock context.
-#[no_mangle]
-pub unsafe extern "C" fn lupos_scx_core_pt_rq_offline_body(rq: *mut rq) {
-    // SAFETY: Rescue flush is ordered after the original online-flag clear.
-    // The rq lock protects the runnable list; the predecessor is read before
-    // the current task is cycled, which appends it to the tail again.
-    unsafe {
-        (*rq).scx.flags &= !(SCX_RQ_ONLINE as u32);
-
-        // sched domain rebuilds call rq_offline with the CPU staying alive
-        if lupos_scx_core_pt_cpu_active(lupos_scx_core_pt_cpu_of(rq)) {
-            return;
-        }
-
-        lupos_scx_core_pt_rescue_flush(rq);
-
-        // An offline CPU no longer calls ops.dispatch(). Re-enqueue its tasks
-        // onto the local DSQ so that they run here and balance_push() moves
-        // them off.
-        let head = ptr::addr_of_mut!((*rq).scx.runnable_list);
-        let mut node = (*head).prev;
-        while node != head {
-            let prev = (*node).prev;
-            let p = lupos_scx_core_pt_runnable_task(node);
-            if (*p).scx.dsq != ptr::addr_of_mut!((*rq).scx.local_dsq) {
-                lupos_scx_core_pt_offline_cycle_task(p);
-            }
-            node = prev;
-        }
-    }
 }
 
 /// Locked continuation for check_rq_for_timeouts; native owns rq_flags/IRQ pair.
@@ -235,14 +246,12 @@ pub unsafe extern "C" fn lupos_scx_core_pt_check_timeouts_locked_body(rq: *mut r
         let mut node = (*head).next;
         while node != head {
             let p = lupos_scx_core_pt_runnable_task(node);
-            let mut sch = lupos_scx_core_pt_task_sched(p);
+            // p's owner schedules p, or its host while the owner is bypassing.
+            // Test p against that sched's timeout and blame it.
+            let sch = lupos_scx_core_pt_exec_sched(p, rq);
             let last_runnable = (*p).scx.runnable_at;
             if lupos_scx_core_pt_unlikely_task_timeout(sch, last_runnable) {
-                let dsq = lupos_scx_core_pt_task_dsq_read_once(p);
                 let dur_ms = lupos_scx_core_pt_duration_ms(last_runnable);
-                if !dsq.is_null() && !(*dsq).sched.is_null() && scx_shared_dsq_id_read(dsq) != SCX_DSQ_LOCAL as u64 {
-                    sch = (*dsq).sched;
-                }
                 lupos_scx_core_pt_exit_task_stall(sch, rq, p, dur_ms);
                 return true;
             }

@@ -195,6 +195,10 @@ u32 lupos_scx_cid_possible_cpu_limit(void)
 
 /* Keep the oracle's standalone cpumask_first calls distinct from scans. */
 u32 lupos_scx_cid_mask_first(const struct cpumask *mask) { return cpumask_first(mask); }
+u32 lupos_scx_cid_mask_first_and(const struct cpumask *a, const struct cpumask *b)
+{
+	return cpumask_first_and(a, b);
+}
 u32 lupos_scx_cid_mask_weight(const struct cpumask *mask) { return cpumask_weight(mask); }
 bool lupos_scx_cid_mask_empty(const struct cpumask *mask) { return cpumask_empty(mask); }
 bool lupos_scx_cid_mask_test(s32 cpu, const struct cpumask *mask)
@@ -222,7 +226,8 @@ void lupos_scx_cid_mask_and(struct cpumask *dst, const struct cpumask *a,
  * its configured form and cleanup; Rust may borrow these raw masks only for
  * this synchronous callback. Allocation order matches the pinned C owner.
  */
-s32 lupos_scx_cid_with_build_masks(struct scx_cid_tables *tbls, u32 shard_size)
+s32 lupos_scx_cid_with_build_masks(struct scx_sched *sch,
+				   struct scx_cid_tables *tbls, u32 shard_size)
 {
 	cpumask_var_t to_walk __free(free_cpumask_var) = CPUMASK_VAR_NULL;
 	cpumask_var_t node_scratch __free(free_cpumask_var) = CPUMASK_VAR_NULL;
@@ -239,7 +244,7 @@ s32 lupos_scx_cid_with_build_masks(struct scx_cid_tables *tbls, u32 shard_size)
 	    !zalloc_cpumask_var(&llc_fallback, GFP_KERNEL) ||
 	    !zalloc_cpumask_var(&online_no_topo, GFP_KERNEL))
 		return -ENOMEM;
-	return lupos_scx_cid_build(tbls, shard_size, to_walk, node_scratch,
+	return lupos_scx_cid_build(sch, tbls, shard_size, to_walk, node_scratch,
 				   llc_scratch, core_scratch, llc_fallback,
 				   online_no_topo);
 }
@@ -290,6 +295,11 @@ void lupos_scx_cid_warn_notopo(const struct cpumask *mask)
 {
 	pr_warn("scx_cid: online cpus with no usable topology: %*pbl\n",
 		cpumask_pr_args(mask));
+}
+void lupos_scx_cid_error_core_size(struct scx_sched *sch, u32 nr_cpus)
+{
+	scx_error(sch, "core with %u cpus exceeds max shard size %d",
+		  nr_cpus, SCX_CID_SHARD_MAX_CPUS);
 }
 void lupos_scx_cid_error_invalid(struct scx_sched *sch, s32 cid)
 {

@@ -500,13 +500,15 @@ pub unsafe extern "C" fn cpu_shares_write_u64(
             value = LUPOS_CORE_MAX_SHARES as u64;
         }
         let tg = lupos_core_css_tg(css);
-        let ret = lupos_core_header_sched_group_set_shares(tg, lupos_core_scale_load(value as c_ulong));
+        lupos_core_mutex_lock(addr_of_mut!(cpu_weight_mutex));
+        let ret = lupos_core_header_sched_group_set_shares_locked(tg, lupos_core_scale_load(value as c_ulong));
         if ret == 0 {
             lupos_core_header_scx_group_set_weight(
                 tg,
                 lupos_core_sched_weight_to_cgroup(value as c_ulong),
             );
         }
+        lupos_core_mutex_unlock(addr_of_mut!(cpu_weight_mutex));
         ret
     }
 }

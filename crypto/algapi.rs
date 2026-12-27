@@ -427,7 +427,6 @@ pub unsafe extern "C" fn crypto_remove_final(list: *mut list_head) {
 unsafe extern "C" fn crypto_free_alg(alg: *mut crypto_alg) {
     let algsize = (*(*alg).cra_type).algsize;
     let p = alg.cast::<u8>().sub(algsize as usize);
-    crypto_destroy_alg(alg);
     kfree(p.cast());
 }
 
@@ -483,11 +482,29 @@ unsafe fn crypto_remove_alg(alg: *mut crypto_alg, list: *mut list_head) -> c_int
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn crypto_unregister_alg(alg: *mut crypto_alg) {
+pub unsafe extern "C" fn crypto_unregister_alg(mut alg: *mut crypto_alg) {
     let mut list: list_head = zeroed();
     rust_algapi_list_init(addr_of_mut!(list));
     down_write(addr_of_mut!(crypto_alg_sem));
-    let ret = crypto_remove_alg(alg, addr_of_mut!(list));
+    let mut found = true;
+    if (*alg).cra_flags & CRYPTO_ALG_DUP_FIRST != 0 {
+        // The registered algorithm is a copy: find it by the name of its driver.
+        let head = addr_of_mut!(crypto_alg_list);
+        let mut node = (*head).next;
+        found = false;
+        while node != head {
+            let q = list_alg(node);
+            if !larval(q)
+                && strcmp((*q).cra_driver_name.as_ptr(), (*alg).cra_driver_name.as_ptr()) == 0
+            {
+                alg = q;
+                found = true;
+                break;
+            }
+            node = (*node).next;
+        }
+    }
+    let ret = if found { crypto_remove_alg(alg, addr_of_mut!(list)) } else { neg(ENOENT) };
     up_write(addr_of_mut!(crypto_alg_sem));
     if rust_algapi_warn_unregister(ret, (*alg).cra_driver_name.as_ptr()) {
         return;

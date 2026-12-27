@@ -135,7 +135,10 @@ bool lupos_scx_core_enq_unlikely_exiting(struct task_struct *p);
 bool lupos_scx_core_enq_unlikely_no_enqueue(struct scx_sched *sch);
 bool lupos_scx_core_enq_unlikely_restore(u64 enq_flags);
 bool lupos_scx_core_enq_unlikely_selected_fallback(struct rq *rq, struct task_struct *p);
-bool lupos_scx_core_enq_unlikely_lost_custody(struct task_struct *p);
+bool lupos_scx_core_enq_task_current_donor(struct rq *rq, struct task_struct *p);
+void lupos_scx_core_enq_assert_owned_rq(struct rq *rq);
+void lupos_scx_core_enq_assert_dispatch_rq(struct rq *rq);
+void lupos_scx_core_enq_assert_custody_rq(struct task_struct *p);
 bool lupos_scx_core_enq_unlikely_stopping_rescue(struct task_struct *p, struct rq *rq);
 
 #endif /* LUPOS_SCHED_EXT_CORE_ENQUEUE_BINDINGS_H */

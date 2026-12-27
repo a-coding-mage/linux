@@ -14,7 +14,7 @@ enum scx_dsp_verdict
 lupos_scx_core_pick_dispatch_sched_body(struct scx_sched *sch, struct rq *rq,
 				      struct task_struct *prev, bool nested);
 #endif
-void lupos_scx_core_pick_set_next_body(struct rq *rq, struct task_struct *p, bool first);
+void lupos_scx_core_pick_set_next_body(struct rq *rq, struct task_struct *p, enum snt_e type);
 void lupos_scx_core_pick_put_prev_body(struct rq *rq, struct task_struct *p,
                                       struct task_struct *next);
 void lupos_scx_core_pick_kick_sync_wait_body(struct rq *rq);
@@ -76,7 +76,10 @@ void lupos_scx_core_pick_dl_server_init(struct sched_dl_entity *dl_se, struct rq
 /* Independent native hint sites; original DISABLE_BRANCH_PROFILING stays.
  * No branch-only native-to-Rust bridge is introduced. */
 bool lupos_scx_core_pick_unlikely_cpu_released(struct rq *rq);
-bool lupos_scx_core_pick_unlikely_extra_immed(struct rq *rq);
+bool lupos_scx_core_pick_unlikely_extra_immed(struct rq *rq, enum scx_dsp_verdict verdict);
+bool lupos_scx_core_pick_prev_stale(struct rq *rq, struct task_struct *prev);
+void lupos_scx_core_pick_cid_sched_update(struct rq *rq, struct scx_sched *sch);
+void lupos_scx_core_pick_assert_proxy_rq(struct rq *rq);
 bool lupos_scx_core_pick_unlikely_rescue_no_slice(struct task_struct *p, struct rq *rq);
 bool lupos_scx_core_pick_unlikely_rescue_keep_local(struct task_struct *p, struct rq *rq);
 bool lupos_scx_core_pick_unlikely_rescue_enq_flags(struct task_struct *p, struct rq *rq);
@@ -84,8 +87,8 @@ bool lupos_scx_core_pick_unlikely_foreign_wait(struct rq *rq);
 bool lupos_scx_core_pick_unlikely_sync_pending(struct rq *rq);
 bool lupos_scx_core_pick_unlikely_zero_slice(struct task_struct *p);
 #ifdef CONFIG_SCHED_CORE
-bool lupos_scx_core_pick_unlikely_core_sync_pending(struct rq *rq);
-bool lupos_scx_core_pick_unlikely_foreign_balance(struct rq *rq);
+int lupos_scx_core_pick_task_is_throttled_body(struct task_struct *p, int cpu);
+bool lupos_scx_core_pick_unlikely_core_balance(struct rq *rq);
 bool lupos_scx_core_pick_has_core_sched_before(struct scx_sched *sch);
 bool lupos_scx_core_pick_call_core_sched_before(struct scx_sched *sch,
         const struct task_struct *a, const struct task_struct *b);

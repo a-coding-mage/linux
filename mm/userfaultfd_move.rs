@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Original unit lines 1237-2193: atomic anonymous-page relocation.
-#[no_mangle]
-pub unsafe extern "C" fn double_pt_lock(mut a: *mut spinlock_t, mut b: *mut spinlock_t) {
+unsafe fn double_pt_lock(mut a: *mut spinlock_t, mut b: *mut spinlock_t) {
     if a > b {
         core::mem::swap(&mut a, &mut b);
     }
@@ -10,8 +9,7 @@ pub unsafe extern "C" fn double_pt_lock(mut a: *mut spinlock_t, mut b: *mut spin
         spin_lock_nested(b, SINGLE_DEPTH_NESTING as c_int);
     }
 }
-#[no_mangle]
-pub unsafe extern "C" fn double_pt_unlock(a: *mut spinlock_t, b: *mut spinlock_t) {
+unsafe fn double_pt_unlock(a: *mut spinlock_t, b: *mut spinlock_t) {
     spin_unlock(a);
     if a != b {
         spin_unlock(b);
@@ -70,8 +68,8 @@ unsafe fn move_present_ptes(
     let mut ret = 0;
     let mut f = *first;
     let start = sa;
-    len = pmd_addr_end(da, da.wrapping_add(len)) - da;
-    let end = pmd_addr_end(sa, sa.wrapping_add(len));
+    len = pte_table_clamped_end(da, da.wrapping_add(len)) - da;
+    let end = pte_table_clamped_end(sa, sa.wrapping_add(len));
     flush_cache_range(sv, sa, end);
     double_pt_lock(dl, sl);
     if !is_pte_pages_stable(dp, sp, de, se, dm, dmval) {
@@ -169,6 +167,7 @@ unsafe fn move_swap_pte(
     if pgtable_supports_soft_dirty() {
         se = pte_swp_mksoft_dirty(se);
     }
+    se = pte_swp_clear_uffd(se);
     if userfaultfd_rwp(dv) {
         se = pte_swp_mkuffd(se);
     }
@@ -311,7 +310,12 @@ unsafe fn move_pages_ptes(
                 dp = null_mut();
                 let r = split_folio(f);
                 if r != 0 {
-                    break r as c_long;
+                    // Do not retry, extra refs may be held forever.
+                    break if r == error(EAGAIN) {
+                        error(EBUSY) as c_long
+                    } else {
+                        r as c_long
+                    };
                 }
                 folio_unlock(f);
                 folio_put(f);

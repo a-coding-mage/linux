@@ -333,6 +333,24 @@ distribution and sched_ext tests. Not built by any kernel configuration used:
 the ``DEBUG_VFS`` part of ``nscommon`` and the ``NTP_PPS`` part of ``ntp`` (the
 latter was compared on the host only).
 
+The base is now Linux 7.3.11. The merge changed C files whose Rust versions are
+the ones that are built, so each such change was ported by hand: the scheduler
+and sched_ext, exit, fork, panic, nsproxy, kthread, boot and initramfs code,
+``mm``, ``block``, ``ipc``, ``crypto``, io_uring, ksmbd, IP tunnels, IPv6 socket
+options, SELinux and the sound timer. ``resolve_btfids`` now fails the build when a
+name in a ``BTF_ID`` set has no BTF. Rust functions have none, so
+``kernel/bpf/verifier.c`` leaves out the entries of functions that a ``RUST_*``
+option provides. Those entries had no effect before either.
+
+Checked on the C, Rust and debug kernels: KUnit, the 23 scheduler tests, the
+module tests of batches 16 to 22 and the sched_ext selftests (32 pass, 1 skipped).
+Hotplug stress passes on the Rust and debug kernels, and the distribution checks
+(61) on the Rust one. GRE, ERSPAN and their IPv6 versions transfer data correctly.
+403 SMB protocol subtests end the same with the C and Rust ksmbd files: 189 pass,
+114 fail and 100 are skipped on both. A forced panic moves to the CPU chosen with
+``panic_force_cpu``. Only compiled, not run: ``ip6gre_header()``, io_uring zero-copy receive, the
+user-space sound timer and the changed SELinux code.
+
 Open: the line-by-line review against C is not complete. The hotplug stress leaves out deadline tasks during CPU
 offline, because the C scheduler with lockdep moves a throttled one to an offline
 CPU (``dl_task_offline_migration()``) and hangs.

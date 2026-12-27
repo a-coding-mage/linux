@@ -18,7 +18,7 @@ unsafe fn mm_cid_calc_pcpu_thrs(mc: *mut mm_mm_cid) -> c_uint {
     // SAFETY: The caller holds the live MM-CID lock while reading its
     // user/affinity constraints and the native possible-CPU count.
     unsafe {
-        let opt = (*mc).nr_cpus_allowed.min((*mc).users);
+        let opt = (*mc).nr_cpus_allowed;
         opt.wrapping_sub(opt / 4)
             .min(lupos_core_num_possible_cpus() / 2)
             .max(1)

@@ -132,10 +132,10 @@ unsafe fn scan_folios(
 unsafe fn get_tier_idx(v: *mut lruvec, typ: usize) -> i32 {
     let mut sp: ctrl_pos = zeroed();
     let mut pv: ctrl_pos = zeroed();
-    read_ctrl_pos(v, typ, 0, 2, &mut sp);
+    read_ctrl_pos(v, typ, 0, 0, 2, &mut sp);
     let mut tier = 1usize;
     while tier < MAX_NR_TIERS as usize {
-        read_ctrl_pos(v, typ, tier, 3, &mut pv);
+        read_ctrl_pos(v, typ, tier, tier, 3, &mut pv);
         if !positive_ctrl_err(&sp, &pv) {
             break;
         }
@@ -152,11 +152,19 @@ unsafe fn get_type_to_scan(v: *mut lruvec, sw: i32) -> usize {
     if sw >= MAX_SWAPPINESS as i32 {
         return LRU_GEN_ANON as usize;
     }
-    read_ctrl_pos(v, LRU_GEN_ANON as usize, MAX_NR_TIERS as usize, sw, &mut sp);
+    read_ctrl_pos(
+        v,
+        LRU_GEN_ANON as usize,
+        0,
+        MAX_NR_TIERS as usize - 1,
+        sw,
+        &mut sp,
+    );
     read_ctrl_pos(
         v,
         LRU_GEN_FILE as usize,
-        MAX_NR_TIERS as usize,
+        0,
+        MAX_NR_TIERS as usize - 1,
         MAX_SWAPPINESS as i32 - sw,
         &mut pv,
     );
@@ -385,6 +393,11 @@ unsafe fn shrink_one(v: *mut lruvec, sc: *mut scan_control) -> i32 {
     let reclaimed = (*sc).nr_reclaimed;
     let memcg = lruvec_memcg(v);
     let pgdat = lruvec_pgdat(v);
+    // For kswapd, mem_cgroup_calculate_protection() has already been called during the
+    // top-down cgroup traversal.
+    if !current_is_kswapd() {
+        rust_mglru_calculate_protection_path(memcg);
+    }
     if mem_cgroup_below_min(null_mut(), memcg) {
         return MEMCG_LRU_YOUNG;
     }
@@ -499,7 +512,7 @@ pub(super) unsafe fn lru_gen_shrink_node(pgdat: *mut pglist_data, sc: *mut scan_
         }
         #[cfg(CONFIG_MEMCG)]
         if mem_cgroup_disabled() {
-            shrink_one(addr_of_mut!((*pgdat).__lruvec), sc);
+            shrink_one(mem_cgroup_lruvec(null_mut(), pgdat), sc);
         } else {
             shrink_many(pgdat, sc);
         }

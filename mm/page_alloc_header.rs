@@ -37,7 +37,7 @@ pub const ALLOC_KSWAPD: u32 = 0x800; /* allow waking of kswapd */
 pub const ALLOC_NO_CODETAG: u32 = 0x1000;
 
 /* Flags that allow allocations below the min watermark. */
-pub const ALLOC_RESERVES: u32 = ALLOC_NON_BLOCK | ALLOC_MIN_RESERVE | ALLOC_HIGHATOMIC | ALLOC_OOM;
+pub const ALLOC_RESERVES: u32 = ALLOC_MIN_RESERVE | ALLOC_HIGHATOMIC | ALLOC_OOM;
 
 #[repr(C)]
 pub struct alloc_context {
@@ -48,6 +48,7 @@ pub struct alloc_context {
     pub highest_zoneidx: zone_type,
     pub spread_dirty_pages: bool,
     pub alloc_flags: u32,
+    pub reclaim_compact_order: u32,
 }
 
 #[inline]

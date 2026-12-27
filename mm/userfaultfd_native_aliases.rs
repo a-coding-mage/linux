@@ -142,7 +142,7 @@ use b::rust_uffd_pgd_present as pgd_present;
 use b::rust_uffd_pgprot_val as pgprot_val;
 use b::rust_uffd_pgtable_supports_soft_dirty as pgtable_supports_soft_dirty;
 use b::rust_uffd_pgtable_supports_uffd as pgtable_supports_uffd;
-use b::rust_uffd_pmd_addr_end as pmd_addr_end;
+use b::rust_uffd_pte_table_clamped_end as pte_table_clamped_end;
 use b::rust_uffd_pmd_alloc as pmd_alloc;
 use b::rust_uffd_pmd_bad as pmd_bad;
 use b::rust_uffd_pmd_folio as pmd_folio;
@@ -264,7 +264,10 @@ use b::rust_uffd_vma_start_read_locked as vma_start_read_locked;
 use b::rust_uffd_vma_start_read_locked_nested as vma_start_read_locked_nested;
 use b::rust_uffd_vma_start_write as vma_start_write;
 use b::rust_uffd_vma_test as vma_test;
-use b::rust_uffd_vma_test_all_mask as vma_test_all_mask;
+use b::rust_uffd_folio_ref_count_over_limit as folio_ref_count_over_limit;
+use b::rust_uffd_pte_swp_clear_uffd as pte_swp_clear_uffd;
+use b::rust_uffd_vma_flags_and_mask as vma_flags_and_mask;
+use b::rust_uffd_vma_is_cow_mapping as vma_is_cow_mapping;
 use b::rust_uffd_vma_wants_manual_pte_write_upgrade as vma_wants_manual_pte_write_upgrade;
 use b::rust_uffd_vmf_address as vmf_address;
 use b::rust_uffd_vmf_flags as vmf_flags;
@@ -372,6 +375,8 @@ use b::rust_uffd_warn_049 as warn_049;
 use b::rust_uffd_warn_050 as warn_050;
 #[cfg(CONFIG_DEBUG_VM)]
 use b::rust_uffd_warn_051 as warn_051;
+#[cfg(CONFIG_DEBUG_VM)]
+use b::rust_uffd_warn_unmap_abort as warn_unmap_abort;
 #[cfg(CONFIG_DEBUG_VM)]
 use b::rust_uffd_warn_053 as warn_053;
 use b::rust_uffd_warn_anon_shared as warn_anon_shared;

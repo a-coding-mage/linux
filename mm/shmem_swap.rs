@@ -72,6 +72,9 @@ unsafe fn shmem_unuse_inode(inode: *mut inode, ty: c_uint) -> c_int {
         if ret < 0 {
             return ret;
         }
+        if rust_shmem_signal_pending() {
+            return -(RUST_SHMEM_ERESTARTSYS as c_int);
+        }
         start = *indices.add(folio_batch_count(fb).wrapping_sub(1) as usize);
     }
 }
@@ -193,6 +196,10 @@ pub unsafe extern "C" fn shmem_writeout(
                     }
                     spin_unlock(addr_of_mut!(rust_shmem_data_shmem_swaplist_lock));
                 }
+                // Once the folio has left the page cache, its lock no longer keeps the inode
+                // from being evicted and freed: hold eviction off, in case the folio has to
+                // be put back below.
+                atomic_inc(addr_of_mut!((*info).stop_eviction));
                 folio_dup_swap(folio, null_mut());
                 shmem_delete_from_page_cache(
                     folio,
@@ -201,6 +208,10 @@ pub unsafe extern "C" fn shmem_writeout(
                 rust_shmem_bug(folio_mapped(folio));
                 let error = swap_writeout(ctx, folio);
                 if error != RUST_SHMEM_AOP_WRITEPAGE_ACTIVATE as c_int {
+                    // The folio has been unlocked.
+                    if atomic_dec_and_test(addr_of_mut!((*info).stop_eviction)) {
+                        rust_shmem_wake_eviction(info);
+                    }
                     return error;
                 }
                 let error = shmem_add_to_page_cache(
@@ -214,6 +225,9 @@ pub unsafe extern "C" fn shmem_writeout(
                 if error == 0 {
                     shmem_recalc_inode(inode, 0, nr.wrapping_neg() as c_long);
                     folio_put_swap(folio, null_mut());
+                }
+                if atomic_dec_and_test(addr_of_mut!((*info).stop_eviction)) {
+                    rust_shmem_wake_eviction(info);
                 }
                 swap_cache_del_folio(folio);
                 break 'write;

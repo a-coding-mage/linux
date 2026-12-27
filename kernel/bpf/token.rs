@@ -172,12 +172,15 @@ pub unsafe extern "C" fn bpf_token_create(attr: *mut bpf_attr) -> c_int {
     let inode = bpf_get_inode(sb, null_mut(), mode);
     if lupos_token_is_err(inode.cast()) { return lupos_token_ptr_err(inode.cast()) as c_int; }
     (*inode).i_op = addr_of!(lupos_bpf_token_iops);
-    (*inode).__bindgen_anon_3.i_fop = addr_of!(bpf_token_fops);
     clear_nlink(inode);
 
     // Preserve FD_PREPARE's lazy file allocation and macro cleanup/publish.
     let mut fdf = PreparedFd(lupos_token_fd_prepare(inode, path.mnt));
-    if fdf.0.err != 0 { return fdf.0.err; }
+    if fdf.0.err != 0 {
+        // No file took over the inode reference.
+        iput(inode);
+        return fdf.0.err;
+    }
     token.0 = lupos_token_zalloc();
     if token.0.is_null() { return -(ENOMEM as c_int); }
     lupos_token_atomic64_set(addr_of_mut!((*token.0).refcnt), 1);

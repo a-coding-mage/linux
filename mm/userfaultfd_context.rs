@@ -35,6 +35,28 @@ unsafe fn userfaultfd_set_ctx(v: *mut vm_area_struct, c: *mut userfaultfd_ctx, f
 unsafe fn userfaultfd_reset_ctx(v: *mut vm_area_struct) {
     userfaultfd_set_ctx(v, null_mut(), 0);
 }
+/// Clear uffd state from a WP or RWP range: the uffd bit, WP markers and RWP PAGE_NONE
+/// entries. Call this before dropping the registration, as it needs the VMA flags to know
+/// what to resolve.
+unsafe fn userfaultfd_clear_ptes(v: *mut vm_area_struct, start: c_ulong, end: c_ulong) {
+    if !userfaultfd_protected(v) {
+        return;
+    }
+    let mut flags = 0;
+    let mut tlb = zeroed();
+    if userfaultfd_wp(v) {
+        flags |= RUST_UFFD_MM_CP_UFFD_WP_RESOLVE;
+    }
+    if userfaultfd_rwp(v) {
+        flags |= RUST_UFFD_MM_CP_UFFD_RWP_RESOLVE;
+    }
+    if vma_wants_manual_pte_write_upgrade(v) {
+        flags |= RUST_UFFD_MM_CP_TRY_CHANGE_WRITABLE;
+    }
+    tlb_gather_mmu(&mut tlb, (*v).vm_mm);
+    change_protection(&mut tlb, v, start, end, flags);
+    tlb_finish_mmu(&mut tlb);
+}
 unsafe fn userfaultfd_clear_vma(
     i: *mut vma_iterator,
     prev: *mut vm_area_struct,
@@ -45,22 +67,7 @@ unsafe fn userfaultfd_clear_vma(
     let mut f = vma_native_flags(v);
     vma_flags_clear_mask(&mut f, all_uffd_vma_flags());
     let give_up = start == vstart(v) && end == vend(v);
-    if userfaultfd_protected(v) {
-        let mut flags = 0;
-        let mut tlb = zeroed();
-        if userfaultfd_wp(v) {
-            flags |= RUST_UFFD_MM_CP_UFFD_WP_RESOLVE;
-        }
-        if userfaultfd_rwp(v) {
-            flags |= RUST_UFFD_MM_CP_UFFD_RWP_RESOLVE;
-        }
-        if vma_wants_manual_pte_write_upgrade(v) {
-            flags |= RUST_UFFD_MM_CP_TRY_CHANGE_WRITABLE;
-        }
-        tlb_gather_mmu(&mut tlb, (*v).vm_mm);
-        change_protection(&mut tlb, v, start, end, flags);
-        tlb_finish_mmu(&mut tlb);
-    }
+    userfaultfd_clear_ptes(v, start, end);
     let ret = vma_modify_flags_uffd(
         i,
         prev,
@@ -95,11 +102,13 @@ unsafe fn userfaultfd_register_range(
         if v.is_null() {
             break;
         }
+        let any_mode_removed = vflags(v) & RUST_UFFD___VM_UFFD_FLAGS & !flags != 0;
+        let current = vma_flags_and_mask(&vma_native_flags(v), all_uffd_vma_flags());
         cond_resched();
         vm_warn!(warn_029, !vma_can_userfault(v, flags, wp_async));
         vm_warn!(warn_030, !vctx(v).is_null() && vctx(v) != c);
         vm_warn!(warn_031, !vma_test(v, VMA_MAYWRITE_BIT as _));
-        if !(vctx(v) == c && vma_test_all_mask(v, mask)) {
+        if !(vctx(v) == c && vma_flags_same_pair(&current, &mask)) {
             vm_warn!(
                 warn_032,
                 vctx(v) == c
@@ -124,6 +133,10 @@ unsafe fn userfaultfd_register_range(
                 return ptr_err(v);
             }
             userfaultfd_set_ctx(v, c, flags);
+            // Retry faults for removed modes while the VMA is write-locked.
+            if any_mode_removed {
+                wake_userfault_range(c, start, end);
+            }
             if is_vm_hugetlb_page(v) && uffd_disable_huge_pmd_share(v) {
                 hugetlb_unshare_all_pmds(v);
             }
@@ -143,6 +156,7 @@ unsafe fn userfaultfd_release_new(c: *mut userfaultfd_ctx) {
             break;
         }
         if vctx(v) == c {
+            userfaultfd_clear_ptes(v, vstart(v), vend(v));
             userfaultfd_reset_ctx(v);
         }
     }
@@ -702,6 +716,21 @@ pub unsafe extern "C" fn userfaultfd_unmap_prep(
     0
 }
 #[no_mangle]
+pub unsafe extern "C" fn userfaultfd_unmap_abort(h: *mut list_head) {
+    if h.is_null() {
+        return;
+    }
+    while !list_empty(h) {
+        let u = container!((*h).next, userfaultfd_unmap_ctx, list);
+        let c = (*u).ctx;
+        atomic_dec(addr_of_mut!((*c).mmap_changing));
+        vm_warn!(warn_unmap_abort, atomic_read(addr_of!((*c).mmap_changing)) < 0);
+        userfaultfd_ctx_put(c);
+        list_del(addr_of_mut!((*u).list));
+        kfree(u as _);
+    }
+}
+#[no_mangle]
 pub unsafe extern "C" fn userfaultfd_unmap_complete(mm: *mut mm_struct, h: *mut list_head) {
     while !list_empty(h) {
         let u = container!((*h).next, userfaultfd_unmap_ctx, list);
@@ -911,6 +940,13 @@ unsafe fn __wake_userfault(c: *mut userfaultfd_ctx, r: *mut userfaultfd_wake_ran
         );
     }
     spin_unlock_irq(addr_of_mut!((*c).fault_pending_wqh.lock));
+}
+unsafe fn wake_userfault_range(c: *mut userfaultfd_ctx, start: c_ulong, end: c_ulong) {
+    let mut range = userfaultfd_wake_range {
+        start,
+        len: end - start,
+    };
+    wake_userfault(c, &mut range);
 }
 unsafe fn wake_userfault(c: *mut userfaultfd_ctx, r: *mut userfaultfd_wake_range) {
     smp_mb();

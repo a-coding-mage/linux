@@ -4,6 +4,7 @@
 /* Deferred binding input only. Native configured headers are authoritative. */
 #include <linux/btf.h>
 #include <linux/btf_ids.h>
+#include <linux/filter.h>
 #include <linux/init.h>
 #include <linux/rhashtable.h>
 #include <linux/seq_buf.h>
@@ -24,6 +25,15 @@ enum { LUPOS_SCX_SUB_SHARD_MAX_CPUS = SCX_CID_SHARD_MAX_CPUS };
 #include "sched_ext_sub_lifecycle_bindings.h"
 void lupos_scx_sub_cmask_init(struct scx_cmask *m, u32 base, u32 nr);
 void lupos_scx_sub_cmask_init_capacity(struct scx_cmask *m, u32 base, u32 nr, u32 capacity);
+bool lupos_scx_sub_is_descendant(struct scx_sched *sch, struct scx_sched *ancestor);
+bool lupos_scx_sub_has_cid_sched_op(struct scx_sched *sch);
+void lupos_scx_sub_call_cid_sched_op(struct scx_sched *sch, struct rq *rq, s32 cid, u64 sched);
+void lupos_scx_sub_assert_cid_sched_rq(struct rq *rq);
+void lupos_scx_sub_assert_cid_sched_enable(void);
+void lupos_scx_sub_assert_cid_sched_disable(void);
+bool lupos_scx_sub_cid_sched_updated_on(void);
+void lupos_scx_sub_cid_sched_updated_set(bool on);
+struct task_struct *lupos_scx_sub_rq_donor(struct rq *rq);
 void lupos_scx_sub_assert_skip_tree(void);
 void lupos_scx_sub_assert_next_tree(void);
 struct scx_sched *lupos_scx_sub_parent(struct scx_sched *sch);

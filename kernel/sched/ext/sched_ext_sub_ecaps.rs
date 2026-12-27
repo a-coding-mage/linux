@@ -167,15 +167,33 @@ pub unsafe extern "C" fn scx_process_sync_ecaps(rq: *mut rq, prev: *mut task_str
             let lost = old & !ecaps;
             let gained = ecaps & !old;
             lost_all |= lost;
-            if ecaps != (*pcpu).reported_ecaps && lupos_scx_sub_has_ecaps_op(sch)
-                && !lupos_scx_sub_bypassing(sch, cpu)
-            {
-                let dspc = lupos_scx_sub_this_dsp_ctx(sch);
-                (*dspc).rq = rq;
+            // The bypass DSQ on this cpu is no longer consumed, so drain it. A
+            // bypassing sched's own bypass DSQs are empty, as its tasks sit on
+            // the host's.
+            if lost & SCX_CAP_BASE != 0 && !lupos_scx_sub_bypassing(sch, cpu) {
+                scx_bypass_lb_kick(sch);
+            }
+            // Tell the sched and its parent that the sched's effective caps on
+            // this cid changed. Each call is equivalent to the dispatch path and
+            // may drop the rq lock for a while. Bypass propagates down, so a
+            // sched that isn't bypassing has no bypassing parent. Both report the
+            // same before value, so one reported_ecaps covers them.
+            if ecaps != (*pcpu).reported_ecaps && !lupos_scx_sub_bypassing(sch, cpu) {
+                let parent = lupos_scx_sub_parent(sch);
                 (*rq).scx.sub_dispatch_prev = prev;
-                lupos_scx_sub_call_ecaps_op(sch, rq, cpu, (*pcpu).reported_ecaps, ecaps);
+                if lupos_scx_sub_has_ecaps_op(sch) {
+                    (*lupos_scx_sub_this_dsp_ctx(sch)).rq = rq;
+                    lupos_scx_sub_call_ecaps_op(sch, rq, cpu, (*pcpu).reported_ecaps, ecaps);
+                    scx_flush_dispatch_buf(sch, rq);
+                }
+                if lupos_scx_sub_has_child_ecaps_op(parent) {
+                    (*lupos_scx_sub_this_dsp_ctx(parent)).rq = rq;
+                    lupos_scx_sub_call_child_ecaps_op(parent, rq,
+                        (*lupos_scx_sub_ops(sch)).sub_cgroup_id, cpu,
+                        (*pcpu).reported_ecaps, ecaps);
+                    scx_flush_dispatch_buf(parent, rq);
+                }
                 (*rq).scx.sub_dispatch_prev = ptr::null_mut();
-                scx_flush_dispatch_buf(sch, rq);
                 (*pcpu).reported_ecaps = ecaps;
             }
             if gained & SCX_CAP_BASE as u64 != 0 {
@@ -268,6 +286,41 @@ pub unsafe extern "C" fn scx_offline_ecaps(rq: *mut rq) {
             pos = scx_next_descendant_pre(pos, root);
         }
         lupos_scx_sub_rq_unlock(rq, rf.as_mut_ptr());
+    }
+}
+
+/// Clear every cap sch holds.
+///
+/// The pshard caps go first as they are the source a pending sync recomputes
+/// ecaps from. ecaps are then zeroed directly for the cap checks.
+///
+/// # Safety
+/// Caller holds the enable mutex and pins sch, which is unlinked and bypassed.
+unsafe fn clear_all_caps(sch: *mut scx_sched) {
+    // SAFETY: Each write is under the lock its readers and writers use.
+    unsafe {
+        // Enable may have failed before scx_alloc_pshards().
+        if (*sch).pshard.is_null() {
+            return;
+        }
+        for si in 0..(*sch).nr_pshards as usize {
+            let ps = *(*sch).pshard.add(si);
+            let flags = lupos_scx_sub_ps_lock_irqsave(ps);
+            for bit in 0..__SCX_NR_CAPS {
+                scx_cmask_clear(lupos_scx_sub_cap_cmask(ps, bit));
+            }
+            lupos_scx_sub_ps_unlock_irqrestore(ps, flags);
+        }
+        let limit = lupos_scx_sub_possible_limit();
+        let mut cpu = lupos_scx_sub_possible_scan(0);
+        while cpu < limit {
+            let rq = lupos_scx_sub_cpu_rq(cpu as c_int);
+            let mut rf = core::mem::MaybeUninit::<rq_flags>::uninit();
+            lupos_scx_sub_rq_lock(rq, rf.as_mut_ptr());
+            lupos_scx_sub_write_ecaps(lupos_scx_sub_pcpu(sch, cpu as c_int), 0);
+            lupos_scx_sub_rq_unlock(rq, rf.as_mut_ptr());
+            cpu = lupos_scx_sub_possible_scan(cpu.wrapping_add(1));
+        }
     }
 }
 

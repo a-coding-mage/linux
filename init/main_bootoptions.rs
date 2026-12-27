@@ -151,13 +151,13 @@ pub(super) unsafe extern "C" fn unknown_bootoption(
         if !value.is_null() {
             let array = core::ptr::addr_of_mut!(envp_init).cast::<*const c_char>();
             while !array.wrapping_add(index as usize).read().is_null() {
-                if index == bindings::RUST_INIT_MAIN_MAX_INIT_ENVS as c_uint {
-                    panic_later = c"env".as_ptr().cast();
-                    panic_param = parameter;
-                }
                 if bindings::strncmp(parameter, array.wrapping_add(index as usize).read(),
                                      length.wrapping_add(1)) == 0 {
                     break;
+                }
+                if index == bindings::RUST_INIT_MAIN_MAX_INIT_ENVS as c_uint {
+                    panic_later = c"env".as_ptr().cast();
+                    panic_param = parameter;
                 }
                 index = index.wrapping_add(1);
             }

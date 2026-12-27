@@ -309,6 +309,8 @@ pub unsafe extern "C" fn blk_crypto_fallback_bio_prep(bio: *mut bio) -> bool {
 }
 #[no_mangle]
 pub unsafe extern "C" fn blk_crypto_fallback_evict_key(key: *const blk_crypto_key) -> c_int {
+    // Pairs with the release in blk_crypto_fallback_start_using_mode().
+    if !rust_bcf_load_acquire(inited_ptr((*key).crypto_cfg.crypto_mode)) { return 0; }
     __blk_crypto_evict_key(BLK_CRYPTO_FALLBACK_PROFILE, key)
 }
 

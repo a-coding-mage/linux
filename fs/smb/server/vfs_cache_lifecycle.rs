@@ -19,11 +19,6 @@ unsafe fn __open_id(
     fp: *mut ksmbd_file,
     kind: c_int,
 ) -> c_int {
-    if kind == OPEN_ID_TYPE_VOLATILE_ID && fd_limit_depleted() {
-        __open_id_set(fp, KSMBD_NO_FID as u64, kind);
-        return -(EMFILE as c_int);
-    }
-
     idr_preload(RVC_DEFAULT_GFP);
     rvc_write_lock(addr_of_mut!((*ft).lock));
     let mut ret = idr_alloc_cyclic(
@@ -39,7 +34,6 @@ unsafe fn __open_id(
         ret = 0;
     } else {
         id = KSMBD_NO_FID as u64;
-        fd_limit_close();
     }
     __open_id_set(fp, id, kind);
     rvc_write_unlock(addr_of_mut!((*ft).lock));
@@ -53,14 +47,33 @@ pub unsafe extern "C" fn ksmbd_open_durable_fd(fp: *mut ksmbd_file) -> c_uint {
     (*fp).persistent_id as c_uint
 }
 
+// Publish fp in the session's table, serialized with the tree's disconnect.
+unsafe fn open_volatile_id(work: *mut ksmbd_work, fp: *mut ksmbd_file) -> c_int {
+    let sess = (*work).sess;
+    down_read(addr_of_mut!((*sess).tree_conns_lock));
+    let ret = if (*(*work).tcon).t_state as c_uint == RVC_TREE_CONNECTED {
+        __open_id(addr_of_mut!((*sess).file_table), fp, OPEN_ID_TYPE_VOLATILE_ID)
+    } else {
+        -(ENOTCONN as c_int)
+    };
+    up_read(addr_of_mut!((*sess).tree_conns_lock));
+    ret
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn ksmbd_open_fd(
     work: *mut ksmbd_work,
     filp: *mut file,
 ) -> *mut ksmbd_file {
+    // Durable reconnects reuse the slot held for the lifetime of fp.
+    if fd_limit_depleted() {
+        return rvc_err_ptr(-(EMFILE as c_long)).cast();
+    }
+
     let fp = rvc_cache_zalloc(filp_cache, RVC_DEFAULT_GFP).cast::<ksmbd_file>();
     if fp.is_null() {
         rvc_err_alloc();
+        fd_limit_close();
         return rvc_err_ptr(-(ENOMEM as c_long)).cast();
     }
 
@@ -73,10 +86,13 @@ pub unsafe extern "C" fn ksmbd_open_fd(
     rvc_atomic_set(addr_of_mut!((*fp).refcount), 1);
 
     (*fp).filp = filp;
-    // Keep the connection alive until durable preservation, final close, or
-    // either failure below releases the file's own connection reference.
+    // Keep the connection and the tree alive until durable preservation, final
+    // close, or either failure below releases the file's own references.
     (*fp).conn = ksmbd_conn_get((*work).conn);
     (*fp).tcon = (*work).tcon;
+    rvc_atomic_inc(addr_of_mut!((*(*fp).tcon).refcount));
+    (*fp).share_conf = (*(*work).tcon).share_conf;
+    rvc_atomic_inc(addr_of_mut!((*(*fp).share_conf).refcount));
     (*fp).volatile_id = KSMBD_NO_FID as u64;
     (*fp).persistent_id = KSMBD_NO_FID as u64;
     (*fp).f_state = FP_NEW as c_uint;
@@ -85,11 +101,7 @@ pub unsafe extern "C" fn ksmbd_open_fd(
     let ret = if (*fp).f_ci.is_null() {
         -(ENOMEM as c_int)
     } else {
-        let ret = __open_id(
-            addr_of_mut!((*(*work).sess).file_table),
-            fp,
-            OPEN_ID_TYPE_VOLATILE_ID,
-        );
+        let ret = open_volatile_id(work, fp);
         if ret == 0 {
             rvc_atomic_inc(addr_of_mut!((*(*work).conn).stats.open_files_count));
             return fp;
@@ -98,8 +110,11 @@ pub unsafe extern "C" fn ksmbd_open_fd(
         ret
     };
 
+    ksmbd_tree_connect_put((*fp).tcon);
     ksmbd_conn_put((*fp).conn);
+    rvc_share_config_put((*fp).share_conf);
     kmem_cache_free(filp_cache, fp.cast());
+    fd_limit_close();
     rvc_err_ptr(ret as c_long).cast()
 }
 
@@ -120,6 +135,10 @@ pub unsafe extern "C" fn ksmbd_update_fstate(
         -(ENOENT as c_int)
     } else {
         (*fp).f_state = state;
+        // The opening request's own reference, for ksmbd_fd_put().
+        if state == FP_INITED as c_uint {
+            rvc_atomic_inc(addr_of_mut!((*fp).refcount));
+        }
         0
     };
     rvc_write_unlock(addr_of_mut!((*ft).lock));
@@ -142,10 +161,9 @@ unsafe fn __close_file_table_ids(
     tcon: *mut ksmbd_tree_connect,
     skip: unsafe fn(*mut ksmbd_tree_connect, *mut ksmbd_file, *mut ksmbd_user) -> bool,
     skip_preserves_fp: bool,
-) -> c_int {
+) {
     let ft = addr_of_mut!((*sess).file_table);
     let mut id: c_uint = 0;
-    let mut num: c_int = 0;
 
     loop {
         rvc_write_lock(addr_of_mut!((*ft).lock));
@@ -196,20 +214,19 @@ unsafe fn __close_file_table_ids(
             rvc_write_unlock(addr_of_mut!((*ft).lock));
         }
 
-        // Final close skips this unlink once volatile_id has been cleared.
+        // Stop inode walkers from finding the open once the close is committed.
+        // The final close unlinks it too, for a global lookup's last put.
         down_write(addr_of_mut!((*(*fp).f_ci).m_lock));
         rvc_list_del_init(addr_of_mut!((*fp).node));
         up_write(addr_of_mut!((*(*fp).f_ci).m_lock));
 
-        // Count only closes finalized here. A remaining holder's final put
-        // accounts for its own connection open_files_count decrement.
+        // The final close accounts the open against fp.conn, also when an
+        // in-flight user drops the last reference.
         if rvc_atomic_sub_and_test(n_to_drop, addr_of_mut!((*fp).refcount)) {
             __ksmbd_close_fd(null_mut(), fp);
-            num = num.wrapping_add(1);
         }
         id = id.wrapping_add(1);
     }
-    num
 }
 
 unsafe fn is_reconnectable(fp: *mut ksmbd_file) -> bool {
@@ -456,23 +473,24 @@ unsafe fn session_fd_check(
     }
 
     // fp owns a strong conn reference throughout the oplock and lock puts.
-    let conn = (*fp).conn;
     let ci = (*fp).f_ci;
     down_write(addr_of_mut!((*ci).m_lock));
+    let conn = (*fp).conn;
+    let tree_conn = (*fp).tcon;
     rvc_session_op_list_check(ci);
     let op_head = addr_of_mut!((*ci).m_op_list);
     let mut op_node = rvc_rcu_list_next(op_head);
     while op_node != op_head {
         let op = op_node.cast::<u8>().sub(offset_of!(oplock_info, op_entry))
             .cast::<oplock_info>();
-        if (*op).conn == conn {
+        if (*op).o_fp == fp {
             ksmbd_conn_put((*op).conn);
             (*op).conn = null_mut();
             (*op).sess = null_mut();
+            (*op).session_id = 0;
         }
         op_node = rvc_rcu_list_next(op_node);
     }
-    up_write(addr_of_mut!((*ci).m_lock));
 
     let lock_head = addr_of_mut!((*fp).lock_list);
     let mut lock_node = (*lock_head).next;
@@ -492,6 +510,7 @@ unsafe fn session_fd_check(
         lock_node = next_node;
     }
 
+    rvc_write_lock(addr_of_mut!(global_ft.lock));
     (*fp).conn = null_mut();
     (*fp).tcon = null_mut();
     (*fp).volatile_id = KSMBD_NO_FID as u64;
@@ -499,20 +518,23 @@ unsafe fn session_fd_check(
         (*fp).durable_scavenger_timeout = rvc_jiffies_to_msecs(rvc_jiffies())
             .wrapping_add((*fp).durable_timeout);
     }
+    rvc_atomic_dec(addr_of_mut!((*conn).stats.open_files_count));
+    rvc_write_unlock(addr_of_mut!(global_ft.lock));
+    up_write(addr_of_mut!((*ci).m_lock));
+
     ksmbd_conn_put(conn);
+    ksmbd_tree_connect_put(tree_conn);
     true
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn ksmbd_close_tree_conn_fds(work: *mut ksmbd_work) {
-    let num = __close_file_table_ids((*work).sess, (*work).tcon, tree_conn_fd_check, false);
-    rvc_atomic_sub(num, addr_of_mut!((*(*work).conn).stats.open_files_count));
+    __close_file_table_ids((*work).sess, (*work).tcon, tree_conn_fd_check, false);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn ksmbd_close_session_fds(work: *mut ksmbd_work) {
-    let num = __close_file_table_ids((*work).sess, (*work).tcon, session_fd_check, true);
-    rvc_atomic_sub(num, addr_of_mut!((*(*work).conn).stats.open_files_count));
+    __close_file_table_ids((*work).sess, (*work).tcon, session_fd_check, true);
 }
 
 #[no_mangle]
@@ -540,6 +562,28 @@ pub unsafe extern "C" fn ksmbd_free_global_file_table() {
     kfree(global_ft.idr.cast());
 }
 
+unsafe fn reconnect_name_matches(
+    share: *mut ksmbd_share_config,
+    path: *const c_char,
+    name: *const c_char,
+) -> bool {
+    let share_path = (*share).real_path;
+    let share_path_sz = (*share).real_path_sz as usize;
+    let len = strlen(path) as usize;
+
+    if len == share_path_sz && strncmp(path, share_path, len as _) == 0 {
+        // The durable file is the share's root itself.
+        *name == 0
+    } else if share_path_sz == 1 && *share_path == b'/' as c_char {
+        *path == b'/' as c_char && strcmp(path.add(1), name) == 0
+    } else {
+        len > share_path_sz
+            && strncmp(path, share_path, share_path_sz as _) == 0
+            && *path.add(share_path_sz) == b'/' as c_char
+            && strcmp(path.add(share_path_sz + 1), name) == 0
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn ksmbd_validate_name_reconnect(
     share: *mut ksmbd_share_config,
@@ -556,9 +600,7 @@ pub unsafe extern "C" fn ksmbd_validate_name_reconnect(
         return -(EACCES as c_int);
     }
     let mut ret = 0;
-    if !name.is_null()
-        && strcmp(ab_pathname.add((*share).path_sz.wrapping_add(1) as usize), name) != 0
-    {
+    if !name.is_null() && !reconnect_name_matches(share, ab_pathname, name) {
         rvc_debug_reconnect(name);
         ret = -(EINVAL as c_int);
     }
@@ -571,11 +613,27 @@ pub unsafe extern "C" fn ksmbd_reopen_durable_fd(
     work: *mut ksmbd_work,
     fp: *mut ksmbd_file,
 ) -> c_int {
+    let ci = (*fp).f_ci;
+    down_write(addr_of_mut!((*ci).m_lock));
+    let ret = reopen_durable_fd_locked(work, fp, ci);
+    up_write(addr_of_mut!((*ci).m_lock));
+    ret
+}
+
+// Called with the inode's m_lock held for writing.
+unsafe fn reopen_durable_fd_locked(
+    work: *mut ksmbd_work,
+    fp: *mut ksmbd_file,
+    ci: *mut ksmbd_inode,
+) -> c_int {
     let conn = (*work).conn;
+    let tcon = (*work).tcon;
+
     rvc_write_lock(addr_of_mut!(global_ft.lock));
     if (!(*fp).is_durable && !(*fp).is_persistent)
         || !(*fp).conn.is_null()
         || !(*fp).tcon.is_null()
+        || (*fp).f_state != FP_INITED as c_uint
     {
         rvc_write_unlock(addr_of_mut!(global_ft.lock));
         rvc_err_durable((*fp).conn.cast(), (*fp).tcon.cast());
@@ -587,26 +645,36 @@ pub unsafe extern "C" fn ksmbd_reopen_durable_fd(
         return -(EBADF as c_int);
     }
 
-    // Establish the strong connection binding before publishing the new ID.
-    (*fp).conn = ksmbd_conn_get(conn);
-    (*fp).tcon = (*work).tcon;
-    rvc_write_unlock(addr_of_mut!(global_ft.lock));
-
+    // Bind the connection, tree and share before publishing the new ID, so a
+    // concurrent teardown never finds a partly initialized fp in the table.
+    rvc_spin_lock(addr_of_mut!((*fp).f_lock));
     let old_f_state = (*fp).f_state;
     (*fp).f_state = FP_NEW as c_uint;
-    __open_id(
-        addr_of_mut!((*(*work).sess).file_table),
-        fp,
-        OPEN_ID_TYPE_VOLATILE_ID,
-    );
-    if !has_file_id((*fp).volatile_id) {
+    let old_share = (*fp).share_conf;
+    (*fp).share_conf = (*tcon).share_conf;
+    rvc_atomic_inc(addr_of_mut!((*(*fp).share_conf).refcount));
+    (*fp).conn = ksmbd_conn_get(conn);
+    (*fp).tcon = tcon;
+    rvc_atomic_inc(addr_of_mut!((*tcon).refcount));
+    rvc_spin_unlock(addr_of_mut!((*fp).f_lock));
+    rvc_atomic_inc(addr_of_mut!((*conn).stats.open_files_count));
+    rvc_write_unlock(addr_of_mut!(global_ft.lock));
+
+    let ret = open_volatile_id(work, fp);
+    if ret != 0 {
         rvc_write_lock(addr_of_mut!(global_ft.lock));
+        rvc_spin_lock(addr_of_mut!((*fp).f_lock));
         (*fp).conn = null_mut();
         (*fp).tcon = null_mut();
+        (*fp).share_conf = old_share;
+        (*fp).f_state = old_f_state;
+        rvc_spin_unlock(addr_of_mut!((*fp).f_lock));
+        rvc_atomic_dec(addr_of_mut!((*conn).stats.open_files_count));
         rvc_write_unlock(addr_of_mut!(global_ft.lock));
         ksmbd_conn_put(conn);
-        (*fp).f_state = old_f_state;
-        return -(EBADF as c_int);
+        ksmbd_tree_connect_put(tcon);
+        rvc_share_config_put((*tcon).share_conf);
+        return if ret == -(ENOTCONN as c_int) { ret } else { -(EBADF as c_int) };
     }
 
     let lock_head = addr_of_mut!((*fp).lock_list);
@@ -621,8 +689,6 @@ pub unsafe extern "C" fn ksmbd_reopen_durable_fd(
         lock_node = (*lock_node).next;
     }
 
-    let ci = (*fp).f_ci;
-    down_write(addr_of_mut!((*ci).m_lock));
     rvc_reopen_op_list_check(ci);
     let op_head = addr_of_mut!((*ci).m_op_list);
     let mut op_node = rvc_rcu_list_next(op_head);
@@ -632,10 +698,10 @@ pub unsafe extern "C" fn ksmbd_reopen_durable_fd(
         if (*op).conn.is_null() && (*op).o_fp == fp {
             (*op).conn = ksmbd_conn_get((*fp).conn);
             (*op).sess = (*work).sess;
+            (*op).session_id = (*(*work).sess).id;
         }
         op_node = rvc_rcu_list_next(op_node);
     }
-    up_write(addr_of_mut!((*ci).m_lock));
 
     rvc_spin_lock(addr_of_mut!((*fp).f_lock));
     (*fp).owner.gid = 0;
@@ -643,6 +709,7 @@ pub unsafe extern "C" fn ksmbd_reopen_durable_fd(
     kfree((*fp).owner.name.cast());
     (*fp).owner.name = null_mut();
     rvc_spin_unlock(addr_of_mut!((*fp).f_lock));
+    rvc_share_config_put(old_share);
     0
 }
 
@@ -664,9 +731,13 @@ pub unsafe extern "C" fn ksmbd_destroy_file_table(sess: *mut ksmbd_session) {
         return;
     }
     __close_file_table_ids(sess, null_mut(), session_fd_check, true);
-    idr_destroy((*ft).idr);
-    kfree((*ft).idr.cast());
+    // Stop procfs readers before freeing the detached file table.
+    rvc_write_lock(addr_of_mut!((*ft).lock));
+    let idr = (*ft).idr;
     (*ft).idr = null_mut();
+    rvc_write_unlock(addr_of_mut!((*ft).lock));
+    idr_destroy(idr);
+    kfree(idr.cast());
 }
 
 #[no_mangle]

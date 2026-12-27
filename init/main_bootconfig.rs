@@ -13,6 +13,29 @@ use kernel::ffi::{c_char, c_int, c_void};
 #[cfg(CONFIG_BOOT_CONFIG)]
 use kernel::ffi::c_long;
 
+/// Exclude trailing null padding bytes, as the inline xbc_exclude_padding().
+///
+/// Up to BOOTCONFIG_ALIGN - 1 of them go, the terminal null byte stays.
+///
+/// # Safety
+///
+/// `data` names `size` readable bytes.
+#[cfg(CONFIG_BLK_DEV_INITRD)]
+#[link_section = ".init.text"]
+unsafe fn xbc_exclude_padding(data: *const u8, mut size: u32) -> u32 {
+    for _ in 0..bindings::BOOTCONFIG_ALIGN - 1 {
+        // SAFETY: both reads are below size, which is at least two there.
+        if size <= 1
+            || unsafe { data.add(size as usize - 1).read() } != 0
+            || unsafe { data.add(size as usize - 2).read() } != 0
+        {
+            break;
+        }
+        size -= 1;
+    }
+    size
+}
+
 /// Locate and remove the bootconfig trailer using the original initrd bounds.
 ///
 /// # Safety
@@ -52,28 +75,40 @@ pub(super) unsafe fn get_boot_config_from_initrd(size_out: *mut usize) -> *mut c
             return core::ptr::null_mut();
         }
         // get_unaligned_le32 is a header operation, not an external function.
-        let size = u32::from_le(header.cast::<u32>().read_unaligned());
+        let raw_size = u32::from_le(header.cast::<u32>().read_unaligned());
         let checksum = u32::from_le(header.add(4).cast::<u32>().read_unaligned());
+        if raw_size > bindings::XBC_DATA_MAX_PADDED as u32 {
+            main_printk!("get_boot_config_from_initrd",
+                b"\x013bootconfig size %u is greater than max size %d\n\0",
+                raw_size, bindings::XBC_DATA_MAX as c_int);
+            return core::ptr::null_mut();
+        }
+        if raw_size as kernel::ffi::c_ulong > header as kernel::ffi::c_ulong - bindings::initrd_start {
+            main_printk!("get_boot_config_from_initrd",
+                b"\x013bootconfig size %u is greater than initrd size %lu\n\0",
+                raw_size, bindings::initrd_end - bindings::initrd_start);
+            return core::ptr::null_mut();
+        }
+        data = header.wrapping_sub(raw_size as usize);
+        let size = xbc_exclude_padding(data, raw_size);
         if size > bindings::XBC_DATA_MAX as u32 {
             main_printk!("get_boot_config_from_initrd",
                 b"\x013bootconfig size %u is greater than max size %d\n\0",
                 size, bindings::XBC_DATA_MAX as c_int);
             return core::ptr::null_mut();
         }
-        if size as kernel::ffi::c_ulong > header as kernel::ffi::c_ulong - bindings::initrd_start {
-            main_printk!("get_boot_config_from_initrd",
-                b"\x013bootconfig size %u is greater than initrd size %lu\n\0",
-                size, bindings::initrd_end - bindings::initrd_start);
-            return core::ptr::null_mut();
-        }
-        data = header.wrapping_sub(size as usize);
         let mut sum = 0u32;
-        for offset in 0..size as usize {
+        for offset in 0..raw_size as usize {
             sum = sum.wrapping_add(u32::from(data.add(offset).read()));
         }
         if sum != checksum {
             main_printk!("get_boot_config_from_initrd", b"\x013bootconfig checksum failed\n\0");
             return core::ptr::null_mut();
+        }
+        // The initrd memory (including the bootconfig) is freed with initrd_end,
+        // so save the original end to free the whole region later.
+        if bindings::initrd_mem_end == 0 {
+            bindings::initrd_mem_end = bindings::initrd_end;
         }
         bindings::initrd_end = data as kernel::ffi::c_ulong;
         if !size_out.is_null() {

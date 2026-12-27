@@ -20728,17 +20728,25 @@ int bpf_check_attach_target(struct bpf_verifier_log *log,
 	return 0;
 }
 
+/*
+ * Functions implemented in Rust are left out of the two sets below: pahole
+ * excludes Rust from BTF, so they have no BTF ID to attach a program to and
+ * resolve_btfids fails on them. List them again if Rust ever gets BTF.
+ */
 BTF_SET_START(btf_id_deny)
 BTF_ID_UNUSED
 #ifdef CONFIG_SMP
+#ifndef CONFIG_RUST_SCHEDULER
 BTF_ID(func, ___migrate_enable)
+#endif
 BTF_ID(func, migrate_disable)
 BTF_ID(func, migrate_enable)
 #endif
 #if !defined CONFIG_PREEMPT_RCU && !defined CONFIG_TINY_RCU
 BTF_ID(func, rcu_read_unlock_strict)
 #endif
-#if defined(CONFIG_DEBUG_PREEMPT) || defined(CONFIG_TRACE_PREEMPT_TOGGLE)
+#if (defined(CONFIG_DEBUG_PREEMPT) || defined(CONFIG_TRACE_PREEMPT_TOGGLE)) && \
+	!defined(CONFIG_RUST_SCHEDULER)
 BTF_ID(func, preempt_count_add)
 BTF_ID(func, preempt_count_sub)
 #endif
@@ -20768,10 +20776,14 @@ BTF_ID(func, __module_put_and_kthread_exit)
 BTF_ID(func, __x64_sys_exit)
 BTF_ID(func, __x64_sys_exit_group)
 #endif
+#ifndef CONFIG_RUST_EXIT
 BTF_ID(func, do_exit)
 BTF_ID(func, do_group_exit)
-BTF_ID(func, kthread_complete_and_exit)
 BTF_ID(func, make_task_dead)
+#endif
+#ifndef CONFIG_RUST_KTHREAD
+BTF_ID(func, kthread_complete_and_exit)
+#endif
 BTF_SET_END(noreturn_deny)
 
 static bool can_be_sleepable(struct bpf_prog *prog)

@@ -389,7 +389,8 @@ mod mglru {
     unsafe fn read_ctrl_pos(
         v: *mut lruvec,
         typ: usize,
-        tier: usize,
+        tier_min: usize,
+        tier_max: usize,
         gain: i32,
         pos: *mut ctrl_pos,
     ) {
@@ -398,7 +399,7 @@ mod mglru {
         (*pos).gain = gain;
         (*pos).refaulted = 0;
         (*pos).total = 0;
-        for i in tier % MAX_NR_TIERS as usize..=min(tier, MAX_NR_TIERS as usize - 1) {
+        for i in tier_min..=tier_max {
             (*pos).refaulted = (*pos)
                 .refaulted
                 .wrapping_add((*g).avg_refaulted[typ][i])

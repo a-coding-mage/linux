@@ -64,6 +64,7 @@ void rust_pa_late_print_stall(gfp_t gfp, const nodemask_t *mask, unsigned int or
 bool rust_pa_late_stall_trylock(void);
 void rust_pa_late_stall_unlock(void);
 unsigned int rust_pa_late_read_zonelist_seq(void);
+unsigned int rust_pa_late_sample_zonelist_seq(void);
 bool rust_pa_late_retry_zonelist_seq(unsigned int seq);
 unsigned long rust_pa_late_write_zonelist_lock(void);
 void rust_pa_late_write_zonelist_unlock(unsigned long flags);

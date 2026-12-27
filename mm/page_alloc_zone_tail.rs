@@ -387,6 +387,10 @@ unsafe fn zone_set_pageset_high_and_batch(z: *mut zone, online: i32) {
 #[cfg_attr(not(CONFIG_MEMORY_HOTPLUG), cold)]
 #[cfg_attr(not(CONFIG_MEMORY_HOTPLUG), link_section = ".init.text")]
 pub unsafe extern "C" fn setup_zone_pageset(z: *mut zone) {
+    // The zone has been populated before, see zone_pcp_reset().
+    if (*z).per_cpu_pageset != rust_pa_late_boot_pageset() {
+        return;
+    }
     if core::mem::size_of::<per_cpu_zonestat>() > 0 {
         (*z).per_cpu_zonestats = rust_pa_late_alloc_percpu_zonestats();
     }
@@ -445,6 +449,10 @@ pub unsafe extern "C" fn setup_per_cpu_pageset() {
 #[cfg_attr(not(CONFIG_MEMORY_HOTPLUG), cold)]
 #[cfg_attr(not(CONFIG_MEMORY_HOTPLUG), link_section = ".init.text")]
 pub unsafe extern "C" fn zone_pcp_init(z: *mut zone) {
+    // This initialization only needs to be done once.
+    if !(*z).per_cpu_pageset.is_null() {
+        return;
+    }
     (*z).per_cpu_pageset = rust_pa_late_boot_pageset();
     (*z).per_cpu_zonestats = rust_pa_late_boot_zonestats();
     (*z).pageset_high_min = BOOT_PAGESET_HIGH;
@@ -1103,9 +1111,11 @@ pub unsafe extern "C" fn alloc_contig_frozen_range_noprof(
         return -(RUST_PA_EINVAL as i32);
     }
     let ret = 'allocate: {
+        // On failure this has undone its own isolation, and any other isolated blocks in
+        // the range belong to someone else, e.g. offline.
         let mut ret = start_isolate_page_range(start, end, mode);
         if ret != 0 {
-            break 'allocate ret;
+            return ret;
         }
         drain_all_pages(cc.zone);
         ret = __alloc_contig_migrate_range(&mut cc, start, end);
@@ -1142,7 +1152,6 @@ pub unsafe extern "C" fn alloc_contig_frozen_range_noprof(
         }
         ret
     };
-    // Native code calls undo even when start_isolate_page_range reports failure.
     undo_isolate_page_range(start, end);
     ret
 }
@@ -1210,11 +1219,16 @@ pub unsafe extern "C" fn alloc_contig_frozen_pages_noprof(
 ) -> *mut page {
     let mut skip_huge = true;
     let mut skipped = false;
-    loop {
+    'retry: loop {
         let list = rust_pa_late_node_zonelist(nid, gfp);
+        let zonelist_cookie = zonelist_iter_begin();
         let highest = rust_pa_late_gfp_zone(gfp);
         let mut refs = rust_pa_late_first_zones_zonelist(list, highest, mask);
         while !(*refs).zone.is_null() {
+            // A rebuild may have shifted an ineligible zone into this slot.
+            if check_retry_zonelist(zonelist_cookie) != 0 {
+                continue 'retry;
+            }
             let z = (*refs).zone;
             let mut flags = rust_pa_late_zone_lock_irqsave(z);
             // Preserve ALIGN's power-of-two mask arithmetic for all caller values.
@@ -1238,6 +1252,10 @@ pub unsafe extern "C" fn alloc_contig_frozen_pages_noprof(
             }
             rust_pa_late_zone_unlock_irqrestore(z, flags);
             refs = rust_pa_late_next_zones_zonelist(refs.add(1), highest, mask);
+        }
+        // Redo a pass that a rebuild cut short before escalating.
+        if check_retry_zonelist(zonelist_cookie) != 0 {
+            continue 'retry;
         }
         if skip_huge && skipped {
             skip_huge = false;
@@ -1303,6 +1321,10 @@ pub unsafe extern "C" fn zone_pcp_enable(z: *mut zone) {
     );
     rust_pa_late_pcp_batch_unlock();
 }
+// The zone has become empty. Its pagesets and zonestats are not freed: nothing keeps
+// somebody who found the zone populated, such as refresh_cpu_vm_stats() or
+// drain_all_pages(), from still using them. They are used again when the zone gets memory
+// again.
 #[no_mangle]
 pub unsafe extern "C" fn zone_pcp_reset(z: *mut zone) {
     if (*z).per_cpu_pageset != rust_pa_late_boot_pageset() {
@@ -1311,12 +1333,6 @@ pub unsafe extern "C" fn zone_pcp_reset(z: *mut zone) {
                 z,
                 rust_pa_late_per_cpu_zonestats((*z).per_cpu_zonestats, cpu),
             );
-        }
-        free_percpu((*z).per_cpu_pageset.cast());
-        (*z).per_cpu_pageset = rust_pa_late_boot_pageset();
-        if (*z).per_cpu_zonestats != rust_pa_late_boot_zonestats() {
-            free_percpu((*z).per_cpu_zonestats.cast());
-            (*z).per_cpu_zonestats = rust_pa_late_boot_zonestats();
         }
     }
 }

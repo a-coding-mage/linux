@@ -38,7 +38,7 @@ pub unsafe extern "C" fn lupos_scx_core_deferred_irq_body(irq_work: *mut irq_wor
 /// # Safety
 /// rq and its embedded work remain live through asynchronous execution; the
 /// caller has the original deferred-state lifetime and CPU validity protocol.
-unsafe fn schedule_deferred(rq: *mut rq) {
+pub(crate) unsafe fn schedule_deferred(rq: *mut rq) {
     unsafe { lupos_scx_core_deferred_schedule(rq); }
 }
 
@@ -56,13 +56,33 @@ pub(crate) unsafe fn schedule_deferred_locked(rq: *mut rq) {
         if (*rq).scx.flags & SCX_RQ_BAL_CB_PENDING as u32 != 0 {
             return;
         }
-        if (*rq).scx.flags & SCX_RQ_IN_DISPATCH as u32 != 0 {
+        // Without proxy execution, the balance callbacks run before the rq lock
+        // is released. Proxy resolution can zap them without another dispatch
+        // to queue them again, so use irq_work then.
+        if (*rq).scx.flags & SCX_RQ_IN_DISPATCH as u32 != 0 && !lupos_scx_core_deferred_proxy_exec()
+        {
             (*rq).scx.flags |= SCX_RQ_BAL_CB_PENDING as u32;
             return;
         }
         schedule_deferred(rq);
     }
 }
+
+/// Allow every task to donate its scheduling context to a lock owner.
+///
+/// # Safety
+/// p is unused.
+#[no_mangle]
+pub unsafe extern "C" fn scx_allow_proxy_exec(_p: *const task_struct) -> bool {
+    true
+}
+
+/// Nothing to redo when proxy resolution picks again.
+///
+/// # Safety
+/// The arguments are unused.
+#[no_mangle]
+pub unsafe extern "C" fn scx_proxy_reenqueue_retry(_rq: *mut rq, _next: *mut task_struct) {}
 
 /// Publish deferred reenqueue work with the paired barriers (1082-1157).
 ///
@@ -85,6 +105,12 @@ pub unsafe extern "C" fn schedule_dsq_reenq(
         let rq;
         if scx_shared_dsq_id_read(dsq) == SCX_DSQ_LOCAL as u64 {
             rq = lupos_scx_core_deferred_local_rq(dsq);
+            // An inactive cpu's local DSQ holds only tasks that are bound to it
+            // or are being moved off, so a reenq is pointless. Its node could
+            // also stay on this rq's list after sch's pcpu is freed.
+            if lupos_scx_core_deferred_unlikely_inactive(rq) {
+                return;
+            }
             if lupos_scx_core_deferred_unlikely_base_missing(sch, rq) {
                 lupos_scx_core_deferred_event_reenq_denied(sch);
                 return;

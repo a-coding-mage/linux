@@ -808,7 +808,7 @@ pub unsafe extern "C" fn mprotect_fixup(
     }
     *pprev = vma;
     rust_mprotect_vma_start_write(vma);
-    rust_mprotect_vma_flags_reset_once(vma, &mut new_vma_flags);
+    rust_mprotect_vma_overwrite_flags(vma, &mut new_vma_flags);
     if rust_mprotect_vma_wants_manual_pte_write_upgrade(vma) {
         mm_cp_flags |= MM_CP_TRY_CHANGE_WRITABLE;
     }

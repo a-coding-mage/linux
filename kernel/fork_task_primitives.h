@@ -32,6 +32,7 @@ static const slab_flags_t RUST_FORK_SLAB_TYPESAFE_BY_RCU = SLAB_TYPESAFE_BY_RCU;
 enum { RUST_FORK_RLIM_INFINITY = RLIM_INFINITY };
 enum { RUST_FORK_L1_CACHE_BYTES = L1_CACHE_BYTES,
        RUST_FORK_ARCH_MIN_TASKALIGN = ARCH_MIN_TASKALIGN,
+       RUST_FORK_TASK_ALIGN = __alignof__(struct task_struct),
        RUST_FORK_ARCH_MIN_MMSTRUCT_ALIGN = ARCH_MIN_MMSTRUCT_ALIGN,
        RUST_FORK_MM_SAVED_AUXV_OFFSET = offsetof(struct mm_struct, saved_auxv),
        RUST_FORK_MM_SAVED_AUXV_SIZE = sizeof_field(struct mm_struct, saved_auxv) };
@@ -228,7 +229,9 @@ RFV(cgroup_post_fork, (struct task_struct *p, struct kernel_clone_args *a), cgro
 RFV(perf_event_fork, (struct task_struct *p), perf_event_fork(p))
 RFV(trace_task_newtask, (struct task_struct *p, u64 f), trace_task_newtask(p, f))
 RFV(uprobe_copy_process, (struct task_struct *p, u64 f), uprobe_copy_process(p, f))
-RFV(user_events_fork, (struct task_struct *p, u64 f), user_events_fork(p, f))
+RFR(int, user_events_fork, (struct task_struct *p, u64 f), user_events_fork(p, f))
+RFV(user_events_exit, (struct task_struct *p), user_events_exit(p))
+RFV(init_real_parent, (struct task_struct *p, struct task_struct *parent), RCU_INIT_POINTER(p->real_parent, parent))
 RFV(exit_thread, (struct task_struct *p), exit_thread(p))
 RFV(exit_io_context, (struct task_struct *p), exit_io_context(p))
 RFV(exit_nsproxy_namespaces, (struct task_struct *p), exit_nsproxy_namespaces(p))

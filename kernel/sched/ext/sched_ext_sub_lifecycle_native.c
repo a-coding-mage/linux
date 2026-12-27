@@ -269,6 +269,9 @@ void lupos_scx_sub_lifecycle_enable_error(struct scx_sched *sch, s32 ret)
 {
 	scx_error(sch, "scx_sub_enable() failed (%d)", ret);
 }
+void lupos_scx_sub_lifecycle_cgroup_mutex_lock(void) { cgroup_lock(); }
+void lupos_scx_sub_lifecycle_cgroup_mutex_unlock(void) { cgroup_unlock(); }
+bool lupos_scx_sub_lifecycle_jit_private_stack(void) { return bpf_jit_supports_private_stack(); }
 bool lupos_scx_sub_lifecycle_cgroup_online(struct cgroup *cgrp)
 {
 	return cgrp->self.flags & CSS_ONLINE;

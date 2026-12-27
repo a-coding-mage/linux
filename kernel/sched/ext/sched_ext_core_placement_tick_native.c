@@ -74,7 +74,17 @@ void lupos_scx_core_pt_exit_hotplug(struct scx_sched *sch, s32 cpu, bool online)
 		 online ? "online" : "offline");
 }
 void lupos_scx_core_pt_rescue_flush(struct rq *rq) { scx_rescue_flush(rq); }
-bool lupos_scx_core_pt_cpu_active(s32 cpu) { return cpu_active(cpu); }
+void lupos_scx_core_pt_set_offline(struct rq *rq)
+{
+	guard(rq_lock_irqsave)(rq);
+	update_rq_clock(rq);
+	lupos_scx_core_pt_rq_offline_body(rq);
+}
+void lupos_scx_core_pt_set_online(struct rq *rq)
+{
+	guard(rq_lock_irqsave)(rq);
+	rq->scx.flags |= SCX_RQ_ONLINE;
+}
 void lupos_scx_core_pt_offline_cycle_task(struct task_struct *p)
 {
 	guard(sched_change)(p, DEQUEUE_SAVE | DEQUEUE_MOVE | DEQUEUE_NOCLOCK);
@@ -108,8 +118,8 @@ bool lupos_scx_core_pt_unlikely_task_timeout(struct scx_sched *sch,
 	return unlikely(time_after(jiffies,
 			last_runnable + READ_ONCE(sch->watchdog_timeout)));
 }
-struct scx_dispatch_q *lupos_scx_core_pt_task_dsq_read_once(struct task_struct *p)
-{ return READ_ONCE(p->scx.dsq); }
+struct scx_sched *lupos_scx_core_pt_exec_sched(struct task_struct *p, struct rq *rq)
+{ return scx_exec_sched(scx_task_sched(p), cpu_of(rq)); }
 u32 lupos_scx_core_pt_duration_ms(unsigned long last)
 { return jiffies_to_msecs(jiffies - last); }
 void lupos_scx_core_pt_exit_task_stall(struct scx_sched *sch, struct rq *rq,

@@ -213,9 +213,15 @@ pub unsafe extern "C" fn plist_requeue(node: *mut PlistNode, head: *mut PlistHea
 
         // After plist_del(), iter is the replacement of the node. If the node
         // was on prio_list, take shortcut to find node_next instead of looping.
+        //
+        // prio_list is a headless ring, so from the last bucket next wraps
+        // round to the first one; in that case node_next is the list head.
         if !list_empty(&raw const (*iter).prio_list) {
-            iter = prio_entry((*iter).prio_list.next);
-            node_next = &raw mut (*iter).node_list;
+            let first = node_entry((*nodes).next);
+            if (*iter).prio_list.next != &raw mut (*first).prio_list {
+                iter = prio_entry((*iter).prio_list.next);
+                node_next = &raw mut (*iter).node_list;
+            }
         } else {
             loop {
                 let next = (*iter).node_list.next;

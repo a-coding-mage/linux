@@ -60,6 +60,8 @@ bool rust_zcrx_pp_unref_and_test(netmem_ref n) { return page_pool_unref_and_test
 void rust_zcrx_pp_ref(netmem_ref n) { page_pool_ref_netmem(n); }
 void rust_zcrx_pp_fragment(netmem_ref n, long nr) { page_pool_fragment_netmem(n, nr); }
 bool rust_zcrx_pp_dma_map(struct page_pool *pp) { return pp->dma_map; }
+void rust_zcrx_pp_disable_dma_sync(struct page_pool *pp)
+{ pp->dma_sync_for_cpu = false; pp->dma_sync = false; }
 
 /* Allocation flags retain the C object/array allocation distinction. */
 void *rust_zcrx_kzalloc(size_t size) { return kzalloc(size, GFP_KERNEL); }

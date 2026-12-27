@@ -42,8 +42,19 @@ pub(crate) unsafe fn scx_root_disable(sch: *mut scx_sched) {
         }
         lupos_scx_root_enable_mutex_lock();
         let was_switched_all = lupos_scx_root_switched_all();
+        // Tasks fall back to fair from here on. Attach fair_server now, or an RT
+        // task can starve them while this waits for grace periods below. If its
+        // bandwidth doesn't fit, the swap at the end attaches it.
+        if was_switched_all {
+            let mut cpu = lupos_scx_root_next_possible_cpu(-1);
+            while (cpu as c_uint) < lupos_scx_root_possible_cpu_limit() {
+                lupos_scx_root_attach_fair(lupos_scx_root_cpu_rq(cpu));
+                cpu = lupos_scx_root_next_possible_cpu(cpu);
+            }
+        }
         lupos_scx_core_switched_all_disable();
         lupos_scx_core_switching_all_write_once(false);
+        lupos_scx_core_task_switch_enabled_clear();
 
         scx_cgroup_lock();
         lupos_scx_core_cgroup_enabled_write(false);
@@ -80,6 +91,7 @@ pub(crate) unsafe fn scx_root_disable(sch: *mut scx_sched) {
             lupos_scx_root_restore_bw(rq, was_switched_all, cpu);
             cpu = lupos_scx_root_next_possible_cpu(cpu);
         }
+        lupos_scx_root_cid_sched_updated_disable(sch);
         lupos_scx_core_enabled_disable();
         lupos_scx_core_cid_type_disable();
         if (*lupos_scx_root_sched_ops(sch)).flags & SCX_OPS_TID_TO_TASK as u64 != 0 {
@@ -321,6 +333,7 @@ pub unsafe extern "C" fn lupos_scx_root_enable_work_body(work: *mut kthread_work
                 if lupos_scx_root_ops_slot_present(ops, i) { lupos_scx_root_set_has_op(sch, i); }
                 i += 1;
             }
+            lupos_scx_root_cid_sched_updated_enable(sch);
             // sch owns a full zero-allocated union; unlike external ops above,
             // reading its CPU tail is intentional even for the CID form.
             let sch_ops = lupos_scx_root_sched_ops(sch);
@@ -382,8 +395,13 @@ pub unsafe extern "C" fn lupos_scx_root_enable_work_body(work: *mut kthread_work
             lupos_scx_root_fork_up_write();
             all_locked = false;
 
-            lupos_scx_core_switching_all_write_once((*ops).flags & SCX_OPS_SWITCH_PARTIAL as u64 == 0);
+            // All tasks are READY. Finish patching all scx_enabled() sites before
+            // opening task_should_scx() and switching eligible tasks.
+            lupos_scx_core_warn_task_switch_enabled();
             lupos_scx_core_enabled_enable();
+            lupos_scx_core_switching_all_write_once((*ops).flags & SCX_OPS_SWITCH_PARTIAL as u64 == 0);
+            // Pairs with the acquire in task_should_scx().
+            lupos_scx_core_task_switch_enabled_release();
             lupos_scx_root_fork_down_write();
             // The same stable iterator storage is freshly initialized for
             // READY -> ENABLED, synchronizing against task exit via its lock.

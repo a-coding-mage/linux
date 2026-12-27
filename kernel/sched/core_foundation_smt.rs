@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #[cfg(CONFIG_SCHED_CORE)]
-unsafe fn __task_prio(p: *const task_struct) -> c_int {
+unsafe fn __task_prio(p: *const task_struct, dl_server: *const sched_dl_entity) -> c_int {
     // SAFETY: The caller keeps p and any deadline server live under the
     // scheduler/core lock while deriving its native class priority.
     unsafe {
         if (*p).sched_class == addr_of!(stop_sched_class) {
             return -2;
         }
-        if !(*p).dl_server.is_null() {
+        if !dl_server.is_null() {
             return -1;
         }
         if lupos_core_rt_or_dl_prio((*p).prio) {
@@ -23,12 +23,19 @@ unsafe fn __task_prio(p: *const task_struct) -> c_int {
     }
 }
 #[cfg(CONFIG_SCHED_CORE)]
-unsafe fn prio_less(a: *const task_struct, b: *const task_struct, in_fi: bool) -> bool {
+// a_dl_server and b_dl_server are the DL servers a and b run on behalf of, if any.
+unsafe fn __prio_less(
+    a: *const task_struct,
+    a_dl_server: *const sched_dl_entity,
+    b: *const task_struct,
+    b_dl_server: *const sched_dl_entity,
+    in_fi: bool,
+) -> bool {
     // SAFETY: Both tasks and their deadline servers stay live under the
     // core/rq lock; class-specific comparators receive native ordering state.
     unsafe {
-        let pa = __task_prio(a);
-        let pb = __task_prio(b);
+        let pa = __task_prio(a, a_dl_server);
+        let pb = __task_prio(b, b_dl_server);
         if pa.wrapping_neg() < pb.wrapping_neg() {
             return true;
         }
@@ -36,13 +43,13 @@ unsafe fn prio_less(a: *const task_struct, b: *const task_struct, in_fi: bool) -
             return false;
         }
         if pa == -1 {
-            let a_dl = if !(*a).dl_server.is_null() {
-                (*a).dl_server.cast_const()
+            let a_dl = if !a_dl_server.is_null() {
+                a_dl_server
             } else {
                 addr_of!((*a).dl)
             };
-            let b_dl = if !(*b).dl_server.is_null() {
-                (*b).dl_server.cast_const()
+            let b_dl = if !b_dl_server.is_null() {
+                b_dl_server
             } else {
                 addr_of!((*b).dl)
             };
@@ -57,6 +64,11 @@ unsafe fn prio_less(a: *const task_struct, b: *const task_struct, in_fi: bool) -
         }
         false
     }
+}
+#[cfg(CONFIG_SCHED_CORE)]
+unsafe fn prio_less(a: *const task_struct, b: *const task_struct, in_fi: bool) -> bool {
+    // SAFETY: As for __prio_less(); running tasks record their own server.
+    unsafe { __prio_less(a, (*a).dl_server, b, (*b).dl_server, in_fi) }
 }
 #[cfg(CONFIG_SCHED_CORE)]
 unsafe fn __sched_core_less(a: *const task_struct, b: *const task_struct) -> bool {
@@ -147,6 +159,12 @@ pub unsafe extern "C" fn sched_core_dequeue(rq: *mut rq, p: *mut task_struct, fl
             rb_erase(addr_of_mut!((*p).core_node), addr_of_mut!((*rq).core_tree));
             lupos_core_rb_clear_node(addr_of_mut!((*p).core_node));
         }
+        // p left this rq, so it can no longer be the pick a sibling made. This also avoids
+        // forced idle accounting charging it once it is gone.
+        if (*rq).core_pick == p {
+            (*rq).core_pick = null_mut();
+            (*rq).core_dl_server = null_mut();
+        }
         if flags & LUPOS_CORE_DEQUEUE_SAVE == 0
             && (*rq).nr_running == 1
             && (*(*rq).core).core_forceidle_count != 0
@@ -158,6 +176,25 @@ pub unsafe extern "C" fn sched_core_dequeue(rq: *mut rq, p: *mut task_struct, fl
 }
 #[cfg(not(CONFIG_SCHED_CORE))]
 unsafe fn sched_core_dequeue(_rq: *mut rq, _p: *mut task_struct, _flags: c_int) {}
+// An idle CPU with an empty runqueue must still call pick_next_task() while the core is
+// forced idle. Only that pick ends or re-examines the forced idle.
+#[cfg(CONFIG_SCHED_CORE)]
+unsafe fn sched_core_idle_needs_pick(rq: *mut rq) -> bool {
+    // SAFETY: The caller holds the live rq's lock, which is the core-wide one when enabled.
+    unsafe { lupos_core_sched_core_enabled(rq) && (*(*rq).core).core_forceidle_count != 0 }
+}
+#[cfg(not(CONFIG_SCHED_CORE))]
+unsafe fn sched_core_idle_needs_pick(_rq: *mut rq) -> bool {
+    false
+}
+// A CPU coming online is set in cpu_smt_mask() before sched_core_cpu_starting() links its
+// rq->core to the core leader. Until then it does not share the core-wide lock, so it must
+// not be touched as part of the core.
+#[cfg(CONFIG_SCHED_CORE)]
+unsafe fn sched_core_sibling(rq: *mut rq, rq_i: *mut rq) -> bool {
+    // SAFETY: Runqueues are permanent; the caller holds rq's lock.
+    unsafe { (*rq_i).core == (*rq).core }
+}
 #[cfg(CONFIG_SCHED_CORE)]
 unsafe fn sched_task_is_throttled(p: *mut task_struct, cpu: c_int) -> c_int {
     // SAFETY: The caller keeps p/class state live under rq/core locking

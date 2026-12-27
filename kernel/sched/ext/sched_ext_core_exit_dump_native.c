@@ -106,6 +106,7 @@ bool lupos_scx_exit_try_claim(struct scx_sched *sch, int *old, int kind)
 	return atomic_try_cmpxchg(&sch->exit_kind, old, kind);
 }
 int lupos_scx_exit_kind_read(struct scx_sched *sch) { return atomic_read(&sch->exit_kind); }
+int lupos_scx_exit_kind_read_acquire(struct scx_sched *sch) { return atomic_read_acquire(&sch->exit_kind); }
 void lupos_scx_exit_aborting_once(struct scx_sched *sch) { WRITE_ONCE(sch->aborting, true); }
 void lupos_scx_exit_aborting_mb(struct scx_sched *sch) { smp_store_mb(sch->aborting, true); }
 void lupos_scx_exit_trace_exit(struct scx_sched *sch, enum scx_exit_kind kind)
@@ -259,21 +260,21 @@ void lupos_scx_exit_emit_ops_line(struct seq_buf *s, const char *prefix, const c
 	scx_dump_line(s, "%s%s", prefix, line);
 }
 /* Retain the private native format-annotated identity; Rust owns its body. */
-__printf(5, 0)
-static s32 __bstr_format(struct scx_sched *sch, u64 *data_buf, char *line_buf,
-			 size_t line_size, char *fmt, unsigned long long *data,
-			 u32 data__sz)
+__printf(6, 0)
+static s32 __bstr_format(struct scx_sched *sch, u64 *data_buf, char *fmt_buf,
+			 char *line_buf, size_t line_size, const char *fmt,
+			 unsigned long long *data, u32 data__sz)
 {
-	return lupos_scx_exit_bstr_format_body(sch, data_buf, line_buf, line_size,
-					     fmt, data, data__sz);
+	return lupos_scx_exit_bstr_format_body(sch, data_buf, fmt_buf, line_buf,
+					     line_size, fmt, data, data__sz);
 }
 /* External typed bridge only: __bstr_format remains static in the one TU. */
-__printf(5, 0)
-s32 lupos_scx_exit_bstr_format(struct scx_sched *sch, u64 *data_buf,
-			     char *line_buf, size_t line_size, char *fmt,
+__printf(6, 0)
+s32 lupos_scx_exit_bstr_format(struct scx_sched *sch, u64 *data_buf, char *fmt_buf,
+			     char *line_buf, size_t line_size, const char *fmt,
 			     unsigned long long *data, u32 data__sz)
 {
-	return __bstr_format(sch, data_buf, line_buf, line_size, fmt, data, data__sz);
+	return __bstr_format(sch, data_buf, fmt_buf, line_buf, line_size, fmt, data, data__sz);
 }
 void lupos_scx_exit_bprintf_init(struct bpf_bprintf_data *data)
 {
@@ -286,6 +287,24 @@ void lupos_scx_exit_error_data(struct scx_sched *sch, unsigned long long *data, 
 void lupos_scx_exit_error_read(struct scx_sched *sch, s32 ret)
 {
 	scx_error(sch, "failed to read data fields (%d)", ret);
+}
+void lupos_scx_exit_error_fmt(struct scx_sched *sch, s32 ret)
+{
+	scx_error(sch, "failed to read format string (%d)", ret);
+}
+/* false if a tracing program calls in while this CPU is already formatting */
+bool lupos_scx_exit_dump_enter(struct scx_dump_data *dd)
+{
+	if (READ_ONCE(dd->busy))
+		return false;
+	WRITE_ONCE(dd->busy, true);
+	barrier();
+	return true;
+}
+void lupos_scx_exit_dump_leave(struct scx_dump_data *dd)
+{
+	barrier();
+	WRITE_ONCE(dd->busy, false);
 }
 void lupos_scx_exit_error_prepare(struct scx_sched *sch, s32 ret)
 {

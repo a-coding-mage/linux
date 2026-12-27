@@ -20,7 +20,6 @@ static struct rust_fair_nohz_state rust_fair_nohz_storage ____cacheline_aligned;
 DEFINE_STATIC_KEY_FALSE(sched_smt_present);
 EXPORT_SYMBOL_GPL(sched_smt_present);
 #ifdef CONFIG_FAIR_GROUP_SCHED
-static DEFINE_MUTEX(rust_fair_shares_mutex);
 #endif
 extern void rust_fair_sched_balance_softirq(void);
 static __latent_entropy void rust_fair_sched_balance_softirq_entry(void)

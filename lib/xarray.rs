@@ -684,12 +684,14 @@ impl XaState {
                     Node::init_slot(node, 0, RETRY);
                 }
                 self.updated(node);
+                if is_node(entry) {
+                    (*to_node(entry)).parent = null_mut();
+                }
                 Node::free(node);
                 if !is_node(entry) {
                     break;
                 }
                 node = to_node(entry);
-                (*node).parent = null_mut();
             }
         }
     }
@@ -1096,8 +1098,12 @@ impl XaState {
                 if !entry.is_null() || self.is_not_node() {
                     return entry;
                 }
-            } else if (*self.node).shift == 0 && usize::from(self.offset) != self.index & MASK {
-                self.offset = ((self.index.wrapping_sub(1) & MASK) + 1) as u8;
+            } else if c_uint::from(self.offset) != get_offset(self.index, self.node) {
+                self.offset = if (*self.node).shift == 0 {
+                    ((self.index.wrapping_sub(1) & MASK) + 1) as u8
+                } else {
+                    get_offset(self.index, self.node) as u8
+                };
             }
 
             self.next_offset();

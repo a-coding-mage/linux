@@ -283,6 +283,39 @@ pub unsafe extern "C" fn scx_consume_global_dsq(sch: *mut scx_sched, rq: *mut rq
     }
 }
 
+/// Release DISPATCHING and lock p's rq.
+///
+/// A dequeue in progress has src_rq locked and waits on DISPATCHING, so src_rq
+/// can't be locked before DISPATCHING is released. Mark p with holding_cpu first
+/// and test it afterwards, see unlink_dsq_and_switch_rq_lock().
+///
+/// Returns true if p is still ours, with holding_cpu cleared, and false if it
+/// was lost to a dequeue.
+///
+/// # Safety
+/// The caller owns p, e.g. through SCX_OPSS_DISPATCHING, holds locked_rq's lock
+/// and keeps this CPU pinned. src_rq is p's rq. Returns with src_rq locked.
+unsafe fn release_dispatching_and_lock_task_rq(
+    p: *mut task_struct, locked_rq: *mut rq, src_rq: *mut rq,
+) -> bool {
+    // SAFETY: The store release makes dequeue see holding_cpu. p isn't changed
+    // if the holding test fails.
+    unsafe {
+        (*p).scx.holding_cpu = lupos_scx_core_consume_raw_cpu();
+        lupos_scx_core_consume_opss_set_release(p, SCX_OPSS_NONE as c_ulong);
+        if locked_rq != src_rq {
+            switch_rq_lock(locked_rq, src_rq);
+        }
+        if lupos_scx_core_consume_likely_dispatch_held(p)
+            && !lupos_scx_core_consume_warn_dispatch_rq_changed(src_rq, p)
+        {
+            (*p).scx.holding_cpu = -1;
+            return true;
+        }
+        false
+    }
+}
+
 /// Finish a local verdict with release/recheck and balanced rq transfer (2723-2800).
 ///
 /// # Safety
@@ -300,30 +333,20 @@ pub(crate) unsafe fn dispatch_to_local_dsq(
     unsafe {
         let src_rq = lupos_scx_core_task_rq(p);
         let dst_rq = lupos_scx_core_consume_local_rq(dst_dsq);
-        let mut locked_rq = rq;
         if rq == src_rq && rq == dst_rq {
             scx_dispatch_enqueue(sch, rq, dst_dsq, p, slice, vtime,
                 enq_flags | SCX_ENQ_APPLY_SLICE as u64 | SCX_ENQ_CLEAR_OPSS as u64);
             return;
         }
-        (*p).scx.holding_cpu = lupos_scx_core_consume_raw_cpu();
-        lupos_scx_core_consume_opss_set_release(p, SCX_OPSS_NONE as c_ulong);
-        if locked_rq != src_rq {
-            switch_rq_lock(locked_rq, src_rq);
-            locked_rq = src_rq;
-        }
-        if lupos_scx_core_consume_likely_dispatch_held(p)
-            && !lupos_scx_core_consume_warn_dispatch_rq_changed(src_rq, p)
-        {
+        let mut locked_rq = src_rq;
+        if release_dispatching_and_lock_task_rq(p, rq, src_rq) {
             let mut fallback = false;
             if src_rq == dst_rq {
-                (*p).scx.holding_cpu = -1;
                 scx_dispatch_enqueue(sch, dst_rq, ptr::addr_of_mut!((*dst_rq).scx.local_dsq),
                     p, slice, vtime, enq_flags | SCX_ENQ_APPLY_SLICE as u64);
             } else if lupos_scx_core_consume_unlikely_dispatch_disallowed(
                 !task_can_run_on_remote_rq(sch, p, dst_rq, true),
             ) {
-                (*p).scx.holding_cpu = -1;
                 fallback = true;
                 scx_dispatch_enqueue(sch, src_rq,
                     find_global_dsq(sch, lupos_scx_core_consume_task_cpu(p)),
@@ -390,10 +413,22 @@ pub(crate) unsafe fn finish_dispatch(
         let dsq = find_dsq_for_dispatch(sch, rq, dsq_id, lupos_scx_core_consume_task_cpu(p));
         if scx_shared_dsq_id_read(dsq) == SCX_DSQ_LOCAL as u64 {
             dispatch_to_local_dsq(sch, rq, dsq, p, slice, vtime, enq_flags);
-        } else {
-            scx_dispatch_enqueue(sch, rq, dsq, p, slice, vtime,
-                enq_flags | SCX_ENQ_APPLY_SLICE as u64 | SCX_ENQ_CLEAR_OPSS as u64);
+            return;
         }
+        // A remote task can enter a user DSQ without its rq lock. Inserting
+        // into the global DSQ ends custody and requires p's rq lock.
+        let src_rq = lupos_scx_core_task_rq(p);
+        if scx_shared_dsq_id_read(dsq) == SCX_DSQ_GLOBAL as u64 && rq != src_rq {
+            if release_dispatching_and_lock_task_rq(p, rq, src_rq) {
+                scx_dispatch_enqueue(sch, src_rq,
+                    find_global_dsq(sch, lupos_scx_core_consume_task_cpu(p)),
+                    p, slice, vtime, enq_flags | SCX_ENQ_APPLY_SLICE as u64);
+            }
+            switch_rq_lock(src_rq, rq);
+            return;
+        }
+        scx_dispatch_enqueue(sch, rq, dsq, p, slice, vtime,
+            enq_flags | SCX_ENQ_APPLY_SLICE as u64 | SCX_ENQ_CLEAR_OPSS as u64);
     }
 }
 

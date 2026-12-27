@@ -21,6 +21,7 @@
 #include <linux/printk.h>
 #include <linux/romfs_fs.h>
 #include <linux/slab.h>
+#include <linux/task_work.h>
 #include <uapi/linux/cramfs_fs.h>
 #include "../../fs/squashfs/squashfs_fs.h"
 #include "../../init/ramdisk_loader_abi.h"

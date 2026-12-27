@@ -474,9 +474,15 @@ bool lupos_scx_core_enq_unlikely_selected_fallback(struct rq *rq, struct task_st
 {
 	return unlikely(cpu_of(rq) != p->scx.selected_cpu); /* 2184 */
 }
-bool lupos_scx_core_enq_unlikely_lost_custody(struct task_struct *p)
+bool lupos_scx_core_enq_task_current_donor(struct rq *rq, struct task_struct *p)
 {
-	return unlikely(!(READ_ONCE(p->scx.flags) & SCX_TASK_IN_CUSTODY)); /* 2219 */
+	return task_current_donor(rq, p);
+}
+void lupos_scx_core_enq_assert_owned_rq(struct rq *rq) { lockdep_assert_rq_held(rq); }
+void lupos_scx_core_enq_assert_dispatch_rq(struct rq *rq) { lockdep_assert_rq_held(rq); }
+void lupos_scx_core_enq_assert_custody_rq(struct task_struct *p)
+{
+	lockdep_assert_rq_held(task_rq(p));
 }
 bool lupos_scx_core_enq_unlikely_stopping_rescue(struct task_struct *p, struct rq *rq)
 {

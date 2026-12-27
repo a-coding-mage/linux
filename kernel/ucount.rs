@@ -318,9 +318,10 @@ unsafe fn do_dec_rlimit_put_ucounts(
     unsafe {
         let mut iter = ucounts;
         while iter != last {
+            // Our count pins iter; once it is dropped iter may be freed.
+            let next = lupos_ucount_namespace_ucounts(lupos_ucount_namespace(iter));
             let dec = lupos_ucount_atomic_sub_return(1, lupos_ucount_rlimit_counter(iter, type_));
             lupos_ucount_warn_do_dec_rlimit(dec);
-            let next = lupos_ucount_namespace_ucounts(lupos_ucount_namespace(iter));
             if dec == 0 { put_ucounts(iter); }
             iter = next;
         }
@@ -353,16 +354,24 @@ pub unsafe extern "C" fn inc_rlimit_get_ucounts(
         let mut ret = 0;
         while !iter.is_null() {
             let new = lupos_ucount_atomic_add_return(1, lupos_ucount_rlimit_counter(iter, type_));
-            if new < 0 || new > max { break; }
+            // Take the extra reference on the 0 -> 1 transition before the limit
+            // check: a rejected walk must not leave a concurrent one holding the
+            // surviving increment with no reference.
+            if new == 1 && lupos_ucount_get_ucounts(iter).is_null() { break; }
+            if new < 0 || new > max {
+                // Undo iter too, releasing the reference taken above.
+                let last = lupos_ucount_namespace_ucounts(lupos_ucount_namespace(iter));
+                do_dec_rlimit_put_ucounts(ucounts, last, type_);
+                return 0;
+            }
             if iter == ucounts { ret = new; }
             if !override_rlimit {
                 max = lupos_ucount_rlimit_max(lupos_ucount_namespace(iter), type_);
             }
-            // Grab an extra ucount reference when the rlimit was previously 0.
-            if new == 1 && lupos_ucount_get_ucounts(iter).is_null() { break; }
             iter = lupos_ucount_namespace_ucounts(lupos_ucount_namespace(iter));
         }
         if iter.is_null() { return ret; }
+        // Taking the reference failed for iter: undo iter without a put.
         let dec = lupos_ucount_atomic_sub_return(1, lupos_ucount_rlimit_counter(iter, type_));
         lupos_ucount_warn_inc_rlimit_unwind(dec);
         do_dec_rlimit_put_ucounts(ucounts, iter, type_);

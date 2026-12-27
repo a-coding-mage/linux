@@ -161,29 +161,49 @@ pub unsafe extern "C" fn housekeeping_test_cpu(cpu: c_int, ty: hk_type) -> bool 
     }
 }
 
-/// Publish the domain housekeeping mask and update its dependent subsystems.
+/// Add a CPU to a housekeeping mask during boot. Only `HK_TYPE_KERNEL_NOISE` is supported.
 ///
 /// # Safety
-/// Caller holds native `cpuset_top_mutex`, keeps `isol_mask` live and stable,
-/// and permits sleeping allocation, RCU and workqueue updates. Follow the
-/// native caller's lock order: release `cpuset_mutex` and `cpus_read_lock`
-/// before entering. CPU hotplug may proceed concurrently.
+/// Called from native init code before concurrent housekeeping updates, with a valid CPU.
 #[no_mangle]
-pub unsafe extern "C" fn housekeeping_update(isol_mask: *mut cpumask) -> c_int {
-    // SAFETY: The new allocation is private until RCU publication; the old mask
-    // is retained through the grace period and dependent subsystem updates.
+#[cold]
+#[link_section = ".init.text"]
+pub unsafe extern "C" fn housekeeping_set_cpu(cpu: c_int, ty: hk_type) {
+    if ty.0 != HK_TYPE_KERNEL_NOISE.0 {
+        return;
+    }
+    // SAFETY: Boot ordering keeps the published mask live and unshared with writers.
     unsafe {
+        if lupos_isolation_overridden()
+            && (lupos_isolation_flags_read_once() & housekeeping_bit(ty)) != 0
+        {
+            lupos_isolation_set_cpu(cpu, housekeeping_cpumask_dereference(ty));
+        }
+    }
+}
+
+/// Publish a new domain housekeeping mask. Returns the replaced mask, which the caller hands
+/// to `housekeeping_update()`, or an error pointer.
+///
+/// # Safety
+/// Caller holds `cpus_read_lock` and `cpuset_mutex`, keeps `isol_mask` live and stable, and
+/// may sleep.
+#[no_mangle]
+pub unsafe extern "C" fn housekeeping_publish(isol_mask: *mut cpumask) -> *mut cpumask {
+    // SAFETY: The new allocation is private until RCU publication.
+    unsafe {
+        lupos_isolation_assert_publish_locks();
         let trial = lupos_isolation_update_alloc();
         if trial.is_null() {
-            return -(LUPOS_ISOLATION_ENOMEM as c_int);
+            return -(LUPOS_ISOLATION_ENOMEM as isize) as *mut cpumask;
         }
         lupos_isolation_andnot(trial, housekeeping_cpumask(HK_TYPE_DOMAIN_BOOT), isol_mask);
         if !lupos_isolation_intersects(trial, lupos_isolation_online_mask()) {
             lupos_isolation_mask_free(trial);
-            return -(LUPOS_ISOLATION_EINVAL as c_int);
+            return -(LUPOS_ISOLATION_EINVAL as isize) as *mut cpumask;
         }
         if lupos_isolation_flags() == 0 {
-            lupos_isolation_enable();
+            lupos_isolation_enable_cpuslocked();
         }
         let old = if lupos_isolation_flags() & HK_FLAG_DOMAIN != 0 {
             housekeeping_cpumask_dereference(HK_TYPE_DOMAIN)
@@ -192,6 +212,19 @@ pub unsafe extern "C" fn housekeeping_update(isol_mask: *mut cpumask) -> c_int {
             core::ptr::null_mut()
         };
         lupos_isolation_mask_assign(HK_TYPE_DOMAIN, trial);
+        old
+    }
+}
+
+/// Update the subsystems which depend on the published domain mask, then free `old`.
+///
+/// # Safety
+/// Caller holds neither `cpus_read_lock` nor `cpuset_mutex`, keeps `isol_mask` live and
+/// stable, passes the mask returned by `housekeeping_publish()` and may sleep.
+#[no_mangle]
+pub unsafe extern "C" fn housekeeping_update(isol_mask: *mut cpumask, old: *mut cpumask) {
+    // SAFETY: The old mask is retained through the grace period and dependent updates.
+    unsafe {
         synchronize_rcu();
         lupos_isolation_pci_flush();
         lupos_isolation_memcg_flush();
@@ -203,7 +236,6 @@ pub unsafe extern "C" fn housekeeping_update(isol_mask: *mut cpumask) -> c_int {
         let err = lupos_isolation_kthreads_update();
         lupos_isolation_warn_kthreads(err < 0);
         lupos_isolation_mask_free(old);
-        0
     }
 }
 

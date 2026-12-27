@@ -203,14 +203,14 @@ pub unsafe extern "C" fn wake_up_new_task(p: *mut task_struct) {
             p,
             select_task_rq(p, lupos_core_task_cpu(p), addr_of_mut!(flags)) as c_uint,
         );
+        let mut en_flags = LUPOS_CORE_ENQUEUE_NOCLOCK | LUPOS_CORE_ENQUEUE_INITIAL;
+        if flags & LUPOS_CORE_WF_RQ_SELECTED != 0 {
+            en_flags |= LUPOS_CORE_ENQUEUE_RQ_SELECTED;
+        }
         let rq = ___task_rq_lock(p, rf.as_mut_ptr());
         update_rq_clock(rq);
         post_init_entity_util_avg(p);
-        activate_task(
-            rq,
-            p,
-            LUPOS_CORE_ENQUEUE_NOCLOCK | LUPOS_CORE_ENQUEUE_INITIAL,
-        );
+        activate_task(rq, p, en_flags);
         lupos_core_trace_wakeup_new(p);
         wakeup_preempt(rq, p, flags);
         if let Some(woken) = (*(*p).sched_class).task_woken {

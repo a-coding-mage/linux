@@ -118,6 +118,7 @@ void lupos_scx_core_object_kvfree(const void *p);
 struct scx_exit_info *lupos_scx_core_object_alloc_ei(void);
 unsigned long *lupos_scx_core_object_alloc_bt(void);
 char *lupos_scx_core_object_alloc_msg(void);
+char *lupos_scx_core_object_alloc_fmt(void);
 char *lupos_scx_core_object_alloc_dump(size_t size);
 int lupos_scx_core_object_with_link_locks(struct scx_sched *sch);
 int lupos_scx_core_object_link_locked_body(struct scx_sched *sch);

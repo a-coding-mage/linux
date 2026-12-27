@@ -113,13 +113,14 @@ pub unsafe extern "C" fn lupos_scx_exit_disable_workfn(sch: *mut scx_sched) {
 /// a sleepable context and is not executing the work being flushed.
 #[no_mangle]
 pub unsafe extern "C" fn scx_flush_disable_work(sch: *mut scx_sched) {
-    // SAFETY: IRQ synchronization precedes every kthread flush; the state is
-    // rechecked after each pair instead of assuming an unqueued flush waited.
+    // SAFETY: The teardown sets DONE before it starts. Reading the state before
+    // the sync and the flush means that once DONE is seen, the flush after it
+    // finds the queued work and waits for the teardown to finish.
     unsafe {
         loop {
+            let kind = lupos_scx_exit_kind_read_acquire(sch);
             irq_work_sync(ptr::addr_of_mut!((*sch).disable_irq_work));
             kthread_flush_work(ptr::addr_of_mut!((*sch).disable_work));
-            let kind = lupos_scx_exit_kind_read(sch);
             if kind == SCX_EXIT_NONE as c_int || kind == SCX_EXIT_DONE as c_int { break; }
         }
     }
@@ -424,16 +425,33 @@ unsafe fn ops_dump_exit() {
     unsafe { ops_dump_flush(); scx_shared_dump_cpu_write(lupos_scx_core_dump_data(), -1); }
 }
 
+/// Copy a format string that BPF can write to and that may lack a terminator.
+///
+/// # Safety
+/// dst has size writable bytes. fmt may be any address.
+unsafe fn scx_snapshot_fmt(dst: *mut c_char, size: usize, fmt: *const c_char) -> i32 {
+    // SAFETY: See above.
+    let ret = unsafe { strncpy_from_kernel_nofault(dst, fmt.cast(), size as _) };
+    if ret < 0 {
+        return ret as i32;
+    }
+    // size means truncated or a terminator in the last byte, reject both.
+    if ret as usize == size {
+        return -(E2BIG as i32);
+    }
+    0
+}
+
 /// Validate, nofault-copy, prepare and format one explicitly packed bstr.
 ///
 /// # Safety
 /// sch is live for error reporting; data_buf has MAX_BPRINTF_VARARGS entries,
-/// line_buf has line_size writable bytes, and fmt follows BPF's format-string
-/// verification contract. data may be NULL/invalid: the native nofault read
+/// fmt_buf has SCX_BSTR_FMT_LEN and line_buf line_size writable bytes. Only the
+/// copy of fmt in fmt_buf is used. data may be NULL/invalid: the native nofault read
 /// handles it after size validation. No pointer survives the native calls.
 #[no_mangle]
 pub unsafe extern "C" fn lupos_scx_exit_bstr_format_body(
-    sch: *mut scx_sched, data_buf: *mut u64, line_buf: *mut c_char,
+    sch: *mut scx_sched, data_buf: *mut u64, fmt_buf: *mut c_char, line_buf: *mut c_char,
     line_size: usize, fmt: *mut c_char, data: *mut c_ulonglong, data_sz: u32,
 ) -> i32 {
     // SAFETY: Only a successful prepare is cleaned up, exactly once and before
@@ -442,6 +460,8 @@ pub unsafe extern "C" fn lupos_scx_exit_bstr_format_body(
     unsafe {
         let mut prepared = MaybeUninit::<bpf_bprintf_data>::uninit();
         lupos_scx_exit_bprintf_init(prepared.as_mut_ptr());
+        let ret = scx_snapshot_fmt(fmt_buf, SCX_BSTR_FMT_LEN as usize, fmt);
+        if ret < 0 { lupos_scx_exit_error_fmt(sch, ret); return ret; }
         if data_sz % 8 != 0 || data_sz > LUPOS_SCX_EXIT_MAX_BPRINTF_VARARGS * 8
             || (data_sz != 0 && data.is_null()) {
             lupos_scx_exit_error_data(sch, data, data_sz);
@@ -449,12 +469,12 @@ pub unsafe extern "C" fn lupos_scx_exit_bstr_format_body(
         }
         let mut ret = copy_from_kernel_nofault(data_buf.cast(), data.cast(), data_sz as usize) as i32;
         if ret < 0 { lupos_scx_exit_error_read(sch, ret); return ret; }
-        ret = bpf_bprintf_prepare(fmt, LUPOS_SCX_EXIT_UINT_MAX, data_buf,
+        ret = bpf_bprintf_prepare(fmt_buf, SCX_BSTR_FMT_LEN as u32, data_buf,
                                  data_sz / 8, prepared.as_mut_ptr());
         if ret < 0 { lupos_scx_exit_error_prepare(sch, ret); return ret; }
-        ret = bstr_printf(line_buf, line_size, fmt, (*prepared.as_ptr()).bin_args);
+        ret = bstr_printf(line_buf, line_size, fmt_buf, (*prepared.as_ptr()).bin_args);
         bpf_bprintf_cleanup(prepared.as_mut_ptr());
-        if ret < 0 { lupos_scx_exit_error_format(sch, fmt, data, data_sz); }
+        if ret < 0 { lupos_scx_exit_error_format(sch, fmt_buf, data, data_sz); }
         ret
     }
 }
@@ -479,7 +499,7 @@ pub unsafe extern "C" fn scx_exit_bstr(
         lupos_scx_exit_preempt_disable();
         let claimed = scx_claim_exit(sch, kind);
         if claimed {
-            let ret = lupos_scx_exit_bstr_format(fmt_blame, data_buf.as_mut_ptr().cast(), (*ei).msg,
+            let ret = lupos_scx_exit_bstr_format(fmt_blame, data_buf.as_mut_ptr().cast(), (*ei).fmt, (*ei).msg,
                                    LUPOS_SCX_EXIT_MSG_LEN as usize, fmt, data, data_sz);
             if ret < 0 { lupos_scx_exit_format_fallback((*ei).msg, ret); }
             scx_finish_exit(sch, kind, exit_code, lupos_scx_exit_raw_cpu());
@@ -556,22 +576,28 @@ pub unsafe extern "C" fn lupos_scx_exit_bpf_dump_bstr(
             if lupos_scx_exit_raw_cpu() != scx_shared_dump_cpu_read(dd) {
                 lupos_scx_exit_error_dump_context(sch); return;
             }
+            // A tracing program can call this on the dumping CPU in the middle of
+            // another invocation. Ignore nested calls, they would clobber the
+            // shared buffers of the outer one.
+            if !lupos_scx_exit_dump_enter(dd) { return; }
+            let fmt_buf = ptr::addr_of_mut!((*dd).buf.fmt).cast::<c_char>();
             let line = ptr::addr_of_mut!((*dd).buf.line).cast::<c_char>();
             let capacity = LUPOS_SCX_EXIT_MSG_LEN as usize;
             let ret = lupos_scx_exit_bstr_format(sch, ptr::addr_of_mut!((*dd).buf.data).cast(),
-                line.add((*dd).cursor as usize), capacity.wrapping_sub((*dd).cursor as usize),
+                fmt_buf, line.add((*dd).cursor as usize), capacity.wrapping_sub((*dd).cursor as usize),
                 fmt, data, data_sz);
             if ret < 0 {
-                lupos_scx_exit_emit_format_error((*dd).s, (*dd).prefix, fmt, data, data_sz, ret);
+                lupos_scx_exit_emit_format_error((*dd).s, (*dd).prefix, fmt_buf, data, data_sz, ret);
+                lupos_scx_exit_dump_leave(dd);
                 return;
             }
             (*dd).cursor = (*dd).cursor.wrapping_add(ret);
             (*dd).cursor = core::cmp::min((*dd).cursor, capacity as i32);
-            if (*dd).cursor == 0 { return; }
-            if (*dd).cursor as usize >= capacity
-                || *line.add((*dd).cursor as usize - 1) == b'\n' as c_char {
+            if (*dd).cursor != 0 && ((*dd).cursor as usize >= capacity
+                || *line.add((*dd).cursor as usize - 1) == b'\n' as c_char) {
                 ops_dump_flush();
             }
+            lupos_scx_exit_dump_leave(dd);
         })();
         lupos_scx_exit_rcu_unlock();
     }

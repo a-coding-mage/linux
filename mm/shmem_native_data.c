@@ -1057,12 +1057,19 @@ const struct file_operations rust_shmem_data_shmem_file_operations = {
 #endif
 };
 
+#ifdef CONFIG_TMPFS_POSIX_ACL
+extern int rust_shmem_owner_shmem_set_acl(struct mnt_idmap *idmap, struct dentry *dentry,
+					  struct posix_acl *acl, int type);
+#else
+#define rust_shmem_owner_shmem_set_acl simple_set_acl
+#endif
+
 const struct inode_operations rust_shmem_data_shmem_inode_operations = {
 	.getattr	= rust_shmem_owner_shmem_getattr,
 	.setattr	= rust_shmem_owner_shmem_setattr,
 #ifdef CONFIG_TMPFS_XATTR
 	.listxattr	= rust_shmem_owner_shmem_listxattr,
-	.set_acl	= simple_set_acl,
+	.set_acl	= rust_shmem_owner_shmem_set_acl,
 	.fileattr_get	= rust_shmem_owner_shmem_fileattr_get,
 	.fileattr_set	= rust_shmem_owner_shmem_fileattr_set,
 #endif

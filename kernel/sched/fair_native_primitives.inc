@@ -434,9 +434,9 @@ FAIR_LEAF(bool, sched_numa_balancing_unlikely, (void), { return static_branch_un
 FAIR_LEAF(struct cfs_tg_state __percpu *, alloc_percpu_cfs_tg_state, (void), { return alloc_percpu_gfp(struct cfs_tg_state, GFP_KERNEL); })
 FAIR_LEAF(struct sched_entity *, tg_se, (struct task_group *tg, int cpu), { return tg_se(tg, cpu); })
 FAIR_LEAF(struct cfs_rq *, cfs_rq_from_leaf, (struct list_head *leaf), { return list_entry(leaf, struct cfs_rq, leaf_cfs_rq_list); })
-FAIR_LEAF(void, shares_mutex_lock, (void), { mutex_lock(&rust_fair_shares_mutex); })
-FAIR_LEAF(void, shares_mutex_unlock, (void), { mutex_unlock(&rust_fair_shares_mutex); })
-FAIR_LEAF(void, lockdep_assert_shares_mutex, (void), { lockdep_assert_held(&rust_fair_shares_mutex); })
+FAIR_LEAF(void, shares_mutex_lock, (void), { mutex_lock(&cpu_weight_mutex); })
+FAIR_LEAF(void, shares_mutex_unlock, (void), { mutex_unlock(&cpu_weight_mutex); })
+FAIR_LEAF(void, lockdep_assert_shares_mutex, (void), { lockdep_assert_held(&cpu_weight_mutex); })
 #endif
 FAIR_LEAF(void, __block_task, (struct rq *rq, struct task_struct *p), { __block_task(rq, p); })
 FAIR_LEAF(void, attach_task, (struct rq *rq, struct task_struct *p), { attach_task(rq, p); })

@@ -99,7 +99,10 @@ unsafe fn calc_shard_layout(llc: *const cpumask, shard_size: c_uint) -> (c_uint,
         let mut cpu = lupos_scx_cid_mask_scan(0, llc);
         while cpu < limit {
             nr_cpus = nr_cpus.wrapping_add(1);
-            if lupos_scx_cid_mask_first(lupos_scx_cid_sibling_mask(cpu as c_int)) == cpu {
+            // The builder forms each core from the siblings in llc. The sibling
+            // mask may include CPUs outside it, so count a core at its first
+            // sibling in llc.
+            if lupos_scx_cid_mask_first_and(lupos_scx_cid_sibling_mask(cpu as c_int), llc) == cpu {
                 nr_cores = nr_cores.wrapping_add(1);
             }
             cpu = lupos_scx_cid_mask_scan(cpu.wrapping_add(1), llc);
@@ -226,7 +229,7 @@ pub unsafe extern "C" fn scx_cid_init(sch: *mut scx_sched) -> c_int {
         for si in 0..lupos_scx_cid_nr_possible() as usize {
             (*t).shard_node.add(si).write(NUMA_NO_NODE);
         }
-        lupos_scx_cid_with_build_masks(t, shard_size)
+        lupos_scx_cid_with_build_masks(sch, t, shard_size)
     }
 }
 
@@ -237,6 +240,7 @@ pub unsafe extern "C" fn scx_cid_init(sch: *mut scx_sched) -> c_int {
 /// of scx_cid_init. All pointers are distinct live storage; none is retained.
 #[export_name = "lupos_scx_cid_build"]
 pub unsafe extern "C" fn scx_cid_build(
+    sch: *mut scx_sched,
     t: *mut scx_cid_tables,
     shard_size: c_uint,
     to_walk: *mut cpumask,
@@ -308,6 +312,10 @@ pub unsafe extern "C" fn scx_cid_build(
                         return -EINVAL;
                     }
                     let cids_in_core = lupos_scx_cid_mask_weight(core_scratch);
+                    if cids_in_core > SHARD_MAX_CPUS {
+                        lupos_scx_cid_error_core_size(sch, cids_in_core);
+                        return -(kernel::bindings::E2BIG as c_int);
+                    }
                     let max_cores = cores_per_shard.wrapping_add(c_uint::from(shard_local < nr_large));
                     if cores_in_shard != 0
                         && (cores_in_shard >= max_cores

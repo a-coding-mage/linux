@@ -37,6 +37,10 @@ unsafe fn dispatch_one(rq: *mut rq, prev: *mut task_struct) -> scx_dsp_verdict {
         // This labeled expression preserves all jumps to C's has_tasks label,
         // including which paths execute the extra-IMMED reenq check.
         let verdict = 'has_tasks: {
+            // The ecaps sync may have dropped the rq lock.
+            if lupos_scx_core_pick_prev_stale(rq, prev) {
+                break 'has_tasks SCX_DSP_RETRY;
+            }
             if scx_shared_class_read(prev) == lupos_scx_core_ext_class() {
                 update_curr_scx(rq);
                 if scx_shared_flags_read(ptr::addr_of!((*prev).scx)) & SCX_TASK_QUEUED as u32 != 0
@@ -49,7 +53,11 @@ unsafe fn dispatch_one(rq: *mut rq, prev: *mut task_struct) -> scx_dsp_verdict {
             if (*rq).scx.local_dsq.nr != 0 {
                 break 'has_tasks SCX_DSP_LOCAL;
             }
-            let verdict = scx_dispatch_sched(root_sch, rq, prev, false);
+            let mut verdict = scx_dispatch_sched(root_sch, rq, prev, false);
+            // scx_dispatch_sched() may have dropped the rq lock.
+            if lupos_scx_core_pick_prev_stale(rq, prev) {
+                verdict = SCX_DSP_RETRY;
+            }
             if verdict != SCX_DSP_NONE {
                 break 'has_tasks verdict;
             }
@@ -70,11 +78,48 @@ unsafe fn dispatch_one(rq: *mut rq, prev: *mut task_struct) -> scx_dsp_verdict {
             (*rq).scx.flags &= !(SCX_RQ_IN_DISPATCH as u32);
             return SCX_DSP_NONE;
         };
-        if lupos_scx_core_pick_unlikely_extra_immed(rq) {
+        if lupos_scx_core_pick_unlikely_extra_immed(rq, verdict) {
             lupos_scx_core_pick_schedule_reenq(rq);
         }
         (*rq).scx.flags &= !(SCX_RQ_IN_DISPATCH as u32);
         verdict
+    }
+}
+
+/// Open p's running session, if it isn't open yet.
+///
+/// # Safety
+/// rq is locked and p is its live donor or about to become it.
+unsafe fn scx_start_task_running(rq: *mut rq, p: *mut task_struct) {
+    // SAFETY: See above. The flag is set after the callback as in C.
+    unsafe {
+        let sch = lupos_scx_core_task_sched(p);
+        if scx_shared_flags_read(ptr::addr_of!((*p).scx)) & SCX_TASK_RUN_TRACKED as u32 != 0 {
+            return;
+        }
+        lupos_scx_core_pick_cid_sched_update(rq, sch);
+        if lupos_scx_core_pick_has_running(sch) {
+            lupos_scx_core_pick_call_running(sch, rq, p);
+        }
+        scx_shared_flags_or(ptr::addr_of_mut!((*p).scx), SCX_TASK_RUN_TRACKED as u32);
+    }
+}
+
+/// Start the donor's running session after proxy resolution succeeded.
+///
+/// # Safety
+/// rq is live and its lock is held.
+#[no_mangle]
+pub unsafe extern "C" fn scx_proxy_donor_start(rq: *mut rq) {
+    // SAFETY: The rq lock keeps the donor and its class stable.
+    unsafe {
+        let donor = lupos_scx_core_enq_rq_donor(rq);
+        lupos_scx_core_pick_assert_proxy_rq(rq);
+        if scx_shared_class_read(donor) == lupos_scx_core_ext_class()
+            && scx_shared_flags_read(ptr::addr_of!((*donor).scx)) & SCX_TASK_QUEUED as u32 != 0
+        {
+            scx_start_task_running(rq, donor);
+        }
     }
 }
 
@@ -84,20 +129,33 @@ unsafe fn dispatch_one(rq: *mut rq, prev: *mut task_struct) -> scx_dsp_verdict {
 /// The scheduler invokes this with rq locked and p live in the selected class.
 /// Owner/callback lifetime and native task-argument guards must remain valid.
 #[export_name = "lupos_scx_core_pick_set_next_body"]
-pub unsafe extern "C" fn set_next_task_scx(rq: *mut rq, p: *mut task_struct, _first: bool) {
+pub unsafe extern "C" fn set_next_task_scx(rq: *mut rq, p: *mut task_struct, kind: snt_e) {
     // SAFETY: Dequeue precedes running; runnable clearing precedes OOB apply;
     // all tick/load operations remain after the callback's possible slice edit.
     unsafe {
-        let sch = lupos_scx_core_task_sched(p);
+        let first = kind == SNT_PICK;
+        // Leave the kick_sync wait to a balance callback, which can drop the rq
+        // lock and enable IRQs. Queue it only once the pick is final, so that
+        // the rq lock can't be released with the callback queued.
+        if lupos_scx_core_pick_unlikely_sync_pending(rq) && (first || kind == SNT_REPICK) {
+            lupos_scx_core_pick_queue_kick_sync(rq);
+        }
+        if kind == SNT_REPICK {
+            return;
+        }
         if scx_shared_flags_read(ptr::addr_of!((*p).scx)) & SCX_TASK_QUEUED as u32 != 0 {
             ops_dequeue(rq, p, SCX_DEQ_CORE_SCHED_EXEC as u64);
             scx_dispatch_dequeue(rq, p);
         }
         (*p).se.exec_start = lupos_scx_core_pick_clock_task(rq);
-        if lupos_scx_core_pick_has_running(sch)
-            && scx_shared_flags_read(ptr::addr_of!((*p).scx)) & SCX_TASK_QUEUED as u32 != 0
+        // During a normal switch, a blocked task is only a provisional donor.
+        // scx_proxy_donor_start() opens its session once proxy resolution
+        // succeeded. Otherwise this restores a session after the matching
+        // dequeue has already issued ops.stopping().
+        if scx_shared_flags_read(ptr::addr_of!((*p).scx)) & SCX_TASK_QUEUED as u32 != 0
+            && !((*p).is_blocked != 0 && first)
         {
-            lupos_scx_core_pick_call_running(sch, rq, p);
+            scx_start_task_running(rq, p);
         }
         clr_task_runnable(p, true);
         apply_task_slice_oob(rq, p);
@@ -188,10 +246,17 @@ pub unsafe extern "C" fn put_prev_task_scx(
                 scx_task_slice_ended(rq, p);
             }
         }
-        if lupos_scx_core_pick_has_stopping(sch)
-            && scx_shared_flags_read(ptr::addr_of!((*p).scx)) & SCX_TASK_QUEUED as u32 != 0
+        // Keep the session if proxy execution refreshes the same donor around an
+        // execution-context switch on this rq.
+        let flags = scx_shared_flags_read(ptr::addr_of!((*p).scx));
+        if next != p
+            && flags & SCX_TASK_QUEUED as u32 != 0
+            && flags & SCX_TASK_RUN_TRACKED as u32 != 0
         {
-            lupos_scx_core_pick_call_stopping(sch, rq, p);
+            if lupos_scx_core_pick_has_stopping(sch) {
+                lupos_scx_core_pick_call_stopping(sch, rq, p);
+            }
+            scx_shared_flags_and(ptr::addr_of_mut!((*p).scx), !(SCX_TASK_RUN_TRACKED as u32));
         }
         'switch_class: {
             if scx_shared_flags_read(ptr::addr_of!((*p).scx)) & SCX_TASK_QUEUED as u32 == 0 {
@@ -240,6 +305,7 @@ pub unsafe extern "C" fn put_prev_task_scx(
             }
         }
         if !next.is_null() && scx_shared_class_read(next) != lupos_scx_core_ext_class() {
+            lupos_scx_core_pick_cid_sched_update(rq, ptr::null_mut());
             switch_class(rq, next);
         }
     }
@@ -262,6 +328,9 @@ pub unsafe extern "C" fn kick_sync_wait_bal_cb(rq: *mut rq) {
         if lupos_scx_core_pick_unlikely_foreign_wait(rq) {
             return;
         }
+        // Clear only when the wait actually runs. The callback can be dropped
+        // without running, in which case the next pick must queue it again.
+        (*rq).scx.kick_sync_pending = false;
         let ksyncs = lupos_scx_core_this_kick_syncs();
         loop {
             let mut waited = false;
@@ -300,17 +369,11 @@ unsafe fn first_local_task(rq: *mut rq) -> *mut task_struct {
 
 /// rq is locked with live pin cookie rf; prev is pinned across dispatch.
 unsafe fn dispatch_pick(rq: *mut rq, rf: *mut rq_flags, prev: *mut task_struct) -> scx_dsp_verdict {
-    // SAFETY: Ordinary pick repins before queueing follow-up callbacks, unlike
-    // the core-pick path. Kick waits remain deferred until balance-callback time.
+    // SAFETY: do_pick_task_scx() queues the follow-up work once the pick is final.
     unsafe {
         lupos_scx_core_pick_unpin(rq, rf);
         let verdict = dispatch_one(rq, prev);
         lupos_scx_core_pick_repin(rq, rf);
-        maybe_queue_balance_callback(rq);
-        if lupos_scx_core_pick_unlikely_sync_pending(rq) {
-            (*rq).scx.kick_sync_pending = false;
-            lupos_scx_core_pick_queue_kick_sync(rq);
-        }
         verdict
     }
 }
@@ -320,9 +383,11 @@ unsafe fn dispatch_pick(rq: *mut rq, rf: *mut rq_flags, prev: *mut task_struct) 
 unsafe fn dispatch_core_pick(
     rq: *mut rq, rf: *mut rq_flags, prev: *mut task_struct,
 ) -> scx_dsp_verdict {
-    // SAFETY: In-flight dispatch is rejected before unpinning. Foreign deferred
-    // work is run directly; after repinning a lock-drop sequence change forces
-    // the scheduler to restart atomic sibling selection against current state.
+    // SAFETY: In-flight dispatch is rejected before unpinning. A pick isn't final
+    // under core scheduling: the dispatch for a sibling can still release the rq
+    // lock, which can't happen with balance callbacks queued. So the deferred
+    // work runs from irq_work. After repinning, a lock-drop sequence change
+    // restarts the selection against current state.
     unsafe {
         let seq = (*rq).scx.lock_drop_seq;
         if (*rq).scx.flags & SCX_RQ_IN_DISPATCH as u32 != 0 {
@@ -330,15 +395,9 @@ unsafe fn dispatch_core_pick(
         }
         lupos_scx_core_pick_unpin(rq, rf);
         let verdict = dispatch_one(rq, prev);
-        if lupos_scx_core_pick_cpu_of(rq) == lupos_scx_core_pick_processor_id() {
-            maybe_queue_balance_callback(rq);
-            if lupos_scx_core_pick_unlikely_core_sync_pending(rq) {
-                (*rq).scx.kick_sync_pending = false;
-                lupos_scx_core_pick_queue_kick_sync(rq);
-            }
-        } else if lupos_scx_core_pick_unlikely_foreign_balance(rq) {
+        if lupos_scx_core_pick_unlikely_core_balance(rq) {
             (*rq).scx.flags &= !(SCX_RQ_BAL_CB_PENDING as u32);
-            run_deferred(rq);
+            schedule_deferred(rq);
         }
         lupos_scx_core_pick_repin(rq, rf);
         if (*rq).scx.lock_drop_seq != seq {
@@ -366,30 +425,34 @@ unsafe fn do_pick_task_scx(rq: *mut rq, rf: *mut rq_flags, force_scx: bool) -> *
     // previous-task and higher-class checks occur after dispatch has returned.
     unsafe {
         let prev = lupos_scx_core_rq_curr(rq);
+        // Core scheduling can get enabled while dispatch_pick() has the rq lock
+        // released. Stick to core_sched, so that the follow-up work below
+        // matches the dispatch that ran.
+        let core_sched = lupos_scx_core_sched_core_enabled(rq);
         lupos_scx_core_pick_kick_sync_advance(rq);
         lupos_scx_core_pick_modified_begin(rq);
-        let verdict = if lupos_scx_core_sched_core_enabled(rq) {
+        let verdict = if core_sched {
             dispatch_core_pick(rq, rf, prev)
         } else {
             dispatch_pick(rq, rf, prev)
         };
-        if verdict == SCX_DSP_RETRY {
-            return lupos_scx_core_pick_retry_task();
-        }
-        if !force_scx && lupos_scx_core_pick_modified_above(rq) {
-            return lupos_scx_core_pick_retry_task();
-        }
-        let p;
-        if verdict == SCX_DSP_PREV {
-            p = prev;
-            if scx_shared_slice_read(ptr::addr_of!((*p).scx)) == 0 {
-                scx_task_slice_ended(rq, p);
-                refill_task_slice_dfl(lupos_scx_core_task_sched(p), p);
+        let p = 'out: {
+            if verdict == SCX_DSP_RETRY {
+                break 'out lupos_scx_core_pick_retry_task();
             }
-        } else {
-            p = first_local_task(rq);
+            if !force_scx && lupos_scx_core_pick_modified_above(rq) {
+                break 'out lupos_scx_core_pick_retry_task();
+            }
+            if verdict == SCX_DSP_PREV {
+                if scx_shared_slice_read(ptr::addr_of!((*prev).scx)) == 0 {
+                    scx_task_slice_ended(rq, prev);
+                    refill_task_slice_dfl(lupos_scx_core_task_sched(prev), prev);
+                }
+                break 'out prev;
+            }
+            let p = first_local_task(rq);
             if p.is_null() {
-                return ptr::null_mut();
+                break 'out p;
             }
             if lupos_scx_core_pick_unlikely_zero_slice(p) && lupos_scx_core_pick_can_stay(rq, p) {
                 let sch = lupos_scx_core_task_sched(p);
@@ -401,6 +464,23 @@ unsafe fn do_pick_task_scx(rq: *mut rq, rf: *mut rq_flags, force_scx: bool) -> *
                 }
                 refill_task_slice_dfl(sch, p);
             }
+            p
+        };
+        if lupos_scx_core_pick_cpu_of(rq) != lupos_scx_core_pick_processor_id() {
+            return p;
+        }
+        // Balance callbacks must be consumed before the rq lock is released, so
+        // queue them only when the pick is final. On RETRY_TASK, or after a NULL
+        // pick from the dl_server, the core goes on picking and can release the
+        // lock. Run the deferred work from irq_work then.
+        if p != lupos_scx_core_pick_retry_task() && (!p.is_null() || !force_scx) {
+            // Under core scheduling, see dispatch_core_pick().
+            if !core_sched {
+                maybe_queue_balance_callback(rq);
+            }
+        } else if !core_sched && (*rq).scx.flags & SCX_RQ_BAL_CB_PENDING as u32 != 0 {
+            (*rq).scx.flags &= !(SCX_RQ_BAL_CB_PENDING as u32);
+            schedule_deferred(rq);
         }
         p
     }
@@ -488,6 +568,23 @@ pub unsafe extern "C" fn scx_prio_less(
             return a_running;
         }
         lupos_scx_core_time_after((*a).scx.runnable_at, (*b).scx.runnable_at)
+    }
+}
+
+/// Tell core scheduling that p may not run on cpu.
+///
+/// # Safety
+/// The native class callback pins p and holds cpu's rq lock.
+#[cfg(CONFIG_SCHED_CORE)]
+#[export_name = "lupos_scx_core_pick_task_is_throttled_body"]
+pub unsafe extern "C" fn task_is_throttled_scx(p: *mut task_struct, cpu: c_int) -> c_int {
+    // SAFETY: See above.
+    unsafe {
+        let rq = lupos_scx_core_enq_cpu_rq(cpu);
+        c_int::from(
+            !lupos_scx_core_pick_can_stay(rq, p)
+                && !lupos_scx_core_pick_unlikely_rescue_no_slice(p, rq),
+        )
     }
 }
 

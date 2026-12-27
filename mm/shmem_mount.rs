@@ -86,6 +86,12 @@ unsafe fn shmem_parse_opt_casefold(
         let ctx = (*fc).fs_private as *mut shmem_options;
         let mut version = RUST_SHMEM_UTF8_LATEST as c_int;
         let text = rust_shmem_param_string(param);
+        if !(*ctx).encoding.is_null() {
+            return invalfc!(
+                fc,
+                c"casefold parameter cannot be specified twice\n".as_char_ptr()
+            );
+        }
         if !latest {
             if strncmp(text, c"utf8-".as_char_ptr(), 5) != 0 {
                 return invalfc!(

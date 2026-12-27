@@ -20,7 +20,7 @@ int lupos_stop_task_balance(struct rq *rq, struct rq_flags *rf);
 void lupos_stop_task_wakeup_preempt(struct rq *rq, struct task_struct *p,
 				  int flags);
 void lupos_stop_task_set_next_task(struct rq *rq, struct task_struct *stop,
-				 bool first);
+				 enum snt_e type);
 struct task_struct *lupos_stop_task_pick_task(struct rq *rq, struct rq_flags *rf);
 void lupos_stop_task_enqueue_task(struct rq *rq, struct task_struct *p, int flags);
 bool lupos_stop_task_dequeue_task(struct rq *rq, struct task_struct *p, int flags);

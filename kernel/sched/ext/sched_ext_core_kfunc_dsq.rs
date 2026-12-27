@@ -259,7 +259,7 @@ pub unsafe extern "C" fn bpf_iter_scx_dsq_new(
 #[export_name = "lupos_scx_core_kq_iter_next_body"]
 pub unsafe extern "C" fn bpf_iter_scx_dsq_next(kit: *mut bpf_iter_scx_dsq_kern) -> *mut task_struct {
     unsafe {
-        if (*kit).dsq.is_null() {
+        if (*kit).dsq.is_null() || (*kit).cursor.flags & __SCX_DSQ_ITER_DRAINED as u32 != 0 {
             return ptr::null_mut();
         }
         lupos_scx_core_kq_iter_next_guard(kit)
@@ -275,7 +275,16 @@ pub unsafe extern "C" fn bpf_iter_scx_dsq_next(kit: *mut bpf_iter_scx_dsq_kern) 
 pub unsafe extern "C" fn lupos_scx_core_kq_iter_next_locked_body(
     kit: *mut bpf_iter_scx_dsq_kern,
 ) -> *mut task_struct {
-    unsafe { nldsq_cursor_next_task(ptr::addr_of_mut!((*kit).cursor), (*kit).dsq) }
+    unsafe {
+        let p = nldsq_cursor_next_task(ptr::addr_of_mut!((*kit).cursor), (*kit).dsq);
+        // The walk unlinks the cursor at the end and would start from the head
+        // when called again. The verifier relies on an iterator which returned
+        // NULL to keep returning NULL, so remember that it is drained.
+        if p.is_null() {
+            (*kit).cursor.flags |= __SCX_DSQ_ITER_DRAINED as u32;
+        }
+        p
+    }
 }
 
 /// Remove the iterator cursor if linked, then invalidate the iterator.

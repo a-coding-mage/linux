@@ -180,10 +180,12 @@ pub unsafe extern "C" fn lupos_scx_st_check_member_body(
             }
         }
         #[cfg(CONFIG_EXT_SUB_SCHED)]
-        match moff {
-            LUPOS_SCX_ST_DISPATCH => lupos_scx_st_request_dispatch_stack(prog),
-            LUPOS_SCX_ST_SUB_CAPS_UPDATED => lupos_scx_st_request_caps_stack(prog),
-            _ => {}
+        if lupos_scx_st_jit_private_stack() {
+            match moff {
+                LUPOS_SCX_ST_DISPATCH => lupos_scx_st_request_dispatch_stack(prog),
+                LUPOS_SCX_ST_SUB_CAPS_UPDATED => lupos_scx_st_request_caps_stack(prog),
+                _ => {}
+            }
         }
         0
     }
@@ -307,7 +309,7 @@ pub unsafe extern "C" fn lupos_scx_st_validate_body(_kdata: *mut c_void) -> c_in
 #[no_mangle]
 pub unsafe extern "C" fn lupos_scx_st_context_filter_body(prog: *const bpf_prog, kfunc_id: u32) -> c_int {
     unsafe {
-        // Eagerly retain all ten original membership evaluations in order.
+        // Eagerly retain all original membership evaluations in order.
         let in_unlocked = lupos_scx_st_in_unlocked(kfunc_id);
         let in_init_cids = lupos_scx_st_in_init_cids(kfunc_id);
         let in_select_cpu = lupos_scx_st_in_select_cpu(kfunc_id);
@@ -318,6 +320,8 @@ pub unsafe extern "C" fn lupos_scx_st_context_filter_body(prog: *const bpf_prog,
         let in_any = lupos_scx_st_in_any(kfunc_id);
         let in_cpu_only = lupos_scx_st_in_cpu_only(kfunc_id);
         let in_cid = lupos_scx_st_in_cid(kfunc_id);
+        let in_no_tracing = lupos_scx_st_in_no_tracing(kfunc_id);
+        let in_no_sub_caps = lupos_scx_st_in_no_sub_caps(kfunc_id);
 
         // cpu_only is an overlap classifier, not an independent SCX group.
         if !(in_unlocked || in_init_cids || in_select_cpu || in_enqueue || in_dispatch
@@ -331,7 +335,7 @@ pub unsafe extern "C" fn lupos_scx_st_context_filter_body(prog: *const bpf_prog,
             } else { -(EACCES as c_int) };
         }
         if lupos_scx_st_prog_type(prog) != BPF_PROG_TYPE_STRUCT_OPS {
-            return if in_any || in_idle || in_cid { 0 } else { -(EACCES as c_int) };
+            return if !in_no_tracing && (in_any || in_idle || in_cid) { 0 } else { -(EACCES as c_int) };
         }
         // Collection can precede attach; do_check_main rechecks with st_ops.
         if lupos_scx_st_prog_ops(prog).is_null() { return 0; }
@@ -344,8 +348,13 @@ pub unsafe extern "C" fn lupos_scx_st_context_filter_body(prog: *const bpf_prog,
         if lupos_scx_st_prog_ops(prog) == lupos_scx_st_cid_ops() && in_cpu_only {
             return -(EACCES as c_int);
         }
-        if in_any || in_idle || in_cid { return 0; }
         let moff = lupos_scx_st_prog_member_off(prog);
+        // ops.sub_caps_updated() inherits the caller's locking and dump state or
+        // runs unlocked. Reject kfuncs that depend on either.
+        if moff == LUPOS_SCX_ST_SUB_CAPS_UPDATED && in_no_sub_caps {
+            return -(EACCES as c_int);
+        }
+        if in_any || in_idle || in_cid { return 0; }
         let flags = lupos_scx_st_allow_flags(moff);
         if flags & SCX_KF_ALLOW_UNLOCKED as u32 != 0 && in_unlocked { return 0; }
         if flags & SCX_KF_ALLOW_INIT_CIDS as u32 != 0 && in_init_cids { return 0; }

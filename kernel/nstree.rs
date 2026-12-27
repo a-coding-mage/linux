@@ -335,31 +335,27 @@ pub struct KListNs {
     user_ns: *mut user_namespace,
     /// The original `may_see_all_namespaces` result for owner traversal.
     userns_capable: bool,
-    /// Independently held continuation reference, released by request cleanup.
-    first_ns: *mut ns_common,
 }
 impl KListNs {
     fn new() -> Self {
         Self { uns_ids: null_mut(), nr_ns_ids: 0, last_ns_id: 0,
             user_ns_id: 0, ns_type: 0, user_ns: null_mut(),
-            userns_capable: false, first_ns: null_mut() }
+            userns_capable: false }
     }
 }
 impl Drop for KListNs {
     fn drop(&mut self) {
-        // SAFETY: explicit user lookup and first_ns each transfer one reference
-        // into this request; current_user_ns is borrowed. Match C cleanup order.
+        // SAFETY: the explicit user lookup transfers one reference
+        // into this request; current_user_ns is borrowed.
         unsafe { __free_klistns_free(self); }
     }
 }
 unsafe fn __free_klistns_free(kls: *const KListNs) {
-    // SAFETY: request lives here; native put_user_ns accepts NULL. Cursor stays
-    // independently referenced even after its owner reference is released.
+    // SAFETY: request lives here; native put_user_ns accepts NULL.
     unsafe {
         if (*kls).user_ns_id != LISTNS_CURRENT_USER {
             b::rust_nstree_put_user((*kls).user_ns);
         }
-        ns_put((*kls).first_ns);
     }
 }
 unsafe fn copy_ns_id_req(req: *const ns_id_req, kreq: *mut ns_id_req) -> c_int {
@@ -390,9 +386,13 @@ unsafe fn prepare_klistns(kls: *mut KListNs, kreq: *const ns_id_req, ns_ids: *mu
     }
     0
 }
-unsafe fn lookup_ns_owner_at(id: u64, owner: *mut ns_common) -> *mut ns_common {
+/// The namespace of `owner` with the smallest ID that is above `id`.
+///
+/// No reference is taken: the caller holds the RCU read lock and may only use the
+/// result as the starting point of a walk of the list.
+unsafe fn lookup_ns_owner_after(id: u64, owner: *mut ns_common) -> *mut ns_common {
     // SAFETY: owner is referenced; the exclusive native reader lock protects
-    // every rb field read through the candidate's get-unless-inactive.
+    // every rb field read.
     unsafe {
         b::rust_nstree_warn_lookup_owner_type(owner);
         let _reader = LockedReader::new();
@@ -400,15 +400,13 @@ unsafe fn lookup_ns_owner_at(id: u64, owner: *mut ns_common) -> *mut ns_common {
         let mut node = b::rust_nstree_root_node(b::rust_nstree_owner_root(owner));
         while !node.is_null() {
             let ns = node_to_ns_owner(node);
-            if id <= b::rust_nstree_id(ns) {
+            if id < b::rust_nstree_id(ns) {
                 ret = ns;
-                if id == b::rust_nstree_id(ns) { break; }
                 node = b::rust_nstree_left(node);
             } else {
                 node = b::rust_nstree_right(node);
             }
         }
-        if !ret.is_null() { ret = b::rust_nstree_get(ret); }
         ret
     }
 }
@@ -465,7 +463,6 @@ unsafe fn do_listns_userns(kls: *mut KListNs) -> ssize_t {
         let ns_ids = (*kls).uns_ids;
         let mut nr_ns_ids = (*kls).nr_ns_ids as size_t;
         let mut ns = null_mut();
-        let mut first_ns = null_mut();
         let mut prev = null_mut();
         b::rust_nstree_warn_userns_id(core::ptr::addr_of!((*kls).user_ns_id));
         if (*kls).user_ns_id == LISTNS_CURRENT_USER {
@@ -475,17 +472,18 @@ unsafe fn do_listns_userns(kls: *mut KListNs) -> ssize_t {
         }
         if ns.is_null() { return -EINVAL as ssize_t; }
         (*kls).user_ns = b::rust_nstree_to_user(ns);
-        if (*kls).last_ns_id != 0 {
-            (*kls).first_ns = lookup_ns_owner_at((*kls).last_ns_id.wrapping_add(1), ns);
-            if (*kls).first_ns.is_null() { return -ENOENT as ssize_t; }
-            first_ns = (*kls).first_ns;
-        }
         let mut ret: ssize_t = 0;
         let head = b::rust_nstree_list_head(b::rust_nstree_owner_root(b::rust_nstree_user_common((*kls).user_ns)));
         (*kls).userns_capable = b::rust_nstree_may_see_all();
         let mut rcu = Some(RcuReader::new());
-        if first_ns.is_null() { first_ns = b::rust_nstree_first_owner(head); }
-        ns = first_ns;
+        // That namespace is filtered like any other, so the walk doesn't end early
+        // just because it is inactive or already dying.
+        if (*kls).last_ns_id != 0 {
+            ns = lookup_ns_owner_after((*kls).last_ns_id, ns);
+            if ns.is_null() { return -ENOENT as ssize_t; }
+        } else {
+            ns = b::rust_nstree_first_owner(head);
+        }
         while !b::rust_nstree_owner_is_head(ns, head) {
             if nr_ns_ids == 0 { break; }
             let valid = legitimize_ns(kls, ns);
@@ -511,7 +509,10 @@ unsafe fn do_listns_userns(kls: *mut KListNs) -> ssize_t {
     }
 }
 
-unsafe fn lookup_ns_id_at(id: u64, typ: c_int) -> *mut ns_common {
+/// The namespace with the smallest ID above `id`, of one type or of all (0).
+///
+/// No reference is taken, as in `lookup_ns_owner_after()`.
+unsafe fn lookup_ns_id_after(id: u64, typ: c_int) -> *mut ns_common {
     let mut tree = null_mut();
     if typ != 0 {
         tree = ns_tree_from_type(typ);
@@ -525,15 +526,13 @@ unsafe fn lookup_ns_id_at(id: u64, typ: c_int) -> *mut ns_common {
         let mut ret = null_mut();
         while !node.is_null() {
             let ns = if typ != 0 { node_to_ns(node) } else { node_to_ns_unified(node) };
-            if id <= b::rust_nstree_id(ns) {
-                ret = if typ != 0 { node_to_ns(node) } else { node_to_ns_unified(node) };
-                if id == b::rust_nstree_id(ns) { break; }
+            if id < b::rust_nstree_id(ns) {
+                ret = ns;
                 node = b::rust_nstree_left(node);
             } else {
                 node = b::rust_nstree_right(node);
             }
         }
-        if !ret.is_null() { ret = b::rust_nstree_get(ret); }
         ret
     }
 }
@@ -555,7 +554,6 @@ unsafe fn do_listns(kls: *mut KListNs) -> ssize_t {
     unsafe {
         let ns_ids = (*kls).uns_ids;
         let mut nr_ns_ids = (*kls).nr_ns_ids as size_t;
-        let mut first_ns = null_mut();
         let mut prev = null_mut();
         let mut tree = null_mut();
         let typ = if b::rust_nstree_hweight((*kls).ns_type) == 1 { (*kls).ns_type } else { 0 };
@@ -563,17 +561,17 @@ unsafe fn do_listns(kls: *mut KListNs) -> ssize_t {
             tree = ns_tree_from_type(typ as c_int);
             if tree.is_null() { return -EINVAL as ssize_t; }
         }
-        if (*kls).last_ns_id != 0 {
-            (*kls).first_ns = lookup_ns_id_at((*kls).last_ns_id.wrapping_add(1), typ as c_int);
-            if (*kls).first_ns.is_null() { return -ENOENT as ssize_t; }
-            first_ns = (*kls).first_ns;
-        }
         let mut ret: ssize_t = 0;
         let head = if !tree.is_null() { b::rust_nstree_list_head(tree) }
             else { b::rust_nstree_list_head(b::rust_nstree_unified_root()) };
         let mut rcu = Some(RcuReader::new());
-        if first_ns.is_null() { first_ns = first_ns_common(head, tree); }
-        let mut ns = first_ns;
+        let mut ns = if (*kls).last_ns_id != 0 {
+            let ns = lookup_ns_id_after((*kls).last_ns_id, typ as c_int);
+            if ns.is_null() { return -ENOENT as ssize_t; }
+            ns
+        } else {
+            first_ns_common(head, tree)
+        };
         while !ns_common_is_head(ns, head, tree) && nr_ns_ids != 0 {
             let valid = legitimize_ns(kls, ns);
             if valid.is_null() {

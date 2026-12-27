@@ -412,9 +412,9 @@ pub unsafe extern "C" fn kmem_buckets_create(
     kmem_cache_free(kmem_buckets_cache, b.cast());
     null_mut()
 }
-unsafe fn kmem_cache_release(s: *mut bindings::kmem_cache) {
+unsafe fn kmem_cache_release(s: *mut bindings::kmem_cache, sysfs_ready: bool) {
     rust_slab_common_kfence_shutdown_cache(s);
-    if RSC_SLAB_SUPPORTS_SYSFS != 0 && slab_state >= FULL {
+    if RSC_SLAB_SUPPORTS_SYSFS != 0 && sysfs_ready {
         rust_slab_common_sysfs_slab_release(s);
     } else {
         slab_kmem_cache_release(s);
@@ -451,9 +451,13 @@ pub unsafe extern "C" fn rust_slab_common_destroy(s: *mut bindings::kmem_cache, 
         rust_slab_common_warn_destroy(err != 0, s, caller);
     }
     rust_slab_common_list_del(addr_of_mut!((*s).list));
+    // slab_late_init() sets the state to FULL under slab_mutex and adds sysfs entries
+    // only for caches still on the list. Sample it here, so that a cache unlinked
+    // before that point is not released with an uninitialized kobject.
+    let sysfs_ready = slab_state >= FULL;
     rust_slab_common_mutex_unlock(addr_of_mut!(slab_mutex));
     rust_slab_common_rcu_cpus_read_unlock();
-    if slab_state >= FULL {
+    if sysfs_ready {
         rust_slab_common_sysfs_slab_unlink(s);
     }
     rust_slab_common_debugfs_slab_release(s);
@@ -463,7 +467,7 @@ pub unsafe extern "C" fn rust_slab_common_destroy(s: *mut bindings::kmem_cache, 
     if (*s).flags & RSC_SLAB_TYPESAFE_BY_RCU != 0 {
         rcu_barrier();
     }
-    kmem_cache_release(s);
+    kmem_cache_release(s, sysfs_ready);
 }
 #[no_mangle]
 pub unsafe extern "C" fn kmem_cache_shrink(cachep: *mut bindings::kmem_cache) -> Int {

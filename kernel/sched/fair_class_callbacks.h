@@ -7,7 +7,7 @@ extern bool rust_fair_yield_to_task_fair(struct rq *, struct task_struct *);
 extern void rust_fair_wakeup_preempt_fair(struct rq *, struct task_struct *, int);
 extern struct task_struct *pick_task_fair(struct rq *, struct rq_flags *);
 extern void rust_fair_put_prev_task_fair(struct rq *, struct task_struct *, struct task_struct *);
-extern void rust_fair_set_next_task_fair(struct rq *, struct task_struct *, bool);
+extern void rust_fair_set_next_task_fair(struct rq *, struct task_struct *, enum snt_e);
 extern int rust_fair_select_task_rq_fair(struct task_struct *, int, int);
 extern void rust_fair_migrate_task_rq_fair(struct task_struct *, int);
 extern void rust_fair_rq_online_fair(struct rq *);

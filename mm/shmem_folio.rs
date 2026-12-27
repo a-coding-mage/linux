@@ -245,11 +245,9 @@ unsafe fn shmem_set_folio_swapin_error(
     folio_wait_writeback(f);
     folio_put_swap(f, null_mut());
     swap_cache_del_folio(f);
-    shmem_recalc_inode(
-        inode,
-        nr.wrapping_neg() as c_long,
-        nr.wrapping_neg() as c_long,
-    );
+    // Let shmem_recalc_inode() reduce alloced and release the block charge for the freed
+    // swap pages.
+    shmem_recalc_inode(inode, 0, nr.wrapping_neg() as c_long);
 }
 unsafe fn shmem_split_large_entry(
     inode: *mut inode,
@@ -373,6 +371,8 @@ unsafe fn shmem_swapin_folio(
                     ptr_err(f)
                 };
                 f = null_mut();
+                // Make sure to validate the original value.
+                swap = original;
                 break 'attempt;
             }
             if !fault_type.is_null() {
@@ -397,9 +397,13 @@ unsafe fn shmem_swapin_folio(
         }
         folio_lock(f);
         locked = true;
-        if !folio_matches_swap_entry(f, swap) || shmem_confirm_swap(mapping, index, swap) < 0 {
+        if !folio_matches_swap_entry(f, swap) {
             error = -(RUST_SHMEM_EEXIST as c_int);
             recheck = false;
+            break 'attempt;
+        }
+        if shmem_confirm_swap(mapping, index, swap) < 0 {
+            error = -(RUST_SHMEM_EEXIST as c_int);
             break 'attempt;
         }
         if !folio_test_uptodate(f) {
@@ -435,6 +439,19 @@ unsafe fn shmem_swapin_folio(
         }
         if error == -(RUST_SHMEM_EIO as c_int) {
             shmem_set_folio_swapin_error(inode, index, f, swap);
+        }
+        // A large folio that does not fit the mapping, e.g. because its swap entries were
+        // freed and reused, would be found again on every retry. Drop it from the swap cache
+        // so the retry can swap in a fitting one. A failed swap write sets dirty and then
+        // ends writeback without the folio lock, so test writeback before dirty.
+        if error == -(RUST_SHMEM_EEXIST as c_int)
+            && !f.is_null()
+            && folio_test_large(f)
+            && !rust_shmem_folio_test_anon(f)
+            && !folio_test_writeback(f)
+            && !rust_shmem_folio_test_dirty(f)
+        {
+            swap_cache_del_folio(f);
         }
     }
     if !f.is_null() {

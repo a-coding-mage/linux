@@ -128,7 +128,10 @@ pub unsafe extern "C" fn set_rtc_noop(_now: *const b::timespec64) -> c_int {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn get_rtc_noop(_now: *mut b::timespec64) {}
+pub unsafe extern "C" fn get_rtc_noop(now: *mut b::timespec64) {
+    // SAFETY: The caller supplies writable storage for the time.
+    unsafe { now.write(b::timespec64 { tv_sec: 0, tv_nsec: 0 }) }
+}
 
 // The source table contains fixed arrays (name[32], type[32], compatible[128])
 // and a data pointer, not a pointer to a compatible string. Construct it through

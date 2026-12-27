@@ -41,6 +41,7 @@ RM_RET(bool, zap_reaping, (struct zap_details *p), p->reaping)
 RM_VOID(zap_set_reaping, (struct zap_details *p, bool v), p->reaping = v)
 RM_RET(int, tlb_fullmm, (struct mmu_gather *p), p->fullmm)
 RM_RET(const char *, current_comm, (void), current->comm)
+RM_RET(bool, folio_ref_count_over_limit, (struct folio *f), folio_ref_count_over_limit(f))
 RM_RET(unsigned long, jiffies, (void), jiffies)
 RM_RET(unsigned long, action_kernel_start, (const struct mmap_action *p), p->map_kernel.start)
 RM_RET(unsigned long, action_kernel_nr_pages, (const struct mmap_action *p), p->map_kernel.nr_pages)
@@ -302,7 +303,7 @@ RM_RET(int, mmu_notifier_invalidate_range_start_nonblock, (struct mmu_notifier_r
 RM_VOID(mmu_notifier_invalidate_range_end, (struct mmu_notifier_range *r), mmu_notifier_invalidate_range_end(r))
 RM_VOID(tlb_change_page_size, (struct mmu_gather *t, unsigned long n), tlb_change_page_size(t, n))
 RM_VOID(tlb_free_vmas, (struct mmu_gather *t), tlb_free_vmas(t))
-RM_RET(bool, tlb_delay_rmap, (struct mmu_gather *t), tlb_delay_rmap(t))
+RM_RET(bool, tlb_can_delay_rmap, (void), tlb_can_delay_rmap())
 RM_VOID(tlb_remove_tlb_entries, (struct mmu_gather *t, pte_t *p, unsigned int n, unsigned long a), tlb_remove_tlb_entries(t, p, n, a))
 RM_VOID(tlb_remove_tlb_entry, (struct mmu_gather *t, pte_t *p, unsigned long a), tlb_remove_tlb_entry(t, p, a))
 RM_RET(bool, tlb_remove_folio_pages, (struct mmu_gather *t, struct page *p, unsigned int n, bool d), __tlb_remove_folio_pages(t, p, n, d))
@@ -319,7 +320,7 @@ RM_RET(int, copy_hugetlb_page_range, (struct mm_struct *d, struct mm_struct *s, 
 RM_RET(int, copy_huge_pmd, (struct mm_struct *d, struct mm_struct *s, pmd_t *dp, pmd_t *sp, unsigned long a, struct vm_area_struct *dv, struct vm_area_struct *sv), copy_huge_pmd(d, s, dp, sp, a, dv, sv))
 #endif
 #if defined(CONFIG_TRANSPARENT_HUGEPAGE) && defined(CONFIG_HAVE_ARCH_TRANSPARENT_HUGEPAGE_PUD)
-RM_RET(int, copy_huge_pud, (struct mm_struct *d, struct mm_struct *s, pud_t *dp, pud_t *sp, unsigned long a, struct vm_area_struct *v), copy_huge_pud(d, s, dp, sp, a, v))
+RM_RET(int, copy_huge_pud, (struct vm_area_struct *d, struct vm_area_struct *s, pud_t *dp, pud_t *sp, unsigned long a), copy_huge_pud(d, s, dp, sp, a))
 #endif
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 RM_VOID(split_huge_pmd, (struct vm_area_struct *v, pmd_t *p, unsigned long a, bool f), __split_huge_pmd(v, p, a, f))

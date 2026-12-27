@@ -9,7 +9,7 @@ void wakeup_preempt_rt(struct rq *rq, struct task_struct *p, int flags);
 struct task_struct *pick_task_rt(struct rq *rq, struct rq_flags *rf);
 void put_prev_task_rt(struct rq *rq, struct task_struct *p,
 		      struct task_struct *next);
-void set_next_task_rt(struct rq *rq, struct task_struct *p, bool first);
+void set_next_task_rt(struct rq *rq, struct task_struct *p, enum snt_e type);
 int balance_rt(struct rq *rq, struct rq_flags *rf);
 int select_task_rq_rt(struct task_struct *p, int cpu, int flags);
 void rq_online_rt(struct rq *rq);

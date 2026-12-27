@@ -584,7 +584,11 @@ pub unsafe extern "C" fn sugov_exit(policy: *mut cpufreq_policy) {
 pub unsafe extern "C" fn sugov_start(policy: *mut cpufreq_policy) -> c_int {
     unsafe {
         let p = lupos_sugov_policy_data(policy);
+        // Serialize with rate_limit_us_store() to prevent this path from using a stale rate
+        // limit tunable value to set the limit for the given policy.
+        lupos_sugov_tunables_lock(p);
         sugov_update_rate_limit_us(p);
+        lupos_sugov_tunables_unlock(p);
         (*p).last_freq_update_time = 0;
         (*p).next_freq = 0;
         (*p).work_in_progress = false;

@@ -376,7 +376,10 @@ unsafe extern "C" fn io_complete_rw_iopoll(kiocb: *mut kiocb, res: c_long) {
     if (*kiocb).ki_flags & IOCB_WRITE != 0 { io_req_end_write(req); }
     if res == -EAGAIN as c_long && io_rw_should_reissue(req) {
         (*req).flags |= REQ_F_REISSUE | REQ_F_BL_NO_RECYCLE;
-    } else if final_res != (*req).cqe.res { (*req).cqe.res = final_res; }
+    } else if final_res != (*req).cqe.res {
+        rust_rw_set_fail(req);
+        (*req).cqe.res = final_res;
+    }
     // Pairs with the acquire load in io_do_iopoll before consuming the CQE.
     rust_rw_store_complete(req);
 }

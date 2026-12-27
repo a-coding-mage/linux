@@ -481,6 +481,7 @@ pub(crate) unsafe fn free_exit_info(ei: *mut scx_exit_info) {
     // use kfree. NULL partial buffers are valid for these kernel primitives.
     unsafe {
         lupos_scx_core_object_kvfree((*ei).dump.cast());
+        lupos_scx_core_object_free((*ei).fmt.cast());
         lupos_scx_core_object_free((*ei).msg.cast());
         lupos_scx_core_object_free((*ei).bt.cast());
         lupos_scx_core_object_free(ei.cast());
@@ -502,8 +503,9 @@ pub(crate) unsafe fn alloc_exit_info(exit_dump_len: usize) -> *mut scx_exit_info
         (*ei).exit_cpu = -1;
         (*ei).bt = lupos_scx_core_object_alloc_bt();
         (*ei).msg = lupos_scx_core_object_alloc_msg();
+        (*ei).fmt = lupos_scx_core_object_alloc_fmt();
         (*ei).dump = lupos_scx_core_object_alloc_dump(exit_dump_len);
-        if (*ei).bt.is_null() || (*ei).msg.is_null() || (*ei).dump.is_null() {
+        if (*ei).bt.is_null() || (*ei).msg.is_null() || (*ei).fmt.is_null() || (*ei).dump.is_null() {
             free_exit_info(ei);
             return ptr::null_mut();
         }

@@ -714,6 +714,19 @@ unsafe extern "C" fn rootfs_init_fs_context(context: *mut bindings::fs_context) 
     }
 }
 
+// Permanent for the same reason. ramfs needs its own teardown.
+unsafe extern "C" fn rootfs_kill_sb(superblock: *mut bindings::super_block) {
+    // SAFETY: the VFS supplies the superblock made by rootfs_init_fs_context().
+    unsafe {
+        #[cfg(CONFIG_TMPFS)]
+        if IS_TMPFS {
+            bindings::kill_anon_super(superblock);
+            return;
+        }
+        bindings::ramfs_kill_sb(superblock);
+    }
+}
+
 /// The original rootfs filesystem registration, with a header-derived layout.
 #[no_mangle]
 pub static mut rootfs_fs_type: bindings::file_system_type = {
@@ -724,7 +737,7 @@ pub static mut rootfs_fs_type: bindings::file_system_type = {
     let mut filesystem: bindings::file_system_type = unsafe { core::mem::zeroed() };
     filesystem.name = c"rootfs".as_ptr().cast();
     filesystem.init_fs_context = Some(rootfs_init_fs_context);
-    filesystem.kill_sb = Some(bindings::kill_anon_super);
+    filesystem.kill_sb = Some(rootfs_kill_sb);
     filesystem
 };
 

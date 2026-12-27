@@ -56,7 +56,7 @@ unsafe fn accumulate_sum(
     load: c_ulong,
     runnable: c_ulong,
     running: c_int,
-) -> u32 {
+) -> u64 {
     // SAFETY: The caller supplies a live average and native PELT serialization.
     // Keep shared scheduler objects as raw pointers, without exclusive references.
     unsafe {
@@ -80,16 +80,14 @@ unsafe fn accumulate_sum(
         }
         (*sa).period_contrib = delta as u32;
 
-        // C evaluates these products and the runnable shift in unsigned long
-        // before adding to the u64 sums. Widening first changes 32-bit overflow.
         if load != 0 {
             (*sa).load_sum = (*sa).load_sum
-                .wrapping_add(load.wrapping_mul(contrib as c_ulong) as u64);
+                .wrapping_add((load as u64).wrapping_mul(contrib as u64));
         }
         if runnable != 0 {
             (*sa).runnable_sum = (*sa).runnable_sum.wrapping_add(
-                (runnable.wrapping_mul(contrib as c_ulong)
-                    << native::LUPOS_PELT_SCHED_CAPACITY_SHIFT) as u64,
+                (runnable as u64).wrapping_mul(contrib as u64)
+                    << native::LUPOS_PELT_SCHED_CAPACITY_SHIFT,
             );
         }
         if running != 0 {
@@ -97,7 +95,7 @@ unsafe fn accumulate_sum(
                 .wrapping_add(contrib << native::LUPOS_PELT_SCHED_CAPACITY_SHIFT);
         }
 
-        periods as u32
+        periods
     }
 }
 

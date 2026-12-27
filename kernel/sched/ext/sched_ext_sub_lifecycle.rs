@@ -14,14 +14,21 @@ unsafe fn scx_rehome_task(to: *mut scx_sched, p: *mut task_struct) {
     // exact native dequeue/requeue interval; no branch bypasses change_end.
     unsafe {
         lupos_scx_sub_lifecycle_assert_rehome_task_locked(p);
+        // The exit and re-init below overwrite the state, read it first.
+        let state = scx_get_task_state(p);
         let change = lupos_scx_sub_lifecycle_change_begin(p);
         scx_disable_and_exit_task(lupos_scx_sub_lifecycle_task_sched(p), p);
         scx_set_task_state(p, LUPOS_SCX_SUB_LIFECYCLE_TASK_INIT_BEGIN as u32);
         scx_set_task_state(p, LUPOS_SCX_SUB_LIFECYCLE_TASK_INIT as u32);
         scx_set_task_sched(p, to);
-        scx_set_task_state(p, LUPOS_SCX_SUB_LIFECYCLE_TASK_READY as u32);
-        if lupos_scx_sub_lifecycle_task_is_ext(p) {
-            scx_enable_task(to, p);
+        // A task still being forked, which a cgroup migration can reach before
+        // scx_post_fork(), stays INIT. scx_post_fork() makes it READY and enables
+        // it; doing so here too would enable it twice.
+        if state != LUPOS_SCX_SUB_LIFECYCLE_TASK_INIT as u32 {
+            scx_set_task_state(p, LUPOS_SCX_SUB_LIFECYCLE_TASK_READY as u32);
+            if lupos_scx_sub_lifecycle_task_is_ext(p) {
+                scx_enable_task(to, p);
+            }
         }
         lupos_scx_sub_lifecycle_change_end(change);
     }
@@ -316,9 +323,13 @@ pub unsafe extern "C" fn scx_sub_disable(sch: *mut scx_sched) {
         scx_disable_dump(sch);
         scx_cgroup_unlock();
         lupos_scx_sub_lifecycle_fork_up();
+        scx_ops_cid_sched_updated_disable(sch);
         lupos_scx_sub_lifecycle_synchronize_expedited();
         scx_disable_bypass_dsp(sch);
         scx_unlink_sched(sch);
+        // The parent restores what it delegated in ops.sub_detach(). sch must
+        // hold no caps by then.
+        clear_all_caps(sch);
         lupos_scx_sub_lifecycle_enable_unlock();
         lupos_scx_sub_lifecycle_wake_unlink();
         if lupos_scx_sub_lifecycle_has_sub_detach(parent) && (*sch).sub_attached {
@@ -506,6 +517,11 @@ unsafe fn scx_sub_enable_prepared(sch: *mut scx_sched, parent: *mut scx_sched,
         if ret != 0 { return ret; }
         ret = scx_alloc_pshards(sch);
         if ret != 0 { return ret; }
+        // Bypass before sch is linked and grants can reach it. The parent's
+        // delivery advances reported_ecaps, so a sync consumed before sch's ops
+        // are registered would never be replayed to sch. While bypassed, syncs
+        // are consumed without a delivery and replayed to both at unbypass.
+        scx_bypass(sch, true);
         ret = scx_link_sched(sch);
         if ret != 0 { return ret; }
         ret = scx_sched_sysfs_add(sch);
@@ -531,19 +547,28 @@ unsafe fn scx_sub_enable_prepared(sch: *mut scx_sched, parent: *mut scx_sched,
             ops: lupos_scx_sub_ops(sch),
             cgroup_path: (*sch).cgrp_path,
         };
+        // The cgroup stays online across ops.sub_attach(), so the parent never
+        // sees an attach for a cgroup that rmdir already removed.
+        lupos_scx_sub_lifecycle_cgroup_mutex_lock();
+        if !lupos_scx_sub_lifecycle_cgroup_online(cgrp) {
+            lupos_scx_sub_lifecycle_cgroup_mutex_unlock();
+            lupos_scx_sub_lifecycle_cgroup_offline_error(sch);
+            return -(LUPOS_SCX_SUB_LIFECYCLE_ENODEV as i32);
+        }
         ret = lupos_scx_sub_lifecycle_call_sub_attach(parent, &mut args);
+        lupos_scx_sub_lifecycle_cgroup_mutex_unlock();
         if ret != 0 {
             ret = lupos_scx_sub_lifecycle_sanitize_attach(sch, ret);
             lupos_scx_sub_lifecycle_attach_error(sch, ret);
             return ret;
         }
         (*sch).sub_attached = true;
-        scx_bypass(sch, true);
         for i in LUPOS_SCX_SUB_LIFECYCLE_OPI_BEGIN as i32..LUPOS_SCX_SUB_LIFECYCLE_OPI_END as i32 {
             if lupos_scx_sub_lifecycle_op_present(ops, i) {
                 lupos_scx_sub_lifecycle_set_has_op(sch, i);
             }
         }
+        scx_ops_cid_sched_updated_enable(sch);
         lupos_scx_sub_lifecycle_fork_down();
         scx_cgroup_lock();
         set_cgroup_sched(sch_cgroup(sch), sch);
@@ -592,6 +617,10 @@ pub unsafe extern "C" fn scx_sub_enable_workfn(work: *mut kthread_work) {
             }
             if lupos_scx_sub_lifecycle_ops_published(ops) {
                 break 'out_unlock -(LUPOS_SCX_SUB_LIFECYCLE_EBUSY as i32);
+            }
+            // Nesting ops need private stacks, see check_member().
+            if !lupos_scx_sub_lifecycle_jit_private_stack() {
+                break 'out_unlock -(LUPOS_SCX_SUB_LIFECYCLE_EOPNOTSUPP as i32);
             }
             let cgrp = cgroup_get_from_id((*ops).sub_cgroup_id);
             if lupos_scx_sub_lifecycle_is_err(cgrp.cast()) {

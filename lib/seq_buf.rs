@@ -299,7 +299,7 @@ pub unsafe extern "C" fn seq_buf_do_printk(s: *mut SeqBuf, lvl: *const c_char) {
         }
 
         /* No trailing LF */
-        if start < (*s).buffer.add((*s).len).cast_const() {
+        if *start != 0 {
             _printk(c"%s%s\n".as_ptr().cast(), lvl, start);
         }
     }

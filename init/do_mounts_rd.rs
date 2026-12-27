@@ -345,6 +345,10 @@ pub unsafe extern "C" fn rd_load_image() -> c_int {
         }
         if output_open {
             bindings::fput(OUT_FILE);
+            // The image only reaches the ramdisk when the deferred __fput()
+            // syncs the block device. Flush it before mount_root() reads it.
+            bindings::flush_delayed_fput();
+            bindings::task_work_run();
         }
         bindings::kfree(buffer);
         bindings::init_unlink(c"/dev/ram".as_ptr().cast());

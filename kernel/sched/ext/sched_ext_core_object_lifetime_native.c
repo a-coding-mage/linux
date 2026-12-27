@@ -238,6 +238,7 @@ void lupos_scx_core_object_kvfree(const void *p) { kvfree(p); }
 struct scx_exit_info *lupos_scx_core_object_alloc_ei(void) { return kzalloc_obj(struct scx_exit_info); }
 unsigned long *lupos_scx_core_object_alloc_bt(void) { return kzalloc_objs(unsigned long, SCX_EXIT_BT_LEN); }
 char *lupos_scx_core_object_alloc_msg(void) { return kzalloc(SCX_EXIT_MSG_LEN, GFP_KERNEL); }
+char *lupos_scx_core_object_alloc_fmt(void) { return kzalloc(SCX_BSTR_FMT_LEN, GFP_KERNEL); }
 char *lupos_scx_core_object_alloc_dump(size_t size) { return kvzalloc(size, GFP_KERNEL); }
 int lupos_scx_core_object_with_link_locks(struct scx_sched *sch)
 {

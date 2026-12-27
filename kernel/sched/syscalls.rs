@@ -193,21 +193,21 @@ unsafe fn __setscheduler_dl_pi(newprio: c_int, policy: c_int,
 unsafe fn uclamp_validate(p: *mut task_struct, attr: *const sched_attr) -> c_int {
     unsafe {
         let req = addr_of_mut!((*p).uclamp_req).cast::<uclamp_se>();
-        let mut util_min = lupos_syscalls_uclamp_value(req.add(UCLAMP_MIN as usize)) as c_int;
-        let mut util_max = lupos_syscalls_uclamp_value(req.add(UCLAMP_MAX as usize)) as c_int;
+        let mut util_min = lupos_syscalls_uclamp_value(req.add(UCLAMP_MIN as usize)) as c_uint;
+        let mut util_max = lupos_syscalls_uclamp_value(req.add(UCLAMP_MAX as usize)) as c_uint;
         if (*attr).sched_flags & SCHED_FLAG_UTIL_CLAMP_MIN as u64 != 0 {
-            util_min = (*attr).sched_util_min as c_int;
+            util_min = (*attr).sched_util_min;
             if util_min.wrapping_add(1) as c_long > SCHED_CAPACITY_SCALE as c_long + 1 {
                 return -EINVAL;
             }
         }
         if (*attr).sched_flags & SCHED_FLAG_UTIL_CLAMP_MAX as u64 != 0 {
-            util_max = (*attr).sched_util_max as c_int;
+            util_max = (*attr).sched_util_max;
             if util_max.wrapping_add(1) as c_long > SCHED_CAPACITY_SCALE as c_long + 1 {
                 return -EINVAL;
             }
         }
-        if util_min != -1 && util_max != -1 && util_min > util_max { return -EINVAL; }
+        if util_min != c_uint::MAX && util_max != c_uint::MAX && util_min > util_max { return -EINVAL; }
         lupos_syscalls_uclamp_enable();
         0
     }
@@ -353,7 +353,7 @@ pub unsafe extern "C" fn __sched_setscheduler(p: *mut task_struct, attr: *const 
                         (*attr).sched_flags & SCHED_FLAG_SUGOV as u64 == 0 {
                         // cpumask_var_t may be an inline array: native accessor owns it.
                         let span = lupos_syscalls_root_span(rq);
-                        if !lupos_syscalls_mask_subset(span, (*p).cpus_ptr) ||
+                        if !lupos_syscalls_mask_subset(span, addr_of!((*p).cpus_mask)) ||
                             (*(*rq).rd).dl_bw.bw == 0 { break 'locked -EPERM; }
                     }
                 }
@@ -361,7 +361,10 @@ pub unsafe extern "C" fn __sched_setscheduler(p: *mut task_struct, attr: *const 
                     policy = -1;
                     oldpolicy = -1;
                     lupos_syscalls_task_rq_unlock(rq, p, rf.as_mut_ptr());
-                    if cpuset_locked { lupos_syscalls_cpuset_unlock(); }
+                    if cpuset_locked {
+                        lupos_syscalls_cpuset_unlock();
+                        cpuset_locked = false;
+                    }
                     continue 'recheck;
                 }
                 if (lupos_syscalls_dl_policy(policy) || lupos_syscalls_dl_task(p)) &&

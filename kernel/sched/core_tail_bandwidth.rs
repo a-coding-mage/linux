@@ -19,9 +19,7 @@ unsafe fn tg_set_cfs_bandwidth(
         };
         let burst = burst_us.wrapping_mul(LUPOS_CORE_NSEC_PER_USEC as u64);
         let cfs_b = addr_of_mut!((*tg).cfs_bandwidth);
-        lupos_core_cpus_read_lock();
-        lupos_core_mutex_lock(lupos_core_cfs_constraints_mutex());
-        let ret = (|| {
+        {
             let ret = __cfs_schedulable(tg, period, quota);
             if ret != 0 {
                 return ret;
@@ -60,10 +58,7 @@ unsafe fn tg_set_cfs_bandwidth(
                 cfs_bandwidth_usage_dec();
             }
             0
-        })();
-        lupos_core_mutex_unlock(lupos_core_cfs_constraints_mutex());
-        lupos_core_cpus_read_unlock();
-        ret
+        }
     }
 }
 #[cfg(all(CONFIG_CGROUP_SCHED, CONFIG_CFS_BANDWIDTH))]
@@ -288,6 +283,10 @@ unsafe fn tg_set_bandwidth(tg: *mut task_group, period: u64, quota: u64, burst: 
         {
             return -(LUPOS_CORE_EINVAL as c_int);
         }
+        // Prevent race between setting of cfs_rq->runtime_enabled and
+        // unthrottle_offline_cfs_rqs().
+        lupos_core_cpus_read_lock();
+        lupos_core_mutex_lock(lupos_core_cpu_max_mutex());
         #[cfg(all(CONFIG_CGROUP_SCHED, CONFIG_CFS_BANDWIDTH))]
         let ret = tg_set_cfs_bandwidth(tg, period, quota, burst);
         #[cfg(not(CONFIG_CFS_BANDWIDTH))]
@@ -295,6 +294,8 @@ unsafe fn tg_set_bandwidth(tg: *mut task_group, period: u64, quota: u64, burst: 
         if ret == 0 {
             lupos_core_header_scx_group_set_bandwidth(tg, period, quota, burst);
         }
+        lupos_core_mutex_unlock(lupos_core_cpu_max_mutex());
+        lupos_core_cpus_read_unlock();
         ret
     }
 }
@@ -466,10 +467,12 @@ pub unsafe extern "C" fn cpu_idle_write_s64(
     // and serialization precede matching scheduler-extension state publication.
     unsafe {
         let tg = lupos_core_css_tg(css);
+        lupos_core_mutex_lock(addr_of_mut!(cpu_weight_mutex));
         let ret = lupos_core_header_sched_group_set_idle(tg, idle as c_long);
         if ret == 0 {
             lupos_core_header_scx_group_set_idle(tg, idle != 0);
         }
+        lupos_core_mutex_unlock(addr_of_mut!(cpu_weight_mutex));
         ret
     }
 }
@@ -579,10 +582,12 @@ pub unsafe extern "C" fn cpu_weight_write_u64(
         }
         let tg = lupos_core_css_tg(css);
         let weight = lupos_core_sched_weight_from_cgroup(value as c_ulong);
-        let ret = lupos_core_header_sched_group_set_shares(tg, lupos_core_scale_load(weight));
+        lupos_core_mutex_lock(addr_of_mut!(cpu_weight_mutex));
+        let ret = lupos_core_header_sched_group_set_shares_locked(tg, lupos_core_scale_load(weight));
         if ret == 0 {
             lupos_core_header_scx_group_set_weight(tg, value as c_ulong);
         }
+        lupos_core_mutex_unlock(addr_of_mut!(cpu_weight_mutex));
         ret
     }
 }
@@ -632,10 +637,12 @@ pub unsafe extern "C" fn cpu_weight_nice_write_s64(
         let idx = lupos_core_array_index_nospec(idx as usize, 40);
         let weight = sched_prio_to_weight[idx] as c_ulong;
         let tg = lupos_core_css_tg(css);
-        let ret = lupos_core_header_sched_group_set_shares(tg, lupos_core_scale_load(weight));
+        lupos_core_mutex_lock(addr_of_mut!(cpu_weight_mutex));
+        let ret = lupos_core_header_sched_group_set_shares_locked(tg, lupos_core_scale_load(weight));
         if ret == 0 {
             lupos_core_header_scx_group_set_weight(tg, lupos_core_sched_weight_to_cgroup(weight));
         }
+        lupos_core_mutex_unlock(addr_of_mut!(cpu_weight_mutex));
         ret
     }
 }

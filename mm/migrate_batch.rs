@@ -163,6 +163,27 @@ unsafe fn migrate_folios_undo(
     }
 }
 
+unsafe fn migrate_folio_free_dst(dst: *mut folio, put_new_folio: FreeFolio, private: c_ulong) {
+    list_del(folio_lru(dst));
+    folio_set_private_field(dst, null_mut());
+    migrate_folio_undo_dst(dst, false, put_new_folio, private);
+}
+unsafe fn migrate_folios_undo_unused(
+    pending_folios: *mut list_head,
+    new_folios: *mut list_head,
+    put_new_folio: FreeFolio,
+    private: c_ulong,
+    from: *mut list_head,
+) {
+    let mut link = (*new_folios).next;
+    while link != new_folios {
+        let dst = folio_from_lru(link);
+        link = (*link).next;
+        migrate_folio_free_dst(dst, put_new_folio, private);
+    }
+    list_splice(pending_folios, from);
+}
+
 unsafe fn migrate_pages_batch(
     from: *mut list_head,
     get_new_folio: NewFolio,
@@ -182,6 +203,10 @@ unsafe fn migrate_pages_batch(
     let mut rc_saved: c_int = 0;
     let mut unmap_folios: list_head = zeroed();
     let mut dst_folios: list_head = zeroed();
+    let mut pending_folios: list_head = zeroed();
+    let mut new_folios: list_head = zeroed();
+    init_list_head(&mut pending_folios);
+    init_list_head(&mut new_folios);
     init_list_head(&mut unmap_folios);
     init_list_head(&mut dst_folios);
     let nosplit = reason == MR_NUMA_MISPLACED;
@@ -194,6 +219,9 @@ unsafe fn migrate_pages_batch(
             retry = 0;
             thp_retry = 0;
             nr_retry_pages = 0;
+            // Prepare the source folios, and allocate the destination folios before locking
+            // any source folio. We must be careful when allocating memory while holding folio
+            // locks, so just avoid it.
             let mut link = (*from).next;
             while link != from {
                 let folio = folio_from_lru(link);
@@ -235,41 +263,59 @@ unsafe fn migrate_pages_batch(
                     add_count!(stats.nr_thp_succeeded, is_thp);
                     continue;
                 }
-                let mut dst = null_mut();
-                let rc = migrate_folio_unmap(
-                    get_new_folio,
-                    put_new_folio,
-                    private,
-                    folio,
-                    &mut dst,
-                    mode,
-                    ret_folios,
-                );
-                match rc {
-                    E_NOMEM => {
-                        add_count!(nr_failed, 1);
-                        add_count!(stats.nr_thp_failed, is_thp);
-                        if is_large && !nosplit {
-                            let ret = try_split_folio(folio, split_folios, mode);
-                            if ret == 0 {
-                                add_count!(stats.nr_thp_split, is_thp);
-                                add_count!(stats.nr_split, 1);
-                                continue;
-                            } else if reason == MR_LONGTERM_PIN && ret == E_AGAIN {
-                                add_count!(retry, 1);
-                                add_count!(thp_retry, is_thp);
-                                add_count!(nr_retry_pages, nr_pages);
-                                nr_failed = nr_failed.wrapping_sub(1);
-                                stats.nr_thp_failed =
-                                    stats.nr_thp_failed.wrapping_sub(is_thp as c_int);
-                                continue;
-                            }
+                // Don't allocate while holding folio locks, but leave the folio to the
+                // one-by-one fallback in migrate_pages_sync().
+                if !list_empty(&unmap_folios) {
+                    add_count!(retry, 1);
+                    add_count!(thp_retry, is_thp);
+                    add_count!(nr_retry_pages, nr_pages);
+                    continue;
+                }
+                let dst = get_new_folio.unwrap()(folio, private);
+                if dst.is_null() {
+                    // When memory is low, don't bother to try to migrate other folios, migrate
+                    // the folios that we have destination folios for, then exit.
+                    add_count!(nr_failed, 1);
+                    add_count!(stats.nr_thp_failed, is_thp);
+                    if is_large && !nosplit {
+                        let ret = try_split_folio(folio, split_folios, mode);
+                        if ret == 0 {
+                            add_count!(stats.nr_thp_split, is_thp);
+                            add_count!(stats.nr_split, 1);
+                            continue;
+                        } else if reason == MR_LONGTERM_PIN && ret == E_AGAIN {
+                            // Try again to split large folio to mitigate the failure of
+                            // longterm pinning.
+                            add_count!(retry, 1);
+                            add_count!(thp_retry, is_thp);
+                            add_count!(nr_retry_pages, nr_pages);
+                            nr_failed = nr_failed.wrapping_sub(1);
+                            stats.nr_thp_failed = stats.nr_thp_failed.wrapping_sub(is_thp as c_int);
+                            continue;
                         }
-                        add_count!(stats.nr_failed_pages, nr_pages.wrapping_add(nr_retry_pages));
-                        add_count!(stats.nr_thp_failed, thp_retry);
-                        rc_saved = rc;
-                        break 'unmap_phase false;
                     }
+                    add_count!(stats.nr_failed_pages, nr_pages);
+                    rc_saved = E_NOMEM;
+                    break;
+                }
+                // Remember the source folio until we unmap it.
+                folio_set_private_field(dst, folio.cast());
+                list_move_tail(folio_lru(folio), &mut pending_folios);
+                list_add_tail(folio_lru(dst), &mut new_folios);
+            }
+            // Lock and unmap the source folios. Each destination folio remembers its source
+            // folio in ->private, so walk the destination folios.
+            let new_head = addr_of_mut!(new_folios);
+            let mut link = (*new_head).next;
+            while link != new_head {
+                let dst = folio_from_lru(link);
+                link = (*link).next;
+                let folio = folio_get_private(dst).cast::<folio>();
+                let is_thp = folio_test_pmd_mappable(folio);
+                let nr_pages = folio_nr_pages(folio) as c_int;
+                cond_resched_tasks_rcu_qs();
+                match migrate_folio_unmap(folio, dst, mode, ret_folios) {
+                    // Stays on the pending_folios list and keeps dst.
                     E_AGAIN => {
                         add_count!(retry, 1);
                         add_count!(thp_retry, is_thp);
@@ -277,14 +323,22 @@ unsafe fn migrate_pages_batch(
                     }
                     0 => {
                         list_move_tail(folio_lru(folio), &mut unmap_folios);
-                        list_add_tail(folio_lru(dst), &mut dst_folios);
+                        list_move_tail(folio_lru(dst), &mut dst_folios);
                     }
+                    // Permanent failure: the folio was put on ret_folios.
                     _ => {
+                        migrate_folio_free_dst(dst, put_new_folio, private);
                         add_count!(nr_failed, 1);
                         add_count!(stats.nr_thp_failed, is_thp);
                         add_count!(stats.nr_failed_pages, nr_pages);
                     }
                 }
+            }
+            if rc_saved != 0 {
+                add_count!(stats.nr_failed_pages, nr_retry_pages);
+                // rc_saved is returned, so nr_failed isn't updated.
+                add_count!(stats.nr_thp_failed, thp_retry);
+                break 'unmap_phase false;
             }
             pass = pass.wrapping_add(1);
         }
@@ -331,6 +385,13 @@ unsafe fn migrate_pages_batch(
         put_new_folio,
         private,
         ret_folios,
+    );
+    migrate_folios_undo_unused(
+        &mut pending_folios,
+        &mut new_folios,
+        put_new_folio,
+        private,
+        from,
     );
     rc
 }

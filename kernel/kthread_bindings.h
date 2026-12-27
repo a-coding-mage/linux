@@ -126,7 +126,7 @@ bool lupos_kthread_alloc_cpumask(struct lupos_kthread_cpumask *storage);
 void lupos_kthread_free_cpumask(struct lupos_kthread_cpumask *storage);
 struct cpumask *lupos_kthread_cpumask_ptr(struct lupos_kthread_cpumask *storage);
 void lupos_kthread_cpumask_and(struct cpumask *dst, const struct cpumask *a, const struct cpumask *b);
-bool lupos_kthread_cpumask_empty(const struct cpumask *mask);
+bool lupos_kthread_cpumask_any_online(const struct cpumask *mask);
 void lupos_kthread_cpumask_copy(struct cpumask *dst, const struct cpumask *src);
 void lupos_kthread_raw_lock_init(raw_spinlock_t *lock);
 void lupos_kthread_lockdep_class(raw_spinlock_t *lock, struct lock_class_key *key, const char *name);

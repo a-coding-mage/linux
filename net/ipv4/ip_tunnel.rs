@@ -224,15 +224,15 @@ pub unsafe extern "C" fn ip_tunnel_encap_del_ops(ops: *const ip_tunnel_encap_ops
 }
 #[no_mangle]
 pub unsafe extern "C" fn ip_tunnel_encap_setup(t: *mut ip_tunnel, encap: *mut ip_tunnel_encap) -> c_int {
-    (*t).encap = zeroed();
+    // The transmit path reads these without a lock, so never clear them here.
     let h = rust_ipt_encap_hlen(encap);
     if h < 0 { return h; }
-    (*t).encap.type_ = (*encap).type_;
-    (*t).encap.sport = (*encap).sport;
-    (*t).encap.dport = (*encap).dport;
-    (*t).encap.flags = (*encap).flags;
-    (*t).encap_hlen = h;
-    (*t).hlen = h.wrapping_add((*t).tun_hlen);
+    addr_of_mut!((*t).encap.type_).write_volatile((*encap).type_);
+    addr_of_mut!((*t).encap.sport).write_volatile((*encap).sport);
+    addr_of_mut!((*t).encap.dport).write_volatile((*encap).dport);
+    addr_of_mut!((*t).encap.flags).write_volatile((*encap).flags);
+    rust_ipt_write_int(addr_of_mut!((*t).encap_hlen), h);
+    rust_ipt_write_int(addr_of_mut!((*t).hlen), h.wrapping_add((*t).tun_hlen));
     0
 }
 
@@ -300,6 +300,8 @@ pub unsafe extern "C" fn ip_md_tunnel_xmit(skb: *mut sk_buff, dev: *mut net_devi
         rust_ipt_skb_mark(skb), rust_ipt_skb_hash(skb), (*key).flow_flags);
     if tunnel_hlen == 0 { tunnel_hlen = rust_ipt_encap_hlen(addr_of_mut!((*info).encap)); }
     if rust_ipt_encap(skb, addr_of_mut!((*info).encap), &mut proto, &mut fl) < 0 { tx_error(skb, dev); return; }
+    // The encapsulation may have reallocated the header.
+    let inner = rust_ipt_inner_network_header(skb).cast::<iphdr>();
     let use_cache = rust_ipt_cache_usable(skb, info);
     let mut rt = if use_cache { dst_cache_get_ip4(addr_of_mut!((*info).dst_cache), &mut fl.saddr) } else { null_mut() };
     if rt.is_null() {
@@ -368,7 +370,10 @@ pub unsafe extern "C" fn ip_tunnel_xmit(skb: *mut sk_buff, dev: *mut net_device,
         }
         if !md { connected = false; }
     }
+    // params may point into the packet, which the encapsulation can reallocate.
     let mut tos = (*params).tos;
+    let mut df = (*params).frag_off;
+    let mut ttl = (*params).ttl;
     if tos & 1 != 0 {
         tos &= !1;
         if payload == be16(ETH_P_IP) { tos = (*inner).tos; connected = false; }
@@ -379,6 +384,7 @@ pub unsafe extern "C" fn ip_tunnel_xmit(skb: *mut sk_buff, dev: *mut net_device,
         tos & INET_DSCP_MASK as u8, (*t).net, rust_ipt_read_int(addr_of!((*t).parms.link)),
         (*t).fwmark, rust_ipt_skb_hash(skb), 0);
     if rust_ipt_encap(skb, addr_of_mut!((*t).encap), &mut protocol, &mut fl) < 0 { tx_error(skb, dev); return; }
+    let inner = rust_ipt_inner_network_header(skb).cast::<iphdr>();
     let mut use_cache = false;
     let mut rt = null_mut();
     if connected && md {
@@ -392,7 +398,6 @@ pub unsafe extern "C" fn ip_tunnel_xmit(skb: *mut sk_buff, dev: *mut net_device,
         else if !md && connected { dst_cache_set_ip4(addr_of_mut!((*t).dst_cache), addr_of_mut!((*rt).dst), fl.saddr); }
     }
     if rust_ipt_dst_dev(addr_of!((*rt).dst)) == dev { rust_ipt_rt_put(rt); rust_ipt_collisions(dev); tx_error(skb, dev); return; }
-    let mut df = (*params).frag_off;
     if payload == be16(ETH_P_IP) && !(*t).ignore_df { df |= (*inner).frag_off & be16(IP_DF); }
     if update_pmtu(dev, skb, rt, df, inner, 0, 0, false) != 0 { rust_ipt_rt_put(rt); tx_error(skb, dev); return; }
     let errors = rust_ipt_read_int(addr_of!((*t).err_count));
@@ -404,7 +409,6 @@ pub unsafe extern "C" fn ip_tunnel_xmit(skb: *mut sk_buff, dev: *mut net_device,
         } else { rust_ipt_write_int(addr_of_mut!((*t).err_count), 0); }
     }
     tos = rust_ipt_ecn_encap(tos, inner, skb);
-    let mut ttl = (*params).ttl;
     if ttl == 0 {
         if payload == be16(ETH_P_IP) { ttl = (*inner).ttl; }
         else {

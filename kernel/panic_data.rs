@@ -113,7 +113,7 @@ pub static mut panic_cpu: atomic_t = atomic_t { counter: PANIC_CPU_INVALID };
 #[no_mangle]
 pub static mut panic_redirect_cpu: atomic_t = atomic_t { counter: PANIC_CPU_INVALID };
 #[cfg(all(CONFIG_SMP, CONFIG_CRASH_DUMP))]
-static mut panic_force_buf: *mut c_char = null_mut();
+static mut panic_force_buf: [c_char; PANIC_MSG_BUFSZ] = [0; PANIC_MSG_BUFSZ];
 
 macro_rules! taint_flag_entry {
     ($yes:literal, $no:literal, $name:literal) => {

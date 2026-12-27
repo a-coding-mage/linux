@@ -88,7 +88,7 @@ unsafe fn zap_present_folio_ptes(
         ptent = rust_memory_get_and_clear_full_ptes(mm, addr, pte, nr, rust_memory_tlb_fullmm(tlb));
         if rust_memory_pte_dirty(ptent) {
             rust_memory_folio_mark_dirty(folio);
-            if rust_memory_tlb_delay_rmap(tlb) {
+            if rust_memory_tlb_can_delay_rmap() {
                 delay_rmap = true;
                 *force_flush = true;
             }
@@ -412,14 +412,16 @@ unsafe fn zap_pte_range(
                 break;
             }
         }
-        if can_reclaim_pt && direct_reclaim && addr == end {
-            direct_reclaim = zap_empty_pte_table(mm, pmd, ptl, &mut pmdval);
-        }
         add_mm_rss_vec(mm, rss.as_mut_ptr());
         rust_memory_lazy_mmu_mode_disable();
         if force_flush {
             rust_memory_tlb_flush_mmu_tlbonly(tlb);
             rust_memory_tlb_flush_rmaps(tlb, vma);
+        }
+        // Clear the PMD after the rmaps for the table have been removed, in case
+        // an incorrect mapcount is observed after unmapping the folio.
+        if can_reclaim_pt && direct_reclaim && addr == end {
+            direct_reclaim = zap_empty_pte_table(mm, pmd, ptl, &mut pmdval);
         }
         rust_memory_pte_unmap_unlock(start_pte, ptl);
         if force_flush {
@@ -449,25 +451,24 @@ unsafe fn zap_pmd_range(
     let mut pmd = rust_memory_pmd_offset(pud, addr);
     loop {
         let next = rust_memory_pmd_addr_end(addr, end);
-        let mut huge_done = false;
+        let mut done = false;
+        let mut huge = false;
         #[cfg(CONFIG_TRANSPARENT_HUGEPAGE)]
         if rust_memory_pmd_is_huge(*pmd) {
+            huge = true;
             if next.wrapping_sub(addr) != RUST_MEMORY_HPAGE_PMD_SIZE {
                 rust_memory_split_huge_pmd(vma, pmd, addr, false);
             } else if rust_memory_zap_huge_pmd(tlb, vma, pmd, addr) {
                 addr = next;
-                huge_done = true;
+                done = true;
             }
-        } else if !details.is_null()
-            && !(*details).single_folio.is_null()
-            && rust_memory_folio_test_pmd_mappable((*details).single_folio)
-            && next.wrapping_sub(addr) == RUST_MEMORY_HPAGE_PMD_SIZE
-            && rust_memory_pmd_none(*pmd)
-        {
-            rust_memory_sync_with_folio_pmd_zap((*tlb).mm, pmd);
         }
-        if !huge_done {
+        if !done {
             if rust_memory_pmd_none(*pmd) {
+                // For a huge PMD we already synchronized with concurrent zapping.
+                if !huge && !details.is_null() && !(*details).single_folio.is_null() {
+                    rust_memory_sync_with_folio_pmd_zap((*tlb).mm, pmd);
+                }
                 addr = next;
             } else {
                 addr = zap_pte_range(tlb, vma, pmd, addr, next, details);

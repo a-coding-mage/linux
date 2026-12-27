@@ -220,13 +220,11 @@ unsafe fn userfaultfd_unregister(c: *mut userfaultfd_ctx, arg: c_ulong) -> c_int
                 vm_warn!(warn_050, vflags(v) & RUST_UFFD_VM_MAYWRITE == 0);
                 start = core::cmp::max(start, vstart(v));
                 let ve = core::cmp::min(end, vend(v));
-                if userfaultfd_missing(v) {
-                    let mut r = userfaultfd_wake_range {
-                        start,
-                        len: ve - start,
-                    };
-                    wake_userfault(vctx(v), &mut r);
-                }
+                // Prevent new userfaults from being queued after the wakeup.
+                vma_start_write(v);
+                // Wake any concurrent pending userfault while we unregister, so they will not
+                // hang permanently and it avoids userland to call UFFDIO_WAKE explicitly.
+                wake_userfault_range(c, start, ve);
                 v = userfaultfd_clear_vma(&mut i, prev, v, start, ve);
                 if is_err(v) {
                     return ptr_err(v);

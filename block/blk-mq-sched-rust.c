@@ -17,6 +17,11 @@ void lupos_sched_clear_bit(unsigned int bit, unsigned long *state)
 {
 	clear_bit(bit, state);
 }
+void lupos_sched_clear_sq_sched(struct request_queue *q)
+{
+	blk_queue_flag_clear(QUEUE_FLAG_SQ_SCHED, q);
+}
+
 void lupos_sched_mb(void) { smp_mb(); }
 void lupos_sched_init_list(struct list_head *head) { INIT_LIST_HEAD(head); }
 bool lupos_sched_list_empty_careful(const struct list_head *head)

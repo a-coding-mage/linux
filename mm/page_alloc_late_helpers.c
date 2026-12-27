@@ -8,7 +8,7 @@
 static DEFINE_RATELIMIT_STATE(nopage_rs, 10 * HZ, 1);
 static DEFINE_SPINLOCK(alloc_stall_lock);
 static DEFINE_SPINLOCK(wmark_lock);
-static DEFINE_SEQLOCK(zonelist_update_seq);
+DEFINE_SEQLOCK(zonelist_update_seq);
 static DEFINE_PER_CPU(struct per_cpu_pages, boot_pageset);
 static DEFINE_PER_CPU(struct per_cpu_zonestat, boot_zonestats);
 
@@ -18,6 +18,8 @@ void rust_pa_late_stall_unlock(void) { spin_unlock(&alloc_stall_lock); }
 void rust_pa_late_wmark_lock(void) { spin_lock(&wmark_lock); }
 void rust_pa_late_wmark_unlock(void) { spin_unlock(&wmark_lock); }
 unsigned int rust_pa_late_read_zonelist_seq(void) { return read_seqbegin(&zonelist_update_seq); }
+/* Reads the raw seqcount: the seqlock accessor would wait for the writer. */
+unsigned int rust_pa_late_sample_zonelist_seq(void) { return raw_seqcount_begin(&zonelist_update_seq.seqcount.seqcount); }
 bool rust_pa_late_retry_zonelist_seq(unsigned int seq) { return read_seqretry(&zonelist_update_seq, seq); }
 unsigned long rust_pa_late_write_zonelist_lock(void) { unsigned long flags; write_seqlock_irqsave(&zonelist_update_seq, flags); return flags; }
 void rust_pa_late_write_zonelist_unlock(unsigned long flags) { write_sequnlock_irqrestore(&zonelist_update_seq, flags); }

@@ -56,6 +56,7 @@ unsafe extern "C" fn shmem_fill_super(sb: *mut super_block, fc: *mut fs_context)
                 }
                 if !(*ctx).encoding.is_null() {
                     (*sb).s_encoding = (*ctx).encoding;
+                    (*ctx).encoding = null_mut();
                     set_default_d_op(sb, addr_of!(rust_shmem_data_shmem_ci_dentry_ops));
                     if (*ctx).strict_encoding {
                         (*sb).s_encoding_flags = RUST_SHMEM_SB_ENC_STRICT_MODE_FL as _;
@@ -161,6 +162,8 @@ unsafe extern "C" fn shmem_get_tree(fc: *mut fs_context) -> c_int {
 unsafe extern "C" fn shmem_free_fc(fc: *mut fs_context) {
     let ctx = (*fc).fs_private as *mut shmem_options;
     if !ctx.is_null() {
+        #[cfg(CONFIG_UNICODE)]
+        utf8_unload((*ctx).encoding);
         mpol_put((*ctx).mpol);
         kfree(ctx.cast());
     }

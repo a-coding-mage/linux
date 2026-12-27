@@ -1047,7 +1047,9 @@ unsafe fn __node_reclaim(pgdat: *mut pglist_data, nr: ULong, sc: *mut scan_contr
     let mut pflags = 0;
     trace_mm_vmscan_node_reclaim_begin((*pgdat).node_id, (*sc).order as i32, (*sc).gfp_mask);
     cond_resched();
-    psi_memstall_enter(&mut pflags);
+    if (*sc).proactive() == 0 {
+        psi_memstall_enter(&mut pflags);
+    }
     delayacct_freepages_start();
     fs_reclaim_acquire((*sc).gfp_mask);
     let saved = memalloc_noreclaim_save();
@@ -1070,7 +1072,9 @@ unsafe fn __node_reclaim(pgdat: *mut pglist_data, nr: ULong, sc: *mut scan_contr
     memalloc_noreclaim_restore(saved);
     fs_reclaim_release((*sc).gfp_mask);
     delayacct_freepages_end();
-    psi_memstall_leave(&mut pflags);
+    if (*sc).proactive() == 0 {
+        psi_memstall_leave(&mut pflags);
+    }
     trace_mm_vmscan_node_reclaim_end((*sc).nr_reclaimed, null_mut());
     (*sc).nr_reclaimed
 }
@@ -1188,7 +1192,7 @@ pub unsafe extern "C" fn user_proactive_reclaim(
         } else {
             let mut sc: scan_control = zeroed();
             sc.gfp_mask = current_gfp_context(gfp);
-            sc.reclaim_idx = gfp_zone(gfp) as i8;
+            sc.reclaim_idx = (MAX_NR_ZONES - 1) as i8;
             sc.proactive_swappiness = swappiness_ptr;
             sc.priority = DEF_PRIORITY as i8;
             sc.nr_to_reclaim = max(batch, SWAP_CLUSTER_MAX as ULong);

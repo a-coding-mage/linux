@@ -27,7 +27,7 @@ unsigned long lupos_scx_core_bypass_lock_irqsave(raw_spinlock_t *lock);
 void lupos_scx_core_bypass_unlock_irqrestore(raw_spinlock_t *lock,
 	unsigned long flags);
 void lupos_scx_core_bypass_list_add(struct list_head *node, struct list_head *head);
-void lupos_scx_core_bypass_list_move_tail(struct list_head *node, struct list_head *head);
+void lupos_scx_core_bypass_list_move(struct list_head *node, struct list_head *head);
 void lupos_scx_core_bypass_list_del_init(struct list_head *node);
 struct rq *lupos_scx_core_bypass_task_rq(struct task_struct *p);
 bool lupos_scx_core_bypass_mask_empty(const struct cpumask *mask);
@@ -52,8 +52,12 @@ void lupos_scx_core_bypass_trace_lb(int node, u32 nr_cpus, u32 nr_tasks,
 	u32 nr_balanced, u32 before_min, u32 before_max, u32 after_min, u32 after_max);
 struct scx_sched *lupos_scx_core_bypass_timer_sched(struct timer_list *timer);
 bool lupos_scx_core_bypass_dsp_enabled(struct scx_sched *sch);
-void lupos_scx_core_bypass_mod_timer(struct timer_list *timer, u32 intv_us);
-bool lupos_scx_core_bypass_timer_pending(struct timer_list *timer);
+void lupos_scx_core_bypass_reduce_timer(struct timer_list *timer, u32 intv_us);
+void lupos_scx_core_bypass_kick_timer(struct timer_list *timer);
+void lupos_scx_core_bypass_assert_home_rq(struct rq *rq);
+void lupos_scx_core_bypass_set_home_reason(struct task_struct *p, s32 dsq_cpu);
+void lupos_scx_core_bypass_assert_move(struct rq *donor_rq, struct scx_dispatch_q *donor_dsq);
+bool lupos_scx_core_bypass_base_missing(struct scx_sched *sch, s32 cpu);
 void lupos_scx_core_bypass_assert_inc_lock(void);
 void lupos_scx_core_bypass_assert_dec_lock(void);
 void lupos_scx_core_bypass_warn_inc_depth(struct scx_sched *sch);
@@ -77,8 +81,7 @@ void lupos_scx_core_bypass_replay_ecaps(struct rq *rq, struct scx_sched *sch);
 bool lupos_scx_core_bypass_enabled(void);
 struct task_struct *lupos_scx_core_bypass_runnable_task(struct list_head *node);
 struct scx_sched *lupos_scx_core_bypass_task_sched(struct task_struct *p);
-bool lupos_scx_core_bypass_task_current(struct rq *rq, struct task_struct *p);
-void lupos_scx_core_bypass_cycle_task(struct task_struct *p);
+void lupos_scx_core_bypass_cycle_task(struct task_struct *p, bool reset_runnable_at);
 bool lupos_scx_core_bypass_cpu_online(int cpu);
 int lupos_scx_core_bypass_processor_id(void);
 

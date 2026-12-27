@@ -56,7 +56,7 @@ native_consts!(u64:
 // enum scx_enq_flags, scx_deq_flags, scx_reenq_flags, scx_kick_flags
 native_consts!(u64:
     SCX_ENQ_HEAD SCX_ENQ_CPU_SELECTED SCX_ENQ_PREEMPT SCX_ENQ_IMMED SCX_ENQ_RESCUE
-    SCX_ENQ_REENQ SCX_ENQ_LAST SCX_ENQ_CLEAR_OPSS SCX_ENQ_DSQ_PRIQ SCX_ENQ_NESTED
+    SCX_ENQ_REENQ SCX_ENQ_LAST SCX_ENQ_CLEAR_OPSS SCX_ENQ_DSQ_PRIQ
     SCX_ENQ_GDSQ_FALLBACK SCX_ENQ_IGNORE_CAPS SCX_ENQ_APPLY_SLICE SCX_ENQ_SLICE_DFL
     SCX_DEQ_SLEEP SCX_DEQ_CORE_SCHED_EXEC SCX_DEQ_SCHED_CHANGE
     SCX_REENQ_ANY SCX_REENQ_CAP_REVOKE SCX_REENQ_TSR_RQ_OPEN SCX_REENQ_TSR_NOT_FIRST
@@ -180,7 +180,7 @@ mod sched_ext_core_bypass;
 pub(crate) use sched_ext_core_bypass::{
     bypass_lb_cpu, bypass_lb_node, dec_bypass_depth, enable_bypass_dsp,
     inc_bypass_depth, lupos_scx_core_bypass_cpu_cursor_body, scx_bypass,
-    scx_bypass_lb_timerfn, scx_disable_bypass_dsp, unbypass_renotify_idle,
+    scx_bypass_lb_kick, scx_bypass_lb_timerfn, scx_disable_bypass_dsp, unbypass_renotify_idle,
 };
 
 mod sched_ext_core_root_transition;
@@ -196,7 +196,7 @@ mod sched_ext_core_placement_tick;
 pub(crate) use sched_ext_core_placement_tick::{
     lupos_scx_core_pt_check_timeouts_locked_body,
     lupos_scx_core_pt_refresh_interval_rcu_body,
-    lupos_scx_core_pt_rq_offline_body, lupos_scx_core_pt_rq_online_body,
+    lupos_scx_core_pt_rq_offline_body,
     lupos_scx_core_pt_select_task_rq_body, lupos_scx_core_pt_set_cpus_allowed_body,
     lupos_scx_core_pt_task_tick_body, lupos_scx_core_pt_task_woken_body,
     lupos_scx_core_pt_watchdog_work_body, refresh_watchdog,
@@ -224,7 +224,7 @@ pub(crate) use sched_ext_core_pick::scx_prio_less;
 mod sched_ext_core_deferred_kick;
 pub(crate) use sched_ext_core_deferred_kick::{
     alloc_kick_syncs, free_kick_syncs, reenq_local, run_deferred,
-    schedule_deferred_locked, schedule_dsq_reenq, scx_kick_cpu, scx_wait_dispatching,
+    schedule_deferred, schedule_deferred_locked, schedule_dsq_reenq, scx_kick_cpu, scx_wait_dispatching,
     lupos_scx_core_deferred_bal_body, lupos_scx_core_deferred_irq_body,
     lupos_scx_core_deferred_kick_irq_body,
     lupos_scx_core_deferred_add_local_body, lupos_scx_core_deferred_add_user_body,

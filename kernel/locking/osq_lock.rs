@@ -81,7 +81,7 @@ fn wait_next(tail: &AtomicI32, node: &Node, old_cpu: c_int) -> *mut Node {
     loop {
         if tail.load(Relaxed) == curr
             && tail
-                .compare_exchange(curr, old_cpu, Acquire, Relaxed)
+                .compare_exchange(curr, old_cpu, Release, Relaxed)
                 .is_ok()
         {
             // We were the last queued, we moved the tail back. The previous node
@@ -106,6 +106,28 @@ fn wait_next(tail: &AtomicI32, node: &Node, old_cpu: c_int) -> *mut Node {
 
         spin_loop();
     }
+}
+
+/// `osq_link_next()`.
+///
+/// Set `prev.next`; this is the counterpart of `wait_next()` in that
+/// by setting the next pointer the wait is terminated and progress is resumed.
+#[inline(always)]
+fn link_next(prev: &Node, next: *mut Node) {
+    // Suppose CPU1 -> CPU2 -> CPU3 (the tail), and this is CPU2 doing the
+    // self-unqueue concurrent against CPU1's unlock()/unqueue(). CPU1 will be
+    // stuck in osq_wait_next() until the below store of 'prev->next'.
+    //
+    // CPU2                         CPU1
+    //
+    // next->prev = prev;           osq_wait_next()
+    // WMB                          MB
+    // prev->next = next;           next->prev = prev
+    //
+    // Without the WMB the store of CPU2 to CPU3's prev pointer could come after
+    // the one of CPU1, which would result in list corruption.
+    fence(Release);
+    prev.next.store(next, Relaxed);
 }
 
 /// Wait for the lock in a queue; false if the task should do something else.
@@ -136,17 +158,7 @@ pub unsafe extern "C" fn osq_lock(lock: *mut optimistic_spin_queue) -> bool {
     let mut prev = unsafe { decode_cpu(old) };
     node.prev.store((&raw const *prev).cast_mut(), Relaxed);
 
-    // osq_lock()                   unqueue
-    //
-    // node->prev = prev            osq_wait_next()
-    // WMB                          MB
-    // prev->next = node            next->prev = prev // unqueue-C
-    //
-    // Here 'node->prev' and 'next->prev' are the same variable and we need
-    // to ensure these stores happen in-order to avoid corrupting the list.
-    fence(Release);
-
-    prev.next.store(this, Relaxed);
+    link_next(prev, this);
 
     // Normally the previous node is untouchable after the above store; because at that
     // moment unlock can proceed and wipe the node element from stack.
@@ -219,7 +231,7 @@ pub unsafe extern "C" fn osq_lock(lock: *mut optimistic_spin_queue) -> bool {
     // it will wait in Step-A.
     // SAFETY: The pointer is to one of the nodes.
     unsafe { &(*next).prev }.store((&raw const *prev).cast_mut(), Relaxed);
-    prev.next.store(next, Relaxed);
+    link_next(prev, next);
 
     false
 }

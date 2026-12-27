@@ -226,7 +226,7 @@ unsafe fn do_pages_stat_array(
     mmap_read_lock(mm);
     let mut i: c_ulong = 0;
     while i < nr_pages {
-        let addr = *pages as c_ulong;
+        let addr = untagged_addr_remote(mm, *pages as c_ulong);
         let vma = vma_lookup(mm, addr);
         let mut err = E_FAULT;
         if !vma.is_null() {

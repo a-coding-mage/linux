@@ -89,7 +89,7 @@ LUPOS_CORE_VALUE(int, lupos_core_header_sched_group_set_idle, (struct task_group
 #endif
 /* /workspace/shared/lupos-recovery-20261003/linux/kernel/sched/sched.h:609 */
 #ifdef CONFIG_CGROUP_SCHED
-LUPOS_CORE_VALUE(int, lupos_core_header_sched_group_set_shares, (struct task_group *tg, unsigned long shares), sched_group_set_shares(tg, shares))
+LUPOS_CORE_VALUE(int, lupos_core_header_sched_group_set_shares_locked, (struct task_group *tg, unsigned long shares), sched_group_set_shares_locked(tg, shares))
 #endif
 /* /workspace/shared/lupos-recovery-20261003/linux/kernel/sched/sched.h:2109 */
 LUPOS_CORE_VOID(lupos_core_header_sched_init_numa, (int offline_node), sched_init_numa(offline_node))

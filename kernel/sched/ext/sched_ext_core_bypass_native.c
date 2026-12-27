@@ -38,7 +38,7 @@ void lupos_scx_core_bypass_unlock_irqrestore(raw_spinlock_t *lock,
 	unsigned long flags) __releases(lock)
 { raw_spin_unlock_irqrestore(lock, flags); }
 void lupos_scx_core_bypass_list_add(struct list_head *node, struct list_head *head) { list_add(node, head); }
-void lupos_scx_core_bypass_list_move_tail(struct list_head *node, struct list_head *head) { list_move_tail(node, head); }
+void lupos_scx_core_bypass_list_move(struct list_head *node, struct list_head *head) { list_move(node, head); }
 void lupos_scx_core_bypass_list_del_init(struct list_head *node) { list_del_init(node); }
 struct rq *lupos_scx_core_bypass_task_rq(struct task_struct *p) { return task_rq(p); }
 bool lupos_scx_core_bypass_mask_empty(const struct cpumask *mask) { return cpumask_empty(mask); }
@@ -90,9 +90,24 @@ void lupos_scx_core_bypass_trace_lb(int node, u32 nr_cpus, u32 nr_tasks,
 struct scx_sched *lupos_scx_core_bypass_timer_sched(struct timer_list *timer)
 { return container_of(timer, struct scx_sched, bypass_lb_timer); }
 bool lupos_scx_core_bypass_dsp_enabled(struct scx_sched *sch) { return scx_bypass_dsp_enabled(sch); }
-void lupos_scx_core_bypass_mod_timer(struct timer_list *timer, u32 intv_us)
-{ mod_timer(timer, jiffies + usecs_to_jiffies(intv_us)); }
-bool lupos_scx_core_bypass_timer_pending(struct timer_list *timer) { return timer_pending(timer); }
+void lupos_scx_core_bypass_reduce_timer(struct timer_list *timer, u32 intv_us)
+{ timer_reduce(timer, jiffies + usecs_to_jiffies(intv_us)); }
+void lupos_scx_core_bypass_kick_timer(struct timer_list *timer) { mod_timer(timer, jiffies); }
+void lupos_scx_core_bypass_assert_home_rq(struct rq *rq) { lockdep_assert_rq_held(rq); }
+void lupos_scx_core_bypass_set_home_reason(struct task_struct *p, s32 dsq_cpu)
+{
+	WARN_ON_ONCE(p->scx.flags & SCX_TASK_REENQ_REASON_MASK);
+	p->scx.flags |= SCX_TASK_REENQ_CAP;
+	p->scx.reenq_reason_caps = SCX_CAP_BASE;
+	p->scx.reenq_reason_cid = __scx_cpu_to_cid(dsq_cpu);
+}
+void lupos_scx_core_bypass_assert_move(struct rq *donor_rq, struct scx_dispatch_q *donor_dsq)
+{
+	lockdep_assert_rq_held(donor_rq);
+	lockdep_assert_held(&donor_dsq->lock);
+}
+bool lupos_scx_core_bypass_base_missing(struct scx_sched *sch, s32 cpu)
+{ return scx_missing_caps(sch, cpu, SCX_CAP_BASE); }
 /* Keep all seven warning-state objects separate. */
 void lupos_scx_core_bypass_warn_inc_depth(struct scx_sched *sch) { WARN_ON_ONCE(sch->bypass_depth < 0); }
 void lupos_scx_core_bypass_warn_dec_depth(struct scx_sched *sch) { WARN_ON_ONCE(sch->bypass_depth < 1); }
@@ -118,11 +133,15 @@ void lupos_scx_core_bypass_replay_ecaps(struct rq *rq, struct scx_sched *sch) { 
 bool lupos_scx_core_bypass_enabled(void) { return scx_enabled(); }
 struct task_struct *lupos_scx_core_bypass_runnable_task(struct list_head *node) { return list_entry(node, struct task_struct, scx.runnable_node); }
 struct scx_sched *lupos_scx_core_bypass_task_sched(struct task_struct *p) { return scx_task_sched(p); }
-bool lupos_scx_core_bypass_task_current(struct rq *rq, struct task_struct *p) { return task_current(rq, p); }
-void lupos_scx_core_bypass_cycle_task(struct task_struct *p)
+void lupos_scx_core_bypass_cycle_task(struct task_struct *p, bool reset_runnable_at)
 {
 	scoped_guard (sched_change, p, DEQUEUE_SAVE | DEQUEUE_MOVE) {
-		/* nothing */ ;
+		/*
+		 * A dispatch in flight can use p->scx.flags. The dequeue waits
+		 * it out, so set the flag after it.
+		 */
+		if (reset_runnable_at)
+			p->scx.flags |= SCX_TASK_RESET_RUNNABLE_AT;
 	}
 }
 bool lupos_scx_core_bypass_cpu_online(int cpu) { return cpu_online(cpu); }

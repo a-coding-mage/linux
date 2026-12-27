@@ -42,10 +42,11 @@ LIST_HEAD(task_groups);
 static struct kmem_cache *task_group_cache __ro_after_init;
 static DEFINE_SPINLOCK(task_group_lock);
 #endif
-#ifdef CONFIG_CFS_BANDWIDTH
-static DEFINE_MUTEX(cfs_constraints_mutex);
+#ifdef CONFIG_CGROUP_SCHED
+DEFINE_MUTEX(cpu_weight_mutex);
 #endif
 #ifdef CONFIG_GROUP_SCHED_BANDWIDTH
+static DEFINE_MUTEX(cpu_max_mutex);
 const u64 max_bw_quota_period_us = 1 * USEC_PER_SEC;
 #endif
 #ifdef CONFIG_RT_GROUP_SCHED

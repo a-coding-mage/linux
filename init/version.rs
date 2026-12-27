@@ -27,6 +27,9 @@ use kernel::ffi::{c_char, c_int};
 
 #[link_section = ".init.text"]
 unsafe extern "C" fn early_hostname(arg: *mut c_char) -> c_int {
+    if arg.is_null() {
+        return -(kernel::bindings::EINVAL as c_int);
+    }
     let bufsize = bindings::RUST_VERSION_NODENAME_SIZE as usize;
     // SAFETY: early option parsing supplies a live C string and serializes
     // mutation of the canonical namespace. Its nodename array has bufsize

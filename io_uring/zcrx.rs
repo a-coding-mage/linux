@@ -211,7 +211,7 @@ unsafe fn zcrx_sync_for_device(pp: *mut page_pool, z: *mut io_zcrx_ifq,
     netmems: *mut netmem_ref, nr: c_uint) {
     #[cfg(all(CONFIG_HAS_DMA, CONFIG_DMA_NEED_SYNC))] {
         let dev = (*pp).p.dev;
-        if !rust_zcrx_dma_need_sync(dev) { return; }
+        if !(*z).kern_readable || !rust_zcrx_dma_need_sync(dev) { return; }
         let size = 1u32 << (*z).niov_shift;
         for i in 0..nr {
             let dma = rust_zcrx_netmem_dma(*netmems.add(i as usize));
@@ -758,6 +758,7 @@ unsafe extern "C" fn io_pp_zc_init(pp: *mut page_pool) -> c_int {
     if rust_zcrx_warn_once_16(!rust_zcrx_pp_dma_map(pp)) { return neg(EOPNOTSUPP); }
     if (*pp).p.order + RUST_ZCRX_PAGE_SHIFT != (*ifq).niov_shift { return neg(EINVAL); }
     if (*pp).p.dma_dir != DMA_FROM_DEVICE { return neg(EOPNOTSUPP); }
+    if !(*ifq).kern_readable { rust_zcrx_pp_disable_dma_sync(pp); }
     rust_zcrx_ref_inc(addr_of_mut!((*ifq).refs)); 0
 }
 #[export_name = "rust_zcrx_pp_destroy"]
@@ -866,8 +867,10 @@ unsafe fn io_zcrx_queue_cqe(req: *mut io_kiocb, n: *mut net_iov, ifq: *mut io_zc
     (*cqe).user_data = (*req).cqe.user_data; (*cqe).res = len; (*cqe).flags = IORING_CQE_F_MORE;
     if rust_zcrx_ctx_flags(ctx) & IORING_SETUP_CQE_MIXED != 0 { (*cqe).flags |= IORING_CQE_F_32; }
     let a = io_zcrx_iov_to_area(n);
-    // Preserve the C unsigned-int shift/add before its conversion to u64.
-    let offset = (off as c_uint).wrapping_add(rust_zcrx_niov_idx(n).wrapping_shl((*ifq).niov_shift)) as u64;
+    // The shift is 64 bits wide, an area can be larger than 4 GiB. The signed
+    // offset is sign-extended as in C.
+    let offset = (off as i64 as u64)
+        .wrapping_add((rust_zcrx_niov_idx(n) as u64).wrapping_shl((*ifq).niov_shift));
     let rcqe = cqe.add(1).cast::<io_uring_zcrx_cqe>();
     (*rcqe).off = offset.wrapping_add(zcrx_area_id_to_token((*a).area_id as u32));
     (*rcqe).__pad = 0; true

@@ -225,15 +225,17 @@ unsafe fn __resched_curr(rq: *mut rq, mut tif: c_int) {
             return;
         }
         let cpu = lupos_core_cpu_of(rq);
-        lupos_core_trace_set_need_resched(curr, cpu, tif);
         if cpu == lupos_core_smp_processor_id() {
             lupos_core_set_ti_thread_flag(cti, tif);
             if tif == LUPOS_CORE_TIF_NEED_RESCHED {
                 lupos_core_set_preempt_need_resched();
             }
+            lupos_core_trace_set_need_resched(curr, cpu, tif);
             return;
         }
-        if set_nr_and_not_polling(cti, tif) {
+        let need_ipi = set_nr_and_not_polling(cti, tif);
+        lupos_core_trace_set_need_resched(curr, cpu, tif);
+        if need_ipi {
             if tif == LUPOS_CORE_TIF_NEED_RESCHED {
                 lupos_core_smp_send_reschedule(cpu);
             }

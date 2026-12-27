@@ -2524,7 +2524,17 @@ static inline bool scx_task_on_sched(struct scx_sched *sch,
 	return rcu_access_pointer(p->scx.sched) == sch;
 }
 
+/*
+ * scx_prog_sched() compares with the addresses of these. With the Rust scheduler
+ * sched_ext is several objects, which must all see the same two.
+ */
+#ifdef CONFIG_RUST_SCHEDULER
+#define __scx_ops_scope
+extern struct bpf_struct_ops bpf_sched_ext_ops, bpf_sched_ext_ops_cid;
+#else
+#define __scx_ops_scope static
 static struct bpf_struct_ops bpf_sched_ext_ops, bpf_sched_ext_ops_cid;
+#endif
 
 /**
  * scx_prog_sched - Find scx_sched associated with a BPF prog

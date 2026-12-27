@@ -10,7 +10,6 @@ struct scx_exit_dump_va_args;
 #define LUPOS_SCX_EXIT_MAX_BPRINTF_VARARGS MAX_BPRINTF_VARARGS
 /* Values bindgen cannot evaluate from a macro. */
 enum {
-	LUPOS_SCX_EXIT_UINT_MAX		= UINT_MAX,
 	LUPOS_SCX_EXIT_MSG_LEN		= SCX_EXIT_MSG_LEN,
 	LUPOS_SCX_EXIT_BT_LEN		= SCX_EXIT_BT_LEN,
 	LUPOS_SCX_EXIT_TASK_STATE_SHIFT	= SCX_TASK_STATE_SHIFT,
@@ -30,13 +29,13 @@ bool lupos_scx_exit_handle_lockup(int exit_cpu, const char *fmt,
 void lupos_scx_exit_dump_line(struct seq_buf *s, const char *fmt,
                              struct scx_exit_dump_va_args *trace_args,
                              struct scx_exit_dump_va_args *seq_args);
-__printf(5, 0)
-s32 lupos_scx_exit_bstr_format_body(struct scx_sched *sch, u64 *data_buf,
-                                   char *line_buf, size_t line_size, char *fmt,
+__printf(6, 0)
+s32 lupos_scx_exit_bstr_format_body(struct scx_sched *sch, u64 *data_buf, char *fmt_buf,
+                                   char *line_buf, size_t line_size, const char *fmt,
                                    unsigned long long *data, u32 data__sz);
-__printf(5, 0)
-s32 lupos_scx_exit_bstr_format(struct scx_sched *sch, u64 *data_buf,
-                              char *line_buf, size_t line_size, char *fmt,
+__printf(6, 0)
+s32 lupos_scx_exit_bstr_format(struct scx_sched *sch, u64 *data_buf, char *fmt_buf,
+                              char *line_buf, size_t line_size, const char *fmt,
                               unsigned long long *data, u32 data__sz);
 void lupos_scx_exit_bpf_exit_bstr(s64 exit_code, char *fmt,
                                   unsigned long long *data, u32 data__sz,
@@ -68,6 +67,7 @@ bool lupos_scx_exit_warn_bad_kind(enum scx_exit_kind kind);
 void lupos_scx_exit_warn_none(int kind);
 bool lupos_scx_exit_try_claim(struct scx_sched *sch, int *old, int kind);
 int lupos_scx_exit_kind_read(struct scx_sched *sch);
+int lupos_scx_exit_kind_read_acquire(struct scx_sched *sch);
 void lupos_scx_exit_aborting_once(struct scx_sched *sch);
 void lupos_scx_exit_aborting_mb(struct scx_sched *sch);
 void lupos_scx_exit_trace_exit(struct scx_sched *sch, enum scx_exit_kind kind);
@@ -114,6 +114,9 @@ void lupos_scx_exit_bprintf_init(struct bpf_bprintf_data *data);
 void lupos_scx_exit_error_data(struct scx_sched *sch, unsigned long long *data, u32 size);
 void lupos_scx_exit_error_read(struct scx_sched *sch, s32 ret);
 void lupos_scx_exit_error_prepare(struct scx_sched *sch, s32 ret);
+void lupos_scx_exit_error_fmt(struct scx_sched *sch, s32 ret);
+bool lupos_scx_exit_dump_enter(struct scx_dump_data *dd);
+void lupos_scx_exit_dump_leave(struct scx_dump_data *dd);
 void lupos_scx_exit_error_format(struct scx_sched *sch, char *fmt,
                                unsigned long long *data, u32 size);
 void lupos_scx_exit_format_fallback(char *msg, s32 ret);

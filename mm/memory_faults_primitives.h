@@ -116,7 +116,18 @@ RM_VOID(free_swap_cache, (struct folio *f), free_swap_cache(f))
 RM_RET(swp_entry_t, folio_swap_entry, (swp_entry_t e, struct folio *f), folio_swap(e, f))
 RM_VOID(arch_swap_restore, (swp_entry_t e, struct folio *f), arch_swap_restore(e, f))
 RM_VOID(arch_do_swap_page_nr, (struct mm_struct *m, struct vm_area_struct *v, unsigned long a, pte_t p, pte_t o, int n), arch_do_swap_page_nr(m, v, a, p, o, n))
-RM_RET(struct folio *, ksm_might_need_to_copy, (struct folio *f, struct vm_area_struct *v, unsigned long a), ksm_might_need_to_copy(f, v, a))
+RM_RET(struct folio *, ksm_might_need_to_copy, (struct folio *f, struct page *p, struct vm_area_struct *v, unsigned long a), ksm_might_need_to_copy(f, p, v, a))
+RM_RET(bool, swap_cache_folio_mappable, (struct folio *f, unsigned int n), swap_cache_folio_mappable(f, n))
+RM_RET(pte_t, pte_clear_soft_dirty, (pte_t p), pte_clear_soft_dirty(p))
+RM_RET(unsigned long, pte_table_clamped_end, (unsigned long a, unsigned long e), pte_table_clamped_end(a, e))
+/* Looks like ordinary RAM, see generic_access_phys() */
+static inline bool lupos_pfn_is_ram(unsigned long pfn)
+{
+	struct page *page = pfn_to_online_page(pfn);
+
+	return page && !PageReserved(page);
+}
+RM_RET(bool, pfn_is_ram, (unsigned long n), lupos_pfn_is_ram(n))
 RM_RET(bool, page_hwpoison, (struct page *p), PageHWPoison(p))
 RM_VOID(set_page_anon_exclusive, (struct page *p), SetPageAnonExclusive(p))
 RM_RET(struct page *, page_add, (struct page *p, unsigned long n), p + n)

@@ -29,6 +29,8 @@ void lupos_isolation_flags_write_once(unsigned long flags);
 void __init lupos_isolation_flags_or(unsigned long flags);
 bool lupos_isolation_overridden(void);
 void lupos_isolation_enable(void);
+void lupos_isolation_enable_cpuslocked(void);
+void lupos_isolation_assert_publish_locks(void);
 struct cpumask *lupos_isolation_mask_dereference(enum hk_type type);
 struct cpumask *__init lupos_isolation_mask_init_dereference(enum hk_type type);
 void lupos_isolation_mask_assign(enum hk_type type, struct cpumask *mask);

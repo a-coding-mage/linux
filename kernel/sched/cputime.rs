@@ -714,9 +714,10 @@ pub unsafe extern "C" fn account_process_tick(p: *mut task_struct, user_tick: i3
         if lupos_cputime_vtime_accounting_enabled_this_cpu() || lupos_cputime_kcpustat_idle_dyntick() {
             return;
         }
+        let mut cputime = lupos_cputime_tick_nsec().wrapping_sub(kcpustat_tick_overlap());
         #[cfg(CONFIG_IRQ_TIME_ACCOUNTING)]
-        if lupos_cputime_irqtime_enabled() { irqtime_account_process_tick(p, user_tick, 1); return; }
-        let mut cputime = lupos_cputime_tick_nsec(); let steal = steal_account_process_time(lupos_cputime_ulong_max());
+        if lupos_cputime_irqtime_enabled() { irqtime_account_process_tick(p, user_tick, cputime); return; }
+        let steal = steal_account_process_time(lupos_cputime_ulong_max());
         if steal >= cputime { return; } cputime -= steal;
         if user_tick != 0 { account_user_time(p, cputime); }
         else if p != (*lupos_cputime_this_rq()).idle || lupos_cputime_irq_count() != LUPOS_CPUTIME_HARDIRQ_OFFSET as u32 { account_system_time(p, LUPOS_CPUTIME_HARDIRQ_OFFSET as i32, cputime); }
@@ -790,12 +791,11 @@ unsafe fn task_cputime(t: *mut task_struct, ut: *mut u64, st: *mut u64) -> bool 
 }
 
 #[cfg(all(CONFIG_IRQ_TIME_ACCOUNTING, not(CONFIG_VIRT_CPU_ACCOUNTING_NATIVE)))]
-unsafe fn irqtime_account_process_tick(p: *mut task_struct, user_tick: i32, ticks: i32) {
+unsafe fn irqtime_account_process_tick(p: *mut task_struct, user_tick: i32, mut cputime: u64) {
     // SAFETY: The native caller or enclosing accounting path supplies the
     // object lifetime and synchronization contract; raw pointers avoid claiming
     // exclusive Rust references to scheduler objects shared with native code.
     unsafe {
-        let mut cputime = lupos_cputime_tick_nsec().wrapping_mul(ticks as u64);
         let other = account_other_time(lupos_cputime_ulong_max());
         if other >= cputime { return; }
         cputime -= other;
@@ -905,6 +905,26 @@ unsafe fn kcpustat_idle_stop(kc: *mut kernel_cpustat, now: u64) {
     }
 }
 
+/// The first tick after dyntick-idle covers a period that the dyntick-idle accounting may
+/// already have accounted in part.
+#[cfg(all(CONFIG_NO_HZ_COMMON, not(CONFIG_HAVE_VIRT_CPU_ACCOUNTING_IDLE)))]
+unsafe fn kcpustat_tick_overlap() -> u64 {
+    // SAFETY: The tick runs with interrupts disabled, so this CPU's data is stable.
+    unsafe {
+        let kc = lupos_cputime_this_cpustat();
+        let overlap = (*kc).idle_tick_overlap;
+        (*kc).idle_tick_overlap = 0;
+        overlap
+    }
+}
+#[cfg(all(
+    not(all(CONFIG_NO_HZ_COMMON, not(CONFIG_HAVE_VIRT_CPU_ACCOUNTING_IDLE))),
+    not(CONFIG_VIRT_CPU_ACCOUNTING_NATIVE)
+))]
+unsafe fn kcpustat_tick_overlap() -> u64 {
+    0
+}
+
 #[cfg(all(CONFIG_NO_HZ_COMMON, not(CONFIG_HAVE_VIRT_CPU_ACCOUNTING_IDLE)))]
 unsafe fn kcpustat_idle_start(kc: *mut kernel_cpustat, now: u64) {
     // SAFETY: The native caller or enclosing accounting path supplies the
@@ -929,7 +949,7 @@ unsafe fn kcpustat_idle_start(kc: *mut kernel_cpustat, now: u64) {
 /// The caller must keep any task pointers live and hold the interrupt, preemption,
 /// and scheduler synchronization required by the corresponding native accounting API.
 #[no_mangle]
-pub unsafe extern "C" fn kcpustat_dyntick_stop(now: u64) {
+pub unsafe extern "C" fn kcpustat_dyntick_stop(now: u64, mut tick_start: u64) {
     // SAFETY: The native caller or enclosing accounting path supplies the
     // object lifetime and synchronization contract; raw pointers avoid claiming
     // exclusive Rust references to scheduler objects shared with native code.
@@ -937,6 +957,17 @@ pub unsafe extern "C" fn kcpustat_dyntick_stop(now: u64) {
         let kc = lupos_cputime_this_cpustat();
         if !lupos_cputime_vtime_generic_enabled_this_cpu() {
             lupos_cputime_warn_idle_dyntick(kc);
+            if (*kc).idle_tick_period != tick_start {
+                (*kc).idle_tick_period = tick_start;
+                (*kc).idle_tick_overlap = 0;
+            }
+            tick_start = tick_start.max((*kc).idle_dyntick_entry);
+            // After a switch from the jiffies clocksource the tick can be armed more than a
+            // tick ahead, so the period may not have started yet.
+            if now > tick_start {
+                (*kc).idle_tick_overlap =
+                    (*kc).idle_tick_overlap.wrapping_add(now.wrapping_sub(tick_start));
+            }
             kcpustat_idle_stop(kc, now);
             (*kc).idle_dyntick = false;
             lupos_cputime_vtime_dyntick_stop();
@@ -961,6 +992,7 @@ pub unsafe extern "C" fn kcpustat_dyntick_start(now: u64) {
         if !lupos_cputime_vtime_generic_enabled_this_cpu() {
             lupos_cputime_vtime_dyntick_start();
             (*kc).idle_dyntick = true;
+            (*kc).idle_dyntick_entry = now;
             kcpustat_idle_start(kc, now);
         }
     }

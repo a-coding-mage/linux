@@ -270,12 +270,12 @@ void lupos_scx_core_task_post_fork_publish(struct task_struct *p)
 	}
 }
 
-void lupos_scx_core_task_dead_unpublish(struct task_struct *p)
+bool lupos_scx_core_task_dead_unpublish(struct task_struct *p)
 {
-	scoped_guard(raw_spinlock_irqsave, lupos_scx_core_tasks_lock()) {
-		lupos_scx_core_task_dead_unpublish_body(p);
-	}
+	guard(raw_spinlock_irqsave)(lupos_scx_core_tasks_lock());
+	return lupos_scx_core_task_dead_unpublish_body(p);
 }
+void lupos_scx_core_task_assert_reset_rq(struct rq *rq) { lockdep_assert_rq_held(rq); }
 
 void lupos_scx_core_task_tid_remove(struct task_struct *p)
 {

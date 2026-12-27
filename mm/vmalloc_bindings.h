@@ -57,6 +57,7 @@ struct vmap_node {
  struct list_head purge_list;
  struct work_struct purge_work;
  unsigned long nr_purged;
+ bool work_queued;
 };
 #if BITS_PER_LONG == 32
 #define VMALLOC_SPACE (128UL*1024*1024)

@@ -45,9 +45,9 @@ static void put_prev_task_scx(struct rq *rq, struct task_struct *p,
 {
 	lupos_scx_core_pick_put_prev_body(rq, p, next);
 }
-static void set_next_task_scx(struct rq *rq, struct task_struct *p, bool first)
+static void set_next_task_scx(struct rq *rq, struct task_struct *p, enum snt_e type)
 {
-	lupos_scx_core_pick_set_next_body(rq, p, first);
+	lupos_scx_core_pick_set_next_body(rq, p, type);
 }
 static int select_task_rq_scx(struct task_struct *p, int prev_cpu, int wake_flags)
 {
@@ -61,14 +61,12 @@ static void set_cpus_allowed_scx(struct task_struct *p, struct affinity_context 
 {
 	lupos_scx_core_pt_set_cpus_allowed_body(p, ac);
 }
-static void rq_online_scx(struct rq *rq)
+#ifdef CONFIG_SCHED_CORE
+static int task_is_throttled_scx(struct task_struct *p, int cpu)
 {
-	lupos_scx_core_pt_rq_online_body(rq);
+	return lupos_scx_core_pick_task_is_throttled_body(p, cpu);
 }
-static void rq_offline_scx(struct rq *rq)
-{
-	lupos_scx_core_pt_rq_offline_body(rq);
-}
+#endif
 static void task_tick_scx(struct rq *rq, struct task_struct *curr, int queued)
 {
 	lupos_scx_core_pt_task_tick_body(rq, curr, queued);
@@ -135,9 +133,6 @@ DEFINE_SCHED_CLASS(ext) = {
 	.task_woken		= task_woken_scx,
 	.set_cpus_allowed	= set_cpus_allowed_scx,
 
-	.rq_online		= rq_online_scx,
-	.rq_offline		= rq_offline_scx,
-
 	.task_tick		= task_tick_scx,
 
 	.switching_to		= switching_to_scx,
@@ -147,6 +142,10 @@ DEFINE_SCHED_CLASS(ext) = {
 	.prio_changed		= prio_changed_scx,
 
 	.update_curr		= update_curr_scx,
+
+#ifdef CONFIG_SCHED_CORE
+	.task_is_throttled	= task_is_throttled_scx,
+#endif
 
 #ifdef CONFIG_UCLAMP_TASK
 	.uclamp_enabled		= 1,
@@ -228,6 +227,7 @@ static __always_inline void scx_emit_btf_enums(void)
 	BTF_TYPE_EMIT(enum scx_dsq_lnode_flags);
 	BTF_TYPE_EMIT(enum scx_consts);
 	BTF_TYPE_EMIT(enum scx_cid_consts);
+	BTF_TYPE_EMIT(enum scx_cid_sched_consts);
 	BTF_TYPE_EMIT(enum scx_exit_kind);
 	BTF_TYPE_EMIT(enum scx_exit_code);
 	BTF_TYPE_EMIT(enum scx_exit_flags);
@@ -295,6 +295,8 @@ static int __init scx_init(void)
 	CID_OFFSET_MATCH(sub_detach, sub_detach);
 	CID_OFFSET_MATCH(sub_caps_updated, sub_caps_updated);
 	CID_OFFSET_MATCH(sub_ecaps_updated, sub_ecaps_updated);
+	CID_OFFSET_MATCH(sub_cid_sched_updated, sub_cid_sched_updated);
+	CID_OFFSET_MATCH(sub_child_ecaps_updated, sub_child_ecaps_updated);
 	CID_OFFSET_MATCH(init_cids, init_cids);
 	CID_OFFSET_MATCH(init, init);
 	CID_OFFSET_MATCH(exit, exit);

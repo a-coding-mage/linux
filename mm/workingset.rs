@@ -274,7 +274,7 @@ unsafe extern "C" fn count_shadow_nodes(_shrinker: *mut shrinker, sc: *mut shrin
         let lruvec = rust_ws_mem_cgroup_lruvec((*sc).memcg, rust_ws_node_data((*sc).nid));
         let mut count: c_ulong = 0;
         for i in 0..lru_list_NR_LRU_LISTS {
-            count = count.wrapping_add(lruvec_lru_size(lruvec, i, MAX_NR_ZONES as c_int - 1));
+            count = count.wrapping_add(rust_ws_lruvec_page_state_local(lruvec, node_stat_item_NR_LRU_BASE + i));
         }
         count = count.wrapping_add(rust_ws_lruvec_page_state_local(lruvec, node_stat_item_NR_SLAB_RECLAIMABLE_B) >> RUST_WS_PAGE_SHIFT);
         count = count.wrapping_add(rust_ws_lruvec_page_state_local(lruvec, node_stat_item_NR_SLAB_UNRECLAIMABLE_B) >> RUST_WS_PAGE_SHIFT);

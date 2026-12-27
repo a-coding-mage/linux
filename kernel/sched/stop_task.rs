@@ -36,7 +36,10 @@ unsafe extern "C" fn wakeup_preempt_stop(_rq: *mut rq, _p: *mut task_struct, _fl
 }
 
 #[export_name = "lupos_stop_task_set_next_task"]
-unsafe extern "C" fn set_next_task_stop(rq: *mut rq, stop: *mut task_struct, _first: bool) {
+unsafe extern "C" fn set_next_task_stop(rq: *mut rq, stop: *mut task_struct, kind: snt_e) {
+    if kind == SNT_REPICK {
+        return;
+    }
     // SAFETY: The locked native class transition owns this execution timestamp.
     unsafe { (*stop).se.exec_start = lupos_stop_task_rq_clock_task(rq) };
 }

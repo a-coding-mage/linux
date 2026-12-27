@@ -18,6 +18,11 @@ unsafe fn try_to_block_task(
             return false;
         }
         lupos_core_set_task_is_blocked(p, true);
+        if lupos_core_task_in_iowait(p) != 0 {
+            (*p).iowait_cpu = lupos_core_cpu_of(rq);
+            lupos_core_atomic_inc(addr_of_mut!((*rq).nr_iowait));
+            lupos_core_delayacct_blkio_start();
+        }
         if !should_block {
             return false;
         }
@@ -130,7 +135,7 @@ unsafe fn find_proxy_task(
             if mutex.is_null() {
                 lupos_core_clear_task_blocked_on(p);
                 if lupos_core_task_current(rq, p) {
-                    lupos_core_set_task_is_blocked(p, false);
+                    unblock_task(p);
                     return p;
                 }
                 proxy_deactivate(rq, p);
@@ -149,7 +154,7 @@ unsafe fn find_proxy_task(
                 if owner.is_null() {
                     lupos_core_clear_task_blocked_on_locked(p);
                     if lupos_core_task_current(rq, p) {
-                        lupos_core_set_task_is_blocked(p, false);
+                        unblock_task(p);
                         return Action::Return(p);
                     }
                     return Action::Deactivate;
@@ -199,6 +204,15 @@ unsafe fn find_proxy_task(
             }
         }
         lupos_core_warn_once_site_7051(!owner.is_null() && (*owner).on_rq == 0);
+        if !owner.is_null() && !lupos_core_sched_cpu_cookie_match(rq, owner) {
+            if curr_in_chain {
+                return proxy_resched_idle(rq);
+            }
+            // Deactivate the donor, not the runnable owner.
+            lupos_core_clear_task_blocked_on(donor);
+            proxy_deactivate(rq, donor);
+            return null_mut();
+        }
         owner
     }
 }

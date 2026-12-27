@@ -19,7 +19,7 @@ unsafe fn task_non_contending(se: *mut b::sched_dl_entity, is_dl_task: bool) {
                 if is_dl_task { sub_running_bw(se, dl_rq); }
                 if !is_dl_task || b::rust_dl_task_state(p) == b::TASK_DEAD as c_uint {
                     let bw = dl_bw_of(b::rust_dl_task_cpu(p));
-                    if b::rust_dl_task_state(p) == b::TASK_DEAD as c_uint { sub_rq_bw(se, dl_rq); }
+                    if is_dl_task && b::rust_dl_task_state(p) == b::TASK_DEAD as c_uint { sub_rq_bw(se, dl_rq); }
                     b::rust_dl_raw_spin_lock(addr_of_mut!((*bw).lock));
                     __dl_sub(bw, (*se).dl_bw, dl_bw_cpus(b::rust_dl_task_cpu(p)));
                     b::rust_dl_raw_spin_unlock(addr_of_mut!((*bw).lock));

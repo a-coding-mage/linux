@@ -62,3 +62,7 @@ FAIR_WARNING(rust_fair_warn_task_cache_work_1)
 FAIR_WARNING(rust_fair_warn_task_numa_group_1)
 #line 4135 "kernel/sched/fair.c"
 FAIR_WARNING(rust_fair_warn_task_numa_work_1)
+#line 6604 "kernel/sched/fair.c"
+FAIR_WARNING(rust_fair_warn_set_delayed_1)
+#line 6624 "kernel/sched/fair.c"
+FAIR_WARNING(rust_fair_warn_clear_delayed_1)

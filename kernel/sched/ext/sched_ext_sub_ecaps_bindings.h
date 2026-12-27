@@ -39,6 +39,11 @@ void lupos_scx_sub_call_ecaps_op(struct scx_sched *sch, struct rq *rq, s32 cpu, 
 void lupos_scx_sub_ps_lock(struct scx_pshard *ps);
 void lupos_scx_sub_ps_lock_nested(struct scx_pshard *ps);
 void lupos_scx_sub_ps_unlock(struct scx_pshard *ps);
+unsigned long lupos_scx_sub_ps_lock_irqsave(struct scx_pshard *ps);
+void lupos_scx_sub_ps_unlock_irqrestore(struct scx_pshard *ps, unsigned long flags);
+bool lupos_scx_sub_has_child_ecaps_op(struct scx_sched *parent);
+void lupos_scx_sub_call_child_ecaps_op(struct scx_sched *parent, struct rq *rq, u64 cgroup_id,
+				       s32 cpu, u64 old, u64 caps);
 bool lupos_scx_sub_enabled(void);
 void lupos_scx_sub_rq_lock(struct rq *rq, struct rq_flags *rf);
 void lupos_scx_sub_rq_unlock(struct rq *rq, struct rq_flags *rf);

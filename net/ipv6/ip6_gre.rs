@@ -725,7 +725,7 @@ unsafe extern "C" fn ip6gre_tunnel_siocdevprivate(mut dev: *mut net_device, _ifr
     }
 }
 
-unsafe extern "C" fn ip6gre_header(skb: *mut sk_buff, dev: *mut net_device, type_: u16, daddr: *const c_void, saddr: *const c_void, _len: u32) -> c_int {
+unsafe extern "C" fn ip6gre_header(skb: *mut sk_buff, dev: *mut net_device, type_: u16, daddr: *const c_void, saddr: *const c_void, len: u32) -> c_int {
     let t = rust_ip6gre_netdev_priv(dev).cast::<ip6_tnl>();
     let needed = (*t).hlen.wrapping_add(size_of::<ipv6hdr>() as c_int);
     if rust_ip6gre_headroom(skb) < needed as u32 && pskb_expand_head(skb,
@@ -733,7 +733,9 @@ unsafe extern "C" fn ip6gre_header(skb: *mut sk_buff, dev: *mut net_device, type
         return needed.wrapping_neg();
     }
     let ipv6h = skb_push(skb, needed as u32).cast::<ipv6hdr>();
+    write_bytes(ipv6h.cast::<u8>(), 0, needed as usize);
     rust_ip6gre_flow_hdr(ipv6h, 0, rust_ip6gre_make_flowlabel(rust_ip6gre_dev_net(dev), skb, (*t).fl.u.ip6.flowlabel, addr_of_mut!((*t).fl.u.ip6)));
+    (*ipv6h).payload_len = be16(((*t).hlen as u32).wrapping_add(len));
     (*ipv6h).hop_limit = (*t).parms.hop_limit;
     (*ipv6h).nexthdr = NEXTHDR_GRE as u8;
     *rust_ip6gre_saddr(ipv6h) = (*t).parms.laddr;
@@ -743,7 +745,7 @@ unsafe extern "C" fn ip6gre_header(skb: *mut sk_buff, dev: *mut net_device, type
     *p.add(1) = be16(type_ as u32);
     if !saddr.is_null() { copy_nonoverlapping(saddr.cast::<u8>(), rust_ip6gre_saddr(ipv6h).cast(), size_of::<in6_addr>()); }
     if !daddr.is_null() { copy_nonoverlapping(daddr.cast::<u8>(), rust_ip6gre_daddr(ipv6h).cast(), size_of::<in6_addr>()); }
-    if !rust_ip6gre_addr_any(rust_ip6gre_daddr(ipv6h)) { (*t).hlen } else { (*t).hlen.wrapping_neg() }
+    if !rust_ip6gre_addr_any(rust_ip6gre_daddr(ipv6h)) { needed } else { needed.wrapping_neg() }
 }
 
 const fn ip6gre_make_header_ops() -> header_ops {
@@ -1037,6 +1039,7 @@ unsafe extern "C" fn ip6erspan_tap_init(dev: *mut net_device) -> c_int {
     if (*dev).type_ as u32 == ARPHRD_ETHER { (*dev).mtu = (*dev).mtu.wrapping_sub(ETH_HLEN); }
     if (*tunnel).parms.flags & IP6_TNL_F_IGN_ENCAP_LIMIT == 0 { (*dev).mtu = (*dev).mtu.wrapping_sub(8); }
     rust_ip6gre_set_priv_flags(dev, rust_ip6gre_priv_flags(dev) | IFF_LIVE_ADDR_CHANGE as kernel::ffi::c_ulong);
+    rust_ip6gre_set_lltx(dev, true);
     ip6erspan_tnl_link_config(tunnel, 1);
     rust_ip6gre_netdev_hold(dev, addr_of_mut!((*tunnel).dev_tracker), RUST_IP6GRE_GFP_KERNEL);
     rust_ip6gre_lockdep_classes(dev);

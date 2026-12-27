@@ -130,11 +130,11 @@ enum ForkUnwind {
     Audit,
     Security,
     Semundo,
-    Files,
     Fs,
     Sighand,
     Signal,
     Mm,
+    UserEvents,
     Namespaces,
     Io,
     Thread,
@@ -230,7 +230,6 @@ pub unsafe extern "C" fn copy_process(
                 }
             }};
         }
-        attempt!(copy_exec_state(flags, p), Free);
         (*p).flags &= !PF_KTHREAD;
         if (*args).kthread() != 0 {
             (*p).flags |= PF_KTHREAD;
@@ -263,6 +262,9 @@ pub unsafe extern "C" fn copy_process(
         rust_fork_assert_irqs_enabled();
         #[cfg(CONFIG_PROVE_LOCKING)]
         rust_fork_debug_locks_warn(!rust_fork_softirqs_enabled(p));
+        // First fallible op. Must run after rt_mutex_init_task(), so error paths
+        // never see the parent's PI waiters.
+        attempt!(copy_exec_state(flags, p), Free);
         let retval = copy_creds(p, flags);
         if retval < 0 {
             break 'build (retval, Some(Free));
@@ -292,6 +294,8 @@ pub unsafe extern "C" fn copy_process(
         init_list(addr_of_mut!((*p).sibling));
         rcu_copy_process(p);
         (*p).vfork_done = null_mut();
+        // Set by copy_files(), exit_files() on the error path skips null.
+        (*p).files = null_mut();
         rust_fork_alloc_lock_init(p);
         rust_fork_init_sigpending(addr_of_mut!((*p).pending));
         (*p).utime = 0;
@@ -373,11 +377,12 @@ pub unsafe extern "C" fn copy_process(
             p,
             (if (*args).umh() != 0 { COPY_FS_UMH } else { 0 })
                 | (if (*args).idle != 0 { COPY_FS_IDLE } else { 0 })
-        ), Files);
+        ), Semundo);
         attempt!(copy_sighand(flags, p), Fs);
         attempt!(copy_signal(flags, p), Sighand);
         attempt!(copy_mm(flags, p), Signal);
-        attempt!(copy_namespaces(flags, p), Mm);
+        attempt!(rust_fork_user_events_fork(p, flags), Mm);
+        attempt!(copy_namespaces(flags, p), UserEvents);
         attempt!(rust_fork_copy_io(flags, p), Namespaces);
         attempt!(copy_thread(p, args), Io);
         rust_fork_stackleak_task_init(p);
@@ -473,6 +478,9 @@ pub unsafe extern "C" fn copy_process(
             break 'build (-(EINTR as c_int), Some(Core));
         }
         // Commit: the original has no failure exits after this point.
+        // One for the user space visible state that goes away when reaped.
+        // One for the scheduler.
+        rust_fork_refcount_set(addr_of_mut!((*p).rcu_users), 2);
         copy_seccomp(p);
         if flags & CLONE_NNP as u64 != 0 {
             rust_fork_task_set_no_new_privs(p);
@@ -538,7 +546,6 @@ pub unsafe extern "C" fn copy_process(
         rust_fork_perf_event_fork(p);
         rust_fork_trace_task_newtask(p, flags);
         rust_fork_uprobe_copy_process(p, flags);
-        rust_fork_user_events_fork(p, flags);
         copy_oom_score_adj(flags, p);
         return p;
     };
@@ -567,13 +574,21 @@ pub unsafe extern "C" fn copy_process(
         if stage >= Namespaces {
             rust_fork_exit_nsproxy_namespaces(p);
         }
+        if stage >= UserEvents {
+            rust_fork_user_events_exit(p);
+        }
         #[cfg(CONFIG_SCHED_CACHE)]
         if stage >= Mm {
             rust_fork_mm_sched_cache_fork_cleanup(p);
         }
         if stage >= Mm && !(*p).mm.is_null() {
-            mm_clear_owner((*p).mm, p);
-            mmput((*p).mm);
+            let mm = (*p).mm;
+            // Perf events and BPF programs can still reach p.
+            rust_fork_spin_lock(addr_of_mut!((*p).alloc_lock));
+            (*p).mm = null_mut();
+            rust_fork_spin_unlock(addr_of_mut!((*p).alloc_lock));
+            mm_clear_owner(mm, p);
+            mmput(mm);
         }
         if stage >= Signal && flags & CLONE_THREAD as u64 == 0 {
             free_signal_struct((*p).signal);
@@ -583,9 +598,6 @@ pub unsafe extern "C" fn copy_process(
         }
         if stage >= Fs {
             exit_fs(p);
-        }
-        if stage >= Files {
-            exit_files(p);
         }
         if stage >= Semundo {
             rust_fork_exit_sem(p);
@@ -601,6 +613,8 @@ pub unsafe extern "C" fn copy_process(
         }
         if stage >= Sched {
             sched_cancel_fork(p);
+            // release() of a file may need scx_fork_rwsem for write.
+            exit_files(p);
         }
         if stage >= Policy {
             rust_fork_lockdep_free_task(p);
@@ -616,6 +630,9 @@ pub unsafe extern "C" fn copy_process(
             exit_cred_namespaces(p);
             exit_creds(p);
         }
+        // If set, p.mm points at the parent's mm without a reference. Nobody can
+        // access it concurrently any more, but prevent later access.
+        (*p).mm = null_mut();
         write_volatile(addr_of_mut!((*p).__state), TASK_DEAD);
         exit_task_stack_account(p);
         put_task_stack(p);

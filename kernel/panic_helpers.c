@@ -49,7 +49,7 @@ void lupos_panic_spin_unlock_irqrestore(spinlock_t *lock, unsigned long flags)
 { spin_unlock_irqrestore(lock, flags); }
 void lupos_panic_spin_lock(spinlock_t *lock) { spin_lock(lock); }
 void lupos_panic_spin_unlock(spinlock_t *lock) { spin_unlock(lock); }
-void *lupos_panic_kmalloc(size_t size, gfp_t flags) { return kmalloc(size, flags); }
+void *lupos_panic_kzalloc(size_t size, gfp_t flags) { return kzalloc(size, flags); }
 void lupos_panic_mdelay(unsigned long msecs) { mdelay(msecs); }
 void lupos_panic_touch_nmi_watchdog(void) { touch_nmi_watchdog(); }
 void lupos_panic_touch_softlockup_watchdog(void) { touch_softlockup_watchdog(); }
@@ -145,9 +145,7 @@ extern int __init lupos_panic_setup_sys_info(char *buf);
 __setup("panic_sys_info=", lupos_panic_setup_sys_info);
 #if defined(CONFIG_SMP) && defined(CONFIG_CRASH_DUMP)
 extern int __init lupos_panic_force_cpu_setup(char *str);
-extern int __init lupos_panic_force_cpu_late_init(void);
 early_param("panic_force_cpu", lupos_panic_force_cpu_setup);
-late_initcall(lupos_panic_force_cpu_late_init);
 #endif
 extern int __init lupos_panic_alloc_taint_buf(void);
 postcore_initcall(lupos_panic_alloc_taint_buf);

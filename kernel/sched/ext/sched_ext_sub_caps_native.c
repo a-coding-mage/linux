@@ -95,4 +95,5 @@ void lupos_scx_sub_exit_bstr(struct scx_sched *child, struct scx_sched *parent, 
 {
 	scx_exit_bstr(child, SCX_EXIT_PARENT_KILL, 0, parent, fmt, data, size);
 }
+bool lupos_scx_sub_unlikely_grant_aborting(bool condition) { return unlikely(condition); }
 #endif

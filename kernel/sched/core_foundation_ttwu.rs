@@ -36,11 +36,21 @@ unsafe fn ttwu_stat(p: *mut task_struct, cpu: c_int, flags: c_int) {
 }
 #[cfg(not(CONFIG_SCHEDSTATS))]
 unsafe fn ttwu_stat(_p: *mut task_struct, _cpu: c_int, _flags: c_int) {}
+unsafe fn unblock_task(p: *mut task_struct) {
+    // SAFETY: As for ttwu_do_wakeup(). iowait_cpu names the runqueue which counted the wait.
+    unsafe {
+        if lupos_core_task_is_blocked_flag(p) && lupos_core_task_in_iowait(p) != 0 {
+            lupos_core_delayacct_blkio_end(p);
+            lupos_core_atomic_dec(addr_of_mut!((*lupos_core_cpu_rq((*p).iowait_cpu)).nr_iowait));
+        }
+        (*p).is_blocked = 0;
+    }
+}
 unsafe fn ttwu_do_wakeup(p: *mut task_struct) {
     // SAFETY: The caller keeps p live and owns its wakeup transition through
     // pi/rq locking or the current-task fast path; state publication stays native.
     unsafe {
-        (*p).is_blocked = 0;
+        unblock_task(p);
         lupos_core_write_once_uint(addr_of_mut!((*p).__state), LUPOS_CORE_TASK_RUNNING);
         lupos_core_trace_wakeup(p);
     }
@@ -71,6 +81,7 @@ unsafe fn proxy_reset_donor(rq: *mut rq) {
         let curr = lupos_core_rq_curr(rq);
         lupos_core_warn_proxy_donor(lupos_core_rq_donor(rq) == curr);
         lupos_core_put_prev_set_next_task(rq, lupos_core_rq_donor(rq), curr);
+        (*rq).next_class = (*curr).sched_class;
         lupos_core_rq_set_donor(rq, curr);
         zap_balance_callbacks(rq);
         resched_curr(rq);
@@ -114,9 +125,6 @@ unsafe fn ttwu_do_activate(rq: *mut rq, p: *mut task_struct, wake_flags: c_int, 
         }
         if wake_flags & LUPOS_CORE_WF_MIGRATED != 0 {
             en_flags |= LUPOS_CORE_ENQUEUE_MIGRATED;
-        } else if lupos_core_task_in_iowait(p) != 0 {
-            lupos_core_delayacct_blkio_end(p);
-            lupos_core_atomic_dec(addr_of_mut!((*lupos_core_task_rq(p)).nr_iowait));
         }
         activate_task(rq, p, en_flags);
         wakeup_preempt(rq, p, wake_flags);
@@ -379,10 +387,6 @@ pub unsafe extern "C" fn try_to_wake_up(
                 lupos_core_cond_load_acquire_on_cpu(p);
                 let cpu = select_task_rq(p, (*p).wake_cpu, addr_of_mut!(flags));
                 if lupos_core_task_cpu(p) != cpu {
-                    if lupos_core_task_in_iowait(p) != 0 {
-                        lupos_core_delayacct_blkio_end(p);
-                        lupos_core_atomic_dec(addr_of_mut!((*lupos_core_task_rq(p)).nr_iowait));
-                    }
                     flags |= LUPOS_CORE_WF_MIGRATED;
                     lupos_core_psi_ttwu_dequeue(p);
                     set_task_cpu(p, cpu as c_uint);

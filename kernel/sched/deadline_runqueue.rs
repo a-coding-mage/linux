@@ -246,9 +246,10 @@ unsafe fn start_hrtick_dl(rq: *mut b::rq, se: *mut b::sched_dl_entity) {
 #[cfg(not(CONFIG_SCHED_HRTICK))]
 unsafe fn start_hrtick_dl(_rq: *mut b::rq, _se: *mut b::sched_dl_entity) {}
 #[export_name = "rust_dl_set_next_task_dl"]
-unsafe extern "C" fn set_next_task_dl(rq: *mut b::rq, p: *mut b::task_struct, first: bool) {
+unsafe extern "C" fn set_next_task_dl(rq: *mut b::rq, p: *mut b::task_struct, kind: b::snt_e) {
     // SAFETY: The scheduler holds rq and installs this live task as its next deadline entity.
     unsafe {
+        if kind == b::SNT_REPICK { return; }
         let se = addr_of_mut!((*p).dl);
         let dl_rq = addr_of_mut!((*rq).dl);
         (*p).se.exec_start = b::rust_dl_rq_clock_task(rq);
@@ -256,7 +257,7 @@ unsafe extern "C" fn set_next_task_dl(rq: *mut b::rq, p: *mut b::task_struct, fi
         dequeue_pushable_dl_task(rq, p);
         b::rust_dl_warn_set_next_curr(!(*dl_rq).curr.is_null());
         (*dl_rq).curr = se;
-        if !first { return; }
+        if kind != b::SNT_PICK { return; }
         if (*b::rust_dl_rq_donor(rq)).sched_class != addr_of!(b::dl_sched_class) {
             b::rust_dl_update_rq_load_avg(b::rust_dl_rq_clock_pelt(rq), rq, 0);
         }

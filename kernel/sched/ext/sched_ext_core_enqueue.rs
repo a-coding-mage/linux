@@ -131,6 +131,7 @@ pub(crate) unsafe fn rq_owned_post_enq(
     // SAFETY: Repeated plain curr reads stay behind a native union accessor;
     // no READ_ONCE strengthening or early caching alters callback observations.
     unsafe {
+        lupos_scx_core_enq_assert_owned_rq(rq);
         if task_leave_custody(p) && lupos_scx_core_enq_has_dequeue(sch) {
             lupos_scx_core_enq_call_dequeue(sch, rq, p, 0);
         }
@@ -161,13 +162,16 @@ pub(crate) unsafe fn rq_owned_post_enq(
     }
 }
 
-/// Commit a DSQ insertion, then transfer custody (1589-1730).
+/// Commit a DSQ insertion, then transfer custody.
+///
+/// Unless finish_dispatch() is inserting a remote task into a user DSQ, rq must
+/// be p's rq.
 ///
 /// # Safety
 /// rq and sch are live; caller holds the original rq/dispatch ownership and
 /// task/DSQ lifetime protection. For nonlocal queues this function acquires the
-/// DSQ lock, but does not acquire p's rq lock. The caller's ops_state protocol
-/// must serialize task flag RMW; waiters cannot proceed before the final release.
+/// DSQ lock, but does not acquire p's rq lock. p's flags are only changed when
+/// that lock is held.
 /// F01's apply_slice_vtime permitted native racing case is unresolved in Rust,
 /// as are externally mutable dsq_vtime reads; hard holds remain mandatory.
 pub(crate) unsafe fn scx_dispatch_enqueue(
@@ -179,6 +183,8 @@ pub(crate) unsafe fn scx_dispatch_enqueue(
     // including a subsequent capability resolution to REJECT or RESCUE.
     unsafe {
         let mut is_rq_owned = false;
+        let mut call_dequeue = false;
+        lupos_scx_core_enq_assert_dispatch_rq(rq);
         if scx_shared_dsq_id_read(dsq) == SCX_DSQ_LOCAL as u64 {
             dsq = lupos_scx_core_enq_resolve_local(sch, rq, p, &mut enq_flags);
             is_rq_owned = true;
@@ -190,8 +196,12 @@ pub(crate) unsafe fn scx_dispatch_enqueue(
             if lupos_scx_core_enq_unlikely_destroyed(dsq) {
                 lupos_scx_core_enq_error_destroyed(sch);
                 lupos_scx_core_enq_unlock(dsq);
-                dsq = find_global_dsq(sch, lupos_scx_core_enq_task_cpu(p));
-                lupos_scx_core_enq_lock(dsq);
+                // sch is being ejected and scx_bypass() will cycle its
+                // runnable tasks. Release ownership and let bypass recover p.
+                if enq_flags & SCX_ENQ_CLEAR_OPSS as u64 != 0 {
+                    lupos_scx_core_enq_opss_set_release(p, SCX_OPSS_NONE as c_ulong);
+                }
+                return;
             }
         }
         if lupos_scx_core_enq_unlikely_builtin_priq(dsq, enq_flags) {
@@ -247,28 +257,38 @@ pub(crate) unsafe fn scx_dispatch_enqueue(
         (*p).scx.dsq_seq = (*dsq).seq;
         dsq_inc_nr(dsq, p, enq_flags);
         (*p).scx.dsq = dsq;
+        // Global and bypass DSQs are terminal: the task leaves the scheduler's
+        // custody, so ops.dequeue() fires. A non-terminal DSQ keeps the task in
+        // custody. The transfer happens under the DSQ lock, so later consumers
+        // see the flag clear; the callback runs after the lock is dropped
+        // because it may lock a DSQ itself.
+        //
+        // p's flags are protected by its rq lock. finish_dispatch() may insert
+        // a remote task without it, but only into a user DSQ and only with
+        // SCX_TASK_IN_CUSTODY already set, so the flags stay untouched then.
+        if !is_rq_owned {
+            let id = scx_shared_dsq_id_read(dsq);
+            if id == SCX_DSQ_GLOBAL as u64 || id == SCX_DSQ_BYPASS as u64 {
+                lupos_scx_core_enq_assert_custody_rq(p);
+                call_dequeue = task_leave_custody(p);
+            } else if rq == lupos_scx_core_task_rq(p) {
+                scx_shared_flags_or(ptr::addr_of_mut!((*p).scx), SCX_TASK_IN_CUSTODY as u32);
+            }
+        }
+        // Leave QUEUEING or DISPATCHING while dsq is still locked and before
+        // ops.dequeue(), so that p is never visible on a DSQ while the
+        // dispatcher still owns it. Changing p's flags and calling
+        // ops.dequeue() afterwards is safe as both need p's rq lock.
+        if enq_flags & SCX_ENQ_CLEAR_OPSS as u64 != 0 {
+            lupos_scx_core_enq_opss_set_release(p, SCX_OPSS_NONE as c_ulong);
+        }
         if is_rq_owned {
             rq_owned_post_enq(sch, rq, dsq, p, enq_flags);
         } else {
-            let mut call_dequeue = false;
-            // Global and bypass DSQs are terminal: the task leaves the
-            // scheduler's custody. That happens under the DSQ lock, so later
-            // consumers see the flag clear. The callback runs after the lock
-            // is dropped because it may lock a DSQ itself; until ops_state is
-            // released below, p can be found on the DSQ still DISPATCHING,
-            // see scx_wait_dispatching().
-            if scx_shared_dsq_id_read(dsq) == SCX_DSQ_GLOBAL as u64 || scx_shared_dsq_id_read(dsq) == SCX_DSQ_BYPASS as u64 {
-                call_dequeue = task_leave_custody(p);
-            } else {
-                scx_shared_flags_or(ptr::addr_of_mut!((*p).scx), SCX_TASK_IN_CUSTODY as u32);
-            }
             lupos_scx_core_enq_unlock(dsq);
             if call_dequeue && lupos_scx_core_enq_has_dequeue(sch) {
                 lupos_scx_core_enq_call_dequeue(sch, rq, p, 0);
             }
-        }
-        if enq_flags & SCX_ENQ_CLEAR_OPSS as u64 != 0 {
-            lupos_scx_core_enq_opss_set_release(p, SCX_OPSS_NONE as c_ulong);
         }
     }
 }
@@ -687,26 +707,21 @@ pub(crate) unsafe fn ops_dequeue(rq: *mut rq, p: *mut task_struct, deq_flags: u6
     unsafe {
         let sch = lupos_scx_core_task_sched(p);
         clr_task_runnable(p, false);
-        loop {
-            let mut opss = lupos_scx_core_ops_state_read_acquire(p) as c_ulong;
-            let state = opss & SCX_OPSS_STATE_MASK as c_ulong;
-            if state == SCX_OPSS_QUEUEING as c_ulong {
-                lupos_scx_core_enq_bug_queueing();
-            }
-            if state == SCX_OPSS_QUEUED as c_ulong {
-                if lupos_scx_core_enq_unlikely_lost_custody(p) {
-                    lupos_scx_core_cpu_relax();
-                    continue;
-                }
-                if lupos_scx_core_enq_opss_try_none(p, &mut opss) {
-                    break;
-                }
-            }
-            if state == SCX_OPSS_QUEUED as c_ulong || state == SCX_OPSS_DISPATCHING as c_ulong {
-                wait_ops_state(p, SCX_OPSS_DISPATCHING as c_ulong);
-                lupos_scx_core_enq_bug_after_dispatch(p);
-            }
-            break;
+        let mut opss = lupos_scx_core_ops_state_read_acquire(p) as c_ulong;
+        let state = opss & SCX_OPSS_STATE_MASK as c_ulong;
+        let mut claimed = false;
+        if state == SCX_OPSS_QUEUEING as c_ulong {
+            lupos_scx_core_enq_bug_queueing();
+        }
+        if state == SCX_OPSS_QUEUED as c_ulong {
+            claimed = lupos_scx_core_enq_opss_try_none(p, &mut opss);
+        }
+        if !claimed
+            && (state == SCX_OPSS_QUEUED as c_ulong
+                || state == SCX_OPSS_DISPATCHING as c_ulong)
+        {
+            wait_ops_state(p, SCX_OPSS_DISPATCHING as c_ulong);
+            lupos_scx_core_enq_bug_after_dispatch(p);
         }
         if task_leave_custody(p) && lupos_scx_core_enq_has_dequeue(sch) {
             lupos_scx_core_enq_call_dequeue(sch, rq, p, deq_flags);
@@ -734,14 +749,18 @@ pub unsafe extern "C" fn dequeue_task_scx(rq: *mut rq, p: *mut task_struct, core
             return true;
         }
         ops_dequeue(rq, p, deq_flags);
-        if lupos_scx_core_enq_task_current(rq, p)
-            && (lupos_scx_core_enq_has_stopping_outer(sch)
-                || lupos_scx_core_enq_unlikely_stopping_rescue(p, rq))
+        if lupos_scx_core_enq_task_current_donor(rq, p)
+            && scx_shared_flags_read(ptr::addr_of!((*p).scx)) & SCX_TASK_RUN_TRACKED as u32 != 0
         {
-            update_curr_scx(rq);
-            if lupos_scx_core_enq_has_stopping_inner(sch) {
-                lupos_scx_core_enq_call_stopping(sch, rq, p);
+            if lupos_scx_core_enq_has_stopping_outer(sch)
+                || lupos_scx_core_enq_unlikely_stopping_rescue(p, rq)
+            {
+                update_curr_scx(rq);
+                if lupos_scx_core_enq_has_stopping_inner(sch) {
+                    lupos_scx_core_enq_call_stopping(sch, rq, p);
+                }
             }
+            scx_shared_flags_and(ptr::addr_of_mut!((*p).scx), !(SCX_TASK_RUN_TRACKED as u32));
         }
         if lupos_scx_core_enq_has_quiescent(sch) && !lupos_scx_core_enq_on_rq_migrating(p) {
             lupos_scx_core_enq_call_quiescent(sch, rq, p, deq_flags);

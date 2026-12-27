@@ -96,6 +96,9 @@ unsafe fn insert_page_into_pte_locked(
     if rust_memory_is_zero_folio(folio) {
         pteval = rust_memory_pte_mkspecial(pteval);
     } else {
+        if rust_memory_folio_ref_count_over_limit(folio) {
+            return -(EOVERFLOW as c_int);
+        }
         rust_memory_folio_get(folio);
         pteval = rust_memory_mk_pte(page, prot);
         if mkwrite {

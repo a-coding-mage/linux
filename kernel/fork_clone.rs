@@ -26,6 +26,8 @@ pub unsafe extern "C" fn fork_idle(cpu: c_int) -> *mut task_struct {
     );
     if !is_err(task) {
         init_idle_pids(task);
+        // Idle tasks never get a new parent, so use one that stays.
+        rust_fork_init_real_parent(task, addr_of_mut!(init_task));
         init_idle(task, cpu);
     }
     task
@@ -48,6 +50,10 @@ pub unsafe extern "C" fn create_io_thread(
     args.fn_arg = arg;
     args.set_io_thread(1);
     args.set_user_worker(1);
+    // A creator past its fatal signal or its coredump point gets no thread.
+    if (*current_task()).flags & (PF_SIGNALED | PF_POSTCOREDUMP) != 0 {
+        return err_ptr(-(EINTR as c_int));
+    }
     copy_process(null_mut(), 0, node, &mut args)
 }
 #[no_mangle]

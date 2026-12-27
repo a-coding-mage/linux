@@ -434,7 +434,7 @@ unsafe fn walk_pmd_range(pud: *mut pud_t, mut start: ULong, mut end: ULong, args
         let mut i = rust_mglru_pmd_index(start) as usize;
         let mut addr = start;
         while addr != end {
-            let mut val = rust_mglru_pmdp_get_lockless(pmd.add(i));
+            let val = rust_mglru_pmdp_get_lockless(pmd.add(i));
             let next = rust_mglru_pmd_addr_end(addr, end);
             if !rust_mglru_pmd_present(val) || rust_mglru_is_huge_zero_pmd(val) {
                 (*w).mm_stats[MM_LEAF_TOTAL as usize] =
@@ -467,7 +467,7 @@ unsafe fn walk_pmd_range(pud: *mut pud_t, mut start: ULong, mut end: ULong, args
                 {
                     (*w).mm_stats[MM_NONLEAF_FOUND as usize] =
                         (*w).mm_stats[MM_NONLEAF_FOUND as usize].wrapping_add(1);
-                    if walk_pte_range(&mut val, addr, next, args) {
+                    if walk_pte_range(pmd.add(i), addr, next, args) {
                         (*w).mm_stats[MM_NONLEAF_ADDED as usize] =
                             (*w).mm_stats[MM_NONLEAF_ADDED as usize].wrapping_add(1);
                         update_bloom_filter(state, (*w).seq.wrapping_add(1), pmd.add(i).cast());
@@ -505,10 +505,10 @@ unsafe extern "C" fn walk_pud_range(
         let mut i = rust_mglru_pud_index(start) as usize;
         let mut addr = start;
         while addr != end {
-            let mut val = rust_mglru_pudp_get(pud.add(i));
+            let val = rust_mglru_pudp_get(pud.add(i));
             let next = rust_mglru_pud_addr_end(addr, end);
             if rust_mglru_pud_present(val) && !warn!(5, rust_mglru_pud_leaf(val)) {
-                walk_pmd_range(&mut val, addr, next, args);
+                walk_pmd_range(pud.add(i), addr, next, args);
                 if need_resched() || (*w).batched >= MAX_LRU_BATCH as i32 {
                     end = (addr | !(PUD_MASK as ULong)).wrapping_add(1);
                     break 'walk;

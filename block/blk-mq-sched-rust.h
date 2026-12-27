@@ -17,6 +17,7 @@ bool lupos_sched_test_bit(unsigned int bit, const unsigned long *state);
 void lupos_sched_set_bit(unsigned int bit, unsigned long *state);
 void lupos_sched_clear_bit(unsigned int bit, unsigned long *state);
 void lupos_sched_mb(void);
+void lupos_sched_clear_sq_sched(struct request_queue *q);
 void lupos_sched_init_list(struct list_head *head);
 bool lupos_sched_list_empty_careful(const struct list_head *head);
 void lupos_sched_list_add(struct list_head *entry, struct list_head *head);

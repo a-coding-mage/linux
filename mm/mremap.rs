@@ -108,7 +108,7 @@ unsafe fn get_old_pud(mm: *mut mm_struct, addr: c_ulong) -> *mut pud_t {
         return null_mut();
     }
     let pud = rust_mremap_pud_offset(p4d, addr);
-    if rust_mremap_pud_none_or_clear_bad(pud) {
+    if !rust_mremap_pud_trans_huge(*pud) && rust_mremap_pud_none_or_clear_bad(pud) {
         return null_mut();
     }
     pud
@@ -215,27 +215,46 @@ unsafe fn move_ptes(
     let len = old_end.wrapping_sub(old_addr);
     let mut old_ptl = null_mut();
     let mut new_ptl = null_mut();
-    let mut dummy: pmd_t = zeroed();
+    let mut old_pmdval: pmd_t = zeroed();
+    let mut new_pmdval: pmd_t = zeroed();
     let mut force_flush = false;
     let mut result = 0;
     if (*pmc).need_rmap_locks {
         take_rmap_locks(vma);
     }
     'move_locked: {
-        let mut old_ptep = rust_mremap_pte_offset_map_lock(mm, old_pmd, old_addr, &mut old_ptl);
+        let mut old_ptep = rust_mremap_pte_offset_map_rw_nolock(
+            mm,
+            old_pmd,
+            old_addr,
+            &mut old_pmdval,
+            &mut old_ptl,
+        );
         if old_ptep.is_null() {
             result = ierr(EAGAIN);
             break 'move_locked;
         }
-        let mut new_ptep =
-            rust_mremap_pte_offset_map_rw_nolock(mm, new_pmd, new_addr, &mut dummy, &mut new_ptl);
+        let mut new_ptep = rust_mremap_pte_offset_map_rw_nolock(
+            mm,
+            new_pmd,
+            new_addr,
+            &mut new_pmdval,
+            &mut new_ptl,
+        );
         if new_ptep.is_null() {
-            rust_mremap_pte_unmap_unlock(old_ptep, old_ptl);
+            rust_mremap_pte_unmap(old_ptep);
             result = ierr(EAGAIN);
             break 'move_locked;
         }
-        if new_ptl != old_ptl {
-            rust_mremap_spin_lock_nested(new_ptl);
+        rust_mremap_double_pt_lock(old_ptl, new_ptl);
+        if !rust_mremap_pmd_unchanged(old_pmdval, old_pmd)
+            || !rust_mremap_pmd_unchanged(new_pmdval, new_pmd)
+        {
+            rust_mremap_double_pt_unlock(old_ptl, new_ptl);
+            rust_mremap_pte_unmap(new_ptep);
+            rust_mremap_pte_unmap(old_ptep);
+            result = ierr(EAGAIN);
+            break 'move_locked;
         }
         rust_mremap_flush_tlb_batched_pending(mm);
         rust_mremap_lazy_mmu_mode_enable();
@@ -279,11 +298,9 @@ unsafe fn move_ptes(
         if force_flush {
             rust_mremap_flush_tlb_range(vma, old_end.wrapping_sub(len), old_end);
         }
-        if new_ptl != old_ptl {
-            rust_mremap_spin_unlock(new_ptl);
-        }
+        rust_mremap_double_pt_unlock(old_ptl, new_ptl);
         rust_mremap_pte_unmap(new_ptep.sub(1));
-        rust_mremap_pte_unmap_unlock(old_ptep.sub(1), old_ptl);
+        rust_mremap_pte_unmap(old_ptep.sub(1));
     }
     if (*pmc).need_rmap_locks {
         drop_rmap_locks(vma);
@@ -318,11 +335,9 @@ unsafe fn move_normal_pmd(
     }
     let vma = (*pmc).old;
     let mm = (*vma).vm_mm;
-    let old_ptl = rust_mremap_pmd_lock(mm, old);
+    let old_ptl = rust_mremap_pmd_lockptr(mm, old);
     let new_ptl = rust_mremap_pmd_lockptr(mm, new);
-    if new_ptl != old_ptl {
-        rust_mremap_spin_lock_nested(new_ptl);
-    }
+    rust_mremap_double_pt_lock(old_ptl, new_ptl);
     let pmd = *old;
     let mut result = false;
     if rust_mremap_pmd_present(pmd) && !rust_mremap_pmd_leaf(pmd) {
@@ -333,10 +348,7 @@ unsafe fn move_normal_pmd(
         rust_mremap_pmd_populate(mm, new, rust_mremap_pmd_pgtable(pmd));
         rust_mremap_flush_tlb_range(vma, (*pmc).old_addr, (*pmc).old_addr.wrapping_add(PMD_SIZE));
     }
-    if new_ptl != old_ptl {
-        rust_mremap_spin_unlock(new_ptl);
-    }
-    rust_mremap_spin_unlock(old_ptl);
+    rust_mremap_double_pt_unlock(old_ptl, new_ptl);
     result
 }
 #[cfg(not(CONFIG_HAVE_MOVE_PMD))]
@@ -357,21 +369,20 @@ unsafe fn move_normal_pud(
     }
     let vma = (*pmc).old;
     let mm = (*vma).vm_mm;
-    let old_ptl = rust_mremap_pud_lock(mm, old);
+    let old_ptl = rust_mremap_pud_lockptr(mm, old);
     let new_ptl = rust_mremap_pud_lockptr(mm, new);
-    if new_ptl != old_ptl {
-        rust_mremap_spin_lock_nested(new_ptl);
-    }
+    rust_mremap_double_pt_lock(old_ptl, new_ptl);
     let pud = *old;
+    if rust_mremap_pud_none(pud) {
+        rust_mremap_double_pt_unlock(old_ptl, new_ptl);
+        return true;
+    }
     rust_mremap_pud_clear(old);
     #[cfg(CONFIG_DEBUG_VM)]
     rust_mremap_bug_destination_pud(!rust_mremap_pud_none(*new));
     rust_mremap_pud_populate(mm, new, rust_mremap_pud_pgtable(pud));
     rust_mremap_flush_tlb_range(vma, (*pmc).old_addr, (*pmc).old_addr.wrapping_add(PUD_SIZE));
-    if new_ptl != old_ptl {
-        rust_mremap_spin_unlock(new_ptl);
-    }
-    rust_mremap_spin_unlock(old_ptl);
+    rust_mremap_double_pt_unlock(old_ptl, new_ptl);
     true
 }
 #[cfg(not(RUST_MREMAP_MOVE_NORMAL_PUD))]
@@ -389,13 +400,14 @@ unsafe fn move_huge_pud(
     }
     let vma = (*pmc).old;
     let mm = (*vma).vm_mm;
-    let old_ptl = rust_mremap_pud_lock(mm, old);
+    let old_ptl = rust_mremap_pud_lockptr(mm, old);
     let new_ptl = rust_mremap_pud_lockptr(mm, new);
-    if new_ptl != old_ptl {
-        rust_mremap_spin_lock_nested(new_ptl);
+    rust_mremap_double_pt_lock(old_ptl, new_ptl);
+    if !rust_mremap_pud_trans_huge(*old) {
+        rust_mremap_double_pt_unlock(old_ptl, new_ptl);
+        return false;
     }
-    let pud = *old;
-    rust_mremap_pud_clear(old);
+    let pud = rust_mremap_pudp_huge_get_and_clear(mm, (*pmc).old_addr, old);
     #[cfg(CONFIG_DEBUG_VM)]
     rust_mremap_bug_destination_huge_pud(!rust_mremap_pud_none(*new));
     rust_mremap_set_pud_at(mm, (*pmc).new_addr, new, pud);
@@ -404,10 +416,7 @@ unsafe fn move_huge_pud(
         (*pmc).old_addr,
         (*pmc).old_addr.wrapping_add(HPAGE_PUD_SIZE),
     );
-    if new_ptl != old_ptl {
-        rust_mremap_spin_unlock(new_ptl);
-    }
-    rust_mremap_spin_unlock(old_ptl);
+    rust_mremap_double_pt_unlock(old_ptl, new_ptl);
     true
 }
 #[cfg(not(all(CONFIG_TRANSPARENT_HUGEPAGE, CONFIG_HAVE_ARCH_TRANSPARENT_HUGEPAGE_PUD)))]
@@ -562,12 +571,13 @@ pub unsafe extern "C" fn move_page_tables(pmc: *mut pagetable_move_control) -> c
         }
         if rust_mremap_pud_trans_huge(*old_pud) {
             #[cfg(CONFIG_PGTABLE_HAS_HUGE_LEAVES)]
-            if extent == HPAGE_PUD_SIZE {
-                // Original semantics intentionally ignore the huge-PUD move result.
-                move_pgt_entry(pmc, HPAGE_PUD, old_pud.cast(), new_pud.cast());
+            if extent == HPAGE_PUD_SIZE
+                && move_pgt_entry(pmc, HPAGE_PUD, old_pud.cast(), new_pud.cast())
+            {
                 pmc_next(pmc, extent);
                 continue;
             }
+            rust_mremap_split_huge_pud((*pmc).old, old_pud, (*pmc).old_addr);
         } else if cfg!(CONFIG_HAVE_MOVE_PUD)
             && extent == PUD_SIZE
             && move_pgt_entry(pmc, NORMAL_PUD, old_pud.cast(), new_pud.cast())
@@ -616,8 +626,10 @@ pub unsafe extern "C" fn move_page_tables(pmc: *mut pagetable_move_control) -> c
     rust_mremap_mmu_notifier_invalidate_range_end(&mut range);
     pmc_progress(pmc)
 }
-unsafe fn vrm_set_delta(v: *mut vma_remap_struct) {
+/// Populate the calculated fields.
+unsafe fn vrm_populate_calculated(v: *mut vma_remap_struct) {
     (*v).delta = (*v).old_len.abs_diff((*v).new_len);
+    (*v).remap_type = vrm_remap_type(v);
 }
 unsafe fn vrm_remap_type(v: *mut vma_remap_struct) -> mremap_type {
     if (*v).delta == 0 {
@@ -853,13 +865,20 @@ unsafe fn copy_vma_and_data(v: *mut vma_remap_struct, out: *mut *mut vm_area_str
         let mut revert = pmc_init(new, vma, (*v).new_addr, (*v).addr, moved);
         revert.need_rmap_locks = true;
         move_page_tables(&mut revert);
+        // When this returns, the new VMA will be unmapped rather than the old one. When an
+        // accountable move is being performed, this unmapping will not uncharge any
+        // expansion, so do that now. A move is accountable if the VMA is accountable and
+        // MREMAP_DONTUNMAP is not specified.
+        if (*v).flags & MREMAP_DONTUNMAP as c_ulong == 0 {
+            vrm_uncharge(v);
+        }
         (*v).vma = new;
         (*v).old_len = (*v).new_len;
         (*v).addr = (*v).new_addr;
     } else {
         rust_mremap_mremap_userfaultfd_prep(new, (*v).uf);
     }
-    rust_mremap_fixup_hugetlb_reservations(vma);
+    rust_mremap_fixup_hugetlb_reservations((*v).vma);
     *out = new;
     res
 }
@@ -960,6 +979,7 @@ unsafe fn mremap_to(v: *mut vma_remap_struct) -> c_ulong {
             return res;
         }
         (*v).old_len = (*v).new_len;
+        vrm_populate_calculated(v);
     }
     if (*v).flags & MREMAP_DONTUNMAP as c_ulong != 0 {
         let vma_flags = *rust_mremap_vma_flags((*v).vma);
@@ -1094,8 +1114,7 @@ unsafe fn check_prep_vma(v: *mut vma_remap_struct) -> c_int {
     if rust_mremap_is_vm_hugetlb_page(vma) && !align_hugetlb(v) {
         return ierr(EINVAL);
     }
-    vrm_set_delta(v);
-    (*v).remap_type = vrm_remap_type(v);
+    vrm_populate_calculated(v);
     if !vrm_implies_new_addr(v) {
         (*v).new_addr = addr;
     }

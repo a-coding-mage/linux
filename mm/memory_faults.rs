@@ -152,6 +152,11 @@ mod memory_faults {
                 0
             };
         }
+        // The copy from user space only works as expected for local faults. Reject
+        // remote faults.
+        if mm != rust_memory_current_mm() {
+            return -EFAULT;
+        }
         let kaddr = rust_memory_kmap_local_page(dst);
         rust_memory_pagefault_disable();
         let uaddr = (addr & PAGE_MASK) as *const c_void;
@@ -397,7 +402,9 @@ mod memory_faults {
                     rust_memory_folio_put(old_folio);
                 }
                 rust_memory_delayacct_wpcopy_end();
-                return if err == -EHWPOISON {
+                return if err == -EFAULT {
+                    VM_FAULT_SIGBUS
+                } else if err == -EHWPOISON {
                     VM_FAULT_HWPOISON
                 } else {
                     0
@@ -445,11 +452,17 @@ mod memory_faults {
                 (*vma).vm_page_prot,
             ));
             if unshare {
-                if rust_memory_pte_soft_dirty(orig(vmf)) {
-                    entry = rust_memory_pte_mksoft_dirty(entry);
-                }
+                entry = rust_memory_pte_mkdirty(entry);
+                entry = if rust_memory_pte_soft_dirty(orig(vmf)) {
+                    rust_memory_pte_mksoft_dirty(entry)
+                } else {
+                    rust_memory_pte_clear_soft_dirty(entry)
+                };
                 if rust_memory_pte_uffd(orig(vmf)) {
                     entry = rust_memory_pte_mkuffd(entry);
+                    if rust_memory_userfaultfd_rwp(vma) {
+                        entry = rust_memory_pte_modify(entry, rust_memory_page_none());
+                    }
                 }
             } else {
                 entry = rust_memory_maybe_mkwrite(rust_memory_pte_mkdirty(entry), vma);
@@ -792,8 +805,9 @@ mod memory_faults {
         holelen: loff_t,
         even_cows: c_int,
     ) {
-        let hba = (holebegin as pgoff_t) >> PAGE_SHIFT;
-        let mut hlen = (holelen as pgoff_t).wrapping_add(PAGE_SIZE - 1) >> PAGE_SHIFT;
+        let hba = (holebegin as u64 >> PAGE_SHIFT) as pgoff_t;
+        let mut hlen =
+            ((holelen as u64).wrapping_add(PAGE_SIZE as u64 - 1) >> PAGE_SHIFT) as pgoff_t;
         if size_of::<loff_t>() > size_of::<pgoff_t>() {
             let holeend = holebegin
                 .wrapping_add(holelen)
@@ -1024,6 +1038,28 @@ mod memory_faults {
         }
     }
 
+    /// Get the address range in which a folio might be mapped, assuming its pages are
+    /// mapped consecutively and the page at the given index is mapped at the given address.
+    unsafe fn folio_pte_range(
+        f: *mut folio,
+        vma: *mut vm_area_struct,
+        addr: c_ulong,
+        idx: c_ulong,
+    ) -> (c_ulong, c_ulong) {
+        // Stay within the page table and VMA boundaries.
+        let lower = core::cmp::max(addr & PMD_MASK, rust_memory_vma_start(vma));
+        let upper = rust_memory_pte_table_clamped_end(addr, rust_memory_vma_end(vma));
+        let offset = idx.wrapping_shl(PAGE_SHIFT);
+        // Avoid addresses wrapping by not adding/subtracting more than the limits allow.
+        (
+            addr.wrapping_sub(core::cmp::min(addr.wrapping_sub(lower), offset)),
+            addr.wrapping_add(core::cmp::min(
+                upper.wrapping_sub(addr),
+                rust_memory_folio_size(f).wrapping_sub(offset),
+            )),
+        )
+    }
+
     #[no_mangle]
     pub(crate) unsafe extern "C" fn do_swap_page(vmf: *mut vm_fault) -> vm_fault_t {
         let vma = rust_memory_vmf_vma(vmf);
@@ -1144,7 +1180,7 @@ mod memory_faults {
                 ret = VM_FAULT_HWPOISON;
                 break 'map;
             }
-            f = rust_memory_ksm_might_need_to_copy(f, vma, rust_memory_vmf_address(vmf));
+            f = rust_memory_ksm_might_need_to_copy(f, page, vma, rust_memory_vmf_address(vmf));
             if f.is_null() {
                 ret = VM_FAULT_OOM;
                 f = swapcache;
@@ -1180,11 +1216,8 @@ mod memory_faults {
             if rust_memory_folio_test_large(f) && rust_memory_folio_test_swapcache(f) {
                 let nr = rust_memory_folio_nr_pages(f) as c_int;
                 let idx = rust_memory_folio_page_idx(f, page);
-                let start = address.wrapping_sub(idx * PAGE_SIZE);
-                let end = start.wrapping_add(nr as c_ulong * PAGE_SIZE);
-                if start >= core::cmp::max(address & PMD_MASK, rust_memory_vma_start(vma))
-                    && end <= rust_memory_pmd_addr_end(address, rust_memory_vma_end(vma))
-                {
+                let (start, end) = folio_pte_range(f, vma, address, idx);
+                if end.wrapping_sub(start) >> PAGE_SHIFT == nr as c_ulong {
                     let fptep = (*vmf).pte.sub(idx as usize);
                     let fpte = rust_memory_ptep_get(fptep);
                     if rust_memory_pte_same(
@@ -1207,13 +1240,8 @@ mod memory_faults {
             rust_memory_bug_swap_page_exclusive(
                 rust_memory_folio_test_anon(f) && rust_memory_page_anon_exclusive(page),
             );
-            if !rust_memory_folio_test_anon(f)
-                && rust_memory_folio_test_large(f)
-                && nr_pages as c_ulong != rust_memory_folio_nr_pages(f)
-            {
-                if !rust_memory_warn_swap_large_dirty(rust_memory_folio_test_dirty(f)) {
-                    rust_memory_swap_cache_del_folio(f);
-                }
+            if !rust_memory_swap_cache_folio_mappable(f, nr_pages as c_uint) {
+                rust_memory_swap_cache_del_folio(f);
                 break 'map;
             }
             let mut exclusive = false;
@@ -1266,7 +1294,10 @@ mod memory_faults {
             if f != swapcache {
                 rust_memory_folio_add_new_anon_rmap(f, vma, address, RMAP_EXCLUSIVE);
                 rust_memory_folio_add_lru_vma(f, vma);
-                rust_memory_folio_put_swap(swapcache, null_mut());
+                rust_memory_folio_put_swap(
+                    swapcache,
+                    rust_memory_folio_file_page(swapcache, rust_memory_swp_offset(entry)),
+                );
             } else if !rust_memory_folio_test_anon(f) {
                 {
                     #[cfg(CONFIG_DEBUG_VM)]
@@ -1429,9 +1460,7 @@ mod memory_faults {
         let nr_pages = rust_memory_folio_nr_pages(f) as c_uint;
         let mut entry =
             rust_memory_pte_sw_mkyoung(rust_memory_folio_mk_pte(f, (*vma).vm_page_prot));
-        if rust_memory_vma_vm_flags(vma) & VM_WRITE != 0 {
-            entry = rust_memory_pte_mkwrite(rust_memory_pte_mkdirty(entry), vma);
-        }
+        entry = rust_memory_maybe_mkwrite(rust_memory_pte_mkdirty(entry), vma);
         if uffd_wp {
             entry = rust_memory_pte_mkuffd(entry);
         }
@@ -1625,6 +1654,9 @@ mod memory_faults {
             {
                 return VM_FAULT_FALLBACK;
             }
+            if rust_memory_folio_ref_count_over_limit(f) {
+                return VM_FAULT_SIGBUS;
+            }
             let page = fp(f);
             if rust_memory_arch_needs_pgtable_deposit() && (*vmf).prealloc_pte.is_null() {
                 (*vmf).prealloc_pte = rust_memory_pte_alloc_one((*vma).vm_mm);
@@ -1696,6 +1728,11 @@ mod memory_faults {
                     rust_memory_bug_set_range_cow(nr != 1, f);
                 }
             };
+            // Concurrent zapping might have dropped the PTL but not flushed the TLB
+            // yet. Flush before installing a new folio.
+            if rust_memory_mm_tlb_flush_pending((*vma).vm_mm) {
+                rust_memory_flush_tlb_page(vma, addr);
+            }
             rust_memory_folio_add_new_anon_rmap(f, vma, addr, RMAP_EXCLUSIVE);
             rust_memory_folio_add_lru_vma(f, vma);
         } else {
@@ -1790,6 +1827,10 @@ mod memory_faults {
                 needs_fallback = true;
                 unlock(vmf);
                 continue;
+            }
+            if !is_cow && rust_memory_folio_ref_count_over_limit(f) {
+                unlock(vmf);
+                return VM_FAULT_SIGBUS;
             }
             rust_memory_folio_ref_add(f, nr_pages - 1);
             set_pte_range(vmf, f, page, nr_pages as c_uint, addr);
@@ -2065,21 +2106,9 @@ mod memory_faults {
         ignore_writable: bool,
         pte_write_upgrade: bool,
     ) {
-        let nr = rust_memory_pte_pfn(fault_pte).wrapping_sub(rust_memory_folio_pfn(f)) as c_int;
+        let idx = rust_memory_pte_pfn(fault_pte).wrapping_sub(rust_memory_folio_pfn(f));
         let addr = rust_memory_vmf_address(vmf);
-        let addr_start = addr.wrapping_sub(nr.wrapping_shl(PAGE_SHIFT) as c_ulong);
-        let pt_start = down(addr, PMD_SIZE);
-        let start = core::cmp::max(
-            core::cmp::max(addr_start, pt_start),
-            rust_memory_vma_start(vma),
-        );
-        let end = core::cmp::min(
-            core::cmp::min(
-                addr_start.wrapping_add(rust_memory_folio_size(f)),
-                pt_start.wrapping_add(PMD_SIZE),
-            ),
-            rust_memory_vma_end(vma),
-        );
+        let (start, end) = folio_pte_range(f, vma, addr, idx);
         let mut ptep = (*vmf)
             .pte
             .sub((addr.wrapping_sub(start) >> PAGE_SHIFT) as usize);
@@ -2340,9 +2369,12 @@ mod memory_faults {
             && rust_memory_vma_is_accessible(rust_memory_vmf_vma(vmf))
         {
             if rust_memory_userfaultfd_pte_rwp(rust_memory_vmf_vma(vmf), orig(vmf)) {
-                return do_uffd_rwp(vmf);
+                if (*vmf).flags & FAULT_FLAG_UNSHARE == 0 {
+                    return do_uffd_rwp(vmf);
+                }
+            } else {
+                return do_numa_page(vmf);
             }
-            return do_numa_page(vmf);
         }
         rust_memory_spin_lock((*vmf).ptl);
         let mut entry = orig(vmf);
@@ -2593,7 +2625,9 @@ mod memory_faults {
                 };
                 // vma can have been freed: never access it after the fault call.
                 lru_gen_exit_fault();
-                if droppable {
+                // The task returns to user mode, handles its signals and tries again. A
+                // fault from kernel mode has no such return, so it must see the error.
+                if droppable && flags & FAULT_FLAG_USER != 0 {
                     ret &= !VM_FAULT_OOM;
                 }
                 if flags & FAULT_FLAG_USER != 0 {
@@ -2827,11 +2861,20 @@ mod memory_faults {
         write: c_int,
     ) -> c_int {
         let offset = (addr & (PAGE_SIZE - 1)) as c_int;
+        // Limit access to one page at a time, as that's what follow_pfnmap_start()
+        // guarantees; expect the caller to retry to read larger ranges.
+        let len = core::cmp::min(len, PAGE_SIZE as c_int - offset);
         let mut args: follow_pfnmap_args = zeroed();
         args.vma = vma;
         args.address = addr;
         loop {
             if follow_pfnmap_start(addr_of_mut!(args)) != 0 {
+                return -EINVAL;
+            }
+            // Reject anything that looks like ordinary RAM, including anonymous folios
+            // in CoW mappings or allocated kernel memory.
+            if rust_memory_pfn_is_ram(args.pfn) {
+                follow_pfnmap_end(addr_of_mut!(args));
                 return -EINVAL;
             }
             let prot = args.pgprot;
@@ -2841,10 +2884,7 @@ mod memory_faults {
             if write & FOLL_WRITE as c_int != 0 && !writable {
                 return -EINVAL;
             }
-            let int_mask = (PAGE_SIZE as c_int).wrapping_sub(1);
-            let aligned = len.wrapping_add(offset).wrapping_add(int_mask) & !int_mask;
-            let length = aligned as c_ulong;
-            let maddr = rust_memory_ioremap_prot(phys_addr, length, prot);
+            let maddr = rust_memory_ioremap_prot(phys_addr, PAGE_SIZE, prot);
             if maddr.is_null() {
                 return -ENOMEM;
             }
@@ -2853,7 +2893,7 @@ mod memory_faults {
                 return -EINVAL;
             }
             if rust_memory_pgprot_val(prot) != rust_memory_pgprot_val(args.pgprot)
-                || phys_addr != args.pfn.wrapping_shl(PAGE_SHIFT) as resource_size_t
+                || phys_addr != (args.pfn as resource_size_t).wrapping_shl(PAGE_SHIFT)
                 || writable != args.writable
             {
                 follow_pfnmap_end(addr_of_mut!(args));

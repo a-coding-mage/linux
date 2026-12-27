@@ -165,7 +165,12 @@ pub unsafe extern "C" fn pageblock_unisolate_and_move_free_pages(
     __move_freepages_block_isolate(z, p, false)
 }
 unsafe fn boost_watermark(z: *mut zone) -> bool {
-    if watermark_boost_factor == 0 || pb_pages() * 4 > rust_pa_zone_managed_pages(z) {
+    // A kdump capture kernel exits before a boost can pay off, while the raised watermark
+    // can exceed the memory left for the dump.
+    if watermark_boost_factor == 0
+        || rust_pa_is_kdump_kernel()
+        || pb_pages() * 4 > rust_pa_zone_managed_pages(z)
+    {
         return false;
     }
     let high = (*z)._watermark[WMARK_HIGH as usize];
@@ -608,7 +613,7 @@ unsafe fn free_frozen_page_commit(
         let pgdat = (*z).zone_pgdat;
         rust_pa_clear_bit(ZONE_BELOW_HIGH as ULong, addr_of_mut!((*z).flags));
         if rust_pa_kswapd_test_hopeless(pgdat)
-            && rust_pa_next_memory_node((*pgdat).node_id) < RUST_PA_MAX_NUMNODES as i32
+            && rust_pa_many_memory_nodes()
         {
             rust_pa_kswapd_clear_hopeless(pgdat);
         }
@@ -811,7 +816,10 @@ unsafe fn rmqueue_buddy(
         if p.is_null() {
             let mut mode = RmqueueMode::Normal;
             p = __rmqueue(z, order, mt, flags, &mut mode);
-            if p.is_null() && flags & (RUST_PA_ALLOC_OOM | RUST_PA_ALLOC_NON_BLOCK) as u32 != 0 {
+            let atomic = (RUST_PA_ALLOC_NON_BLOCK | RUST_PA_ALLOC_MIN_RESERVE) as u32;
+            if p.is_null()
+                && (flags & RUST_PA_ALLOC_OOM as u32 != 0 || flags & atomic == atomic)
+            {
                 p = __rmqueue_smallest(z, order, MIGRATE_HIGHATOMIC as i32);
             }
         }
@@ -1204,9 +1212,14 @@ unsafe fn get_page_from_freelist(
     let mut last_dirty_ok = false;
     let mut skip_kswapd = rust_pa_online_nodes() > 1;
     let mut skipped = false;
+    // A concurrent zonelist rebuild can NULL or replace this slot. Zones are never freed,
+    // so reading it once keeps a usable zone.
+    let preferred = core::ptr::read_volatile(addr_of!((*(*ac).preferred_zoneref).zone));
+    if preferred.is_null() {
+        return null_mut();
+    }
     'retry: loop {
         let no_fallback = flags & RUST_PA_ALLOC_NOFRAGMENT as i32 != 0;
-        let preferred = (*(*ac).preferred_zoneref).zone;
         let mut zr = (*ac).preferred_zoneref;
         let mut advance = false;
         loop {

@@ -863,11 +863,29 @@ unsafe extern "C" fn rust_vmalloc_purge_vmap_node(work: *mut work_struct) {
     rust_vmalloc_lazy_sub(nr_purged_pages as _);
     reclaim_list_global(&mut local_list);
 }
-static mut purge_nodes: cpumask_t = unsafe { zeroed() };
+/// Workqueue for draining lazily freed areas. NULL until `rust_vmalloc_init_workqueue()`.
+static mut drain_vmap_wq: *mut workqueue_struct = null_mut();
+/// Workqueue for the helpers of a drain. NULL until `rust_vmalloc_init_workqueue()`.
+static mut drain_vmap_helpers_wq: *mut workqueue_struct = null_mut();
+
+unsafe fn schedule_drain_vmap_work(wq: *mut workqueue_struct, work: *mut work_struct) -> bool {
+    !wq.is_null() && queue_work(wq, work)
+}
+#[no_mangle]
+#[link_section = ".init.text"]
+unsafe extern "C" fn rust_vmalloc_init_workqueue() -> i32 {
+    let drain_wq = rust_vmalloc_alloc_drain_wq();
+    rust_vmalloc_warn_drain_wq(drain_wq.is_null());
+    (&raw mut drain_vmap_wq).write_volatile(drain_wq);
+    let helpers_wq = rust_vmalloc_alloc_drain_helpers_wq();
+    rust_vmalloc_warn_drain_helpers_wq(helpers_wq.is_null());
+    (&raw mut drain_vmap_helpers_wq).write_volatile(helpers_wq);
+    0
+}
 unsafe fn __purge_vmap_area_lazy(mut start: ULong, mut end: ULong, full_pool_decay: bool) -> bool {
     let mut nr_purged_areas: ULong = 0;
+    let mut nr_purge_nodes: u32 = 0;
     rust_vmalloc_purge_assert_held();
-    cpumask_clear(&raw mut purge_nodes);
     for i in 0..nr_vmap_nodes {
         let vn = vmap_nodes.add(i as usize);
         init_list_head(&raw mut (*vn).purge_list);
@@ -882,39 +900,40 @@ unsafe fn __purge_vmap_area_lazy(mut start: ULong, mut end: ULong, full_pool_dec
         spin_unlock(&raw mut (*vn).lazy.lock);
         start = min(start, (*va_from_list((*vn).purge_list.next)).va_start);
         end = max(end, (*va_from_list((*vn).purge_list.prev)).va_end);
-        cpumask_set_cpu(node_to_id(vn), &raw mut purge_nodes);
+        nr_purge_nodes += 1;
     }
-    let nr_purge_nodes = cpumask_weight(&raw const purge_nodes);
     if nr_purge_nodes > 0 {
         flush_tlb_kernel_range(start, end);
         let mut helpers = (rust_vmalloc_lazy_read() as ULong / lazy_max_pages()) as u32;
         helpers = helpers.clamp(1, nr_purge_nodes) - 1;
-        let mut i = cpumask_next(-1, &raw const purge_nodes);
-        while (i as u32) < nr_cpu_ids {
+        for i in 0..nr_vmap_nodes {
             let vn = vmap_nodes.add(i as usize);
+            (*vn).work_queued = false;
+            if list_empty(&raw const (*vn).purge_list) {
+                continue;
+            }
             if helpers > 0 {
                 rust_vmalloc_init_purge_work(&raw mut (*vn).purge_work);
-                if cpu_online(i as u32) {
-                    schedule_work_on(i, &raw mut (*vn).purge_work);
-                } else {
-                    schedule_work(&raw mut (*vn).purge_work);
+                (*vn).work_queued = schedule_drain_vmap_work(
+                    (&raw const drain_vmap_helpers_wq).read_volatile(),
+                    &raw mut (*vn).purge_work,
+                );
+                if (*vn).work_queued {
+                    helpers -= 1;
+                    continue;
                 }
-                helpers -= 1;
-            } else {
-                (*vn).purge_work.func = None;
-                rust_vmalloc_purge_vmap_node(&raw mut (*vn).purge_work);
-                nr_purged_areas = nr_purged_areas.wrapping_add((*vn).nr_purged);
             }
-            i = cpumask_next(i, &raw const purge_nodes);
+            // Sync path. Process locally.
+            rust_vmalloc_purge_vmap_node(&raw mut (*vn).purge_work);
+            nr_purged_areas = nr_purged_areas.wrapping_add((*vn).nr_purged);
         }
-        i = cpumask_next(-1, &raw const purge_nodes);
-        while (i as u32) < nr_cpu_ids {
+        // Wait for completion if queued any.
+        for i in 0..nr_vmap_nodes {
             let vn = vmap_nodes.add(i as usize);
-            if (*vn).purge_work.func.is_some() {
+            if (*vn).work_queued {
                 flush_work(&raw mut (*vn).purge_work);
                 nr_purged_areas = nr_purged_areas.wrapping_add((*vn).nr_purged);
             }
-            i = cpumask_next(i, &raw const purge_nodes);
         }
     }
     trace_purge_vmap_area_lazy(start, end, nr_purged_areas);
@@ -950,7 +969,10 @@ unsafe fn free_vmap_area_noflush(va: *mut vmap_area) {
     spin_unlock(&raw mut (*vn).lazy.lock);
     trace_free_vmap_area_noflush(start, nr_lazy, nr_lazy_max);
     if nr_lazy > nr_lazy_max {
-        schedule_work(rust_vmalloc_drain_work());
+        schedule_drain_vmap_work(
+            (&raw const drain_vmap_wq).read_volatile(),
+            rust_vmalloc_drain_work(),
+        );
     }
 }
 unsafe fn free_unmap_vmap_area(va: *mut vmap_area) {

@@ -29,14 +29,6 @@ use core::ptr::{addr_of, addr_of_mut, null_mut};
 use kernel::ffi::{c_int, c_long, c_uint, c_ulong, c_void};
 type Pgoff = rust_rmap_pgoff_t;
 
-// These are source-local arithmetic constants, not replicas of native ABI.
-#[cfg(CONFIG_ARCH_WANT_BATCHED_UNMAP_TLB_FLUSH)]
-const TLB_FLUSH_BATCH_FLUSHED_SHIFT: c_int = 16;
-#[cfg(CONFIG_ARCH_WANT_BATCHED_UNMAP_TLB_FLUSH)]
-const TLB_FLUSH_BATCH_PENDING_MASK: c_int = (1 << (TLB_FLUSH_BATCH_FLUSHED_SHIFT - 1)) - 1;
-#[cfg(CONFIG_ARCH_WANT_BATCHED_UNMAP_TLB_FLUSH)]
-const TLB_FLUSH_BATCH_PENDING_LARGE: c_int = TLB_FLUSH_BATCH_PENDING_MASK / 2;
-
 static mut ANON_VMA_CACHEP: *mut kmem_cache = null_mut();
 static mut ANON_VMA_CHAIN_CACHEP: *mut kmem_cache = null_mut();
 

@@ -10,7 +10,6 @@ use core::ffi::{c_int, c_uint, c_ulong};
 use crate::layout::{mm_struct, pid_namespace, task_struct, taskstats, user_namespace, PAGE_SIZE};
 
 const NSEC_PER_USEC: u64 = 1000;
-const USEC_PER_SEC: u64 = 1_000_000;
 
 const PF_EXITING: c_uint = 0x0000_0004;
 const PF_FORKNOEXEC: c_uint = 0x0000_0040;
@@ -46,7 +45,6 @@ extern "C" {
     static lupos_tsacct_tick_nsec: u64;
 
     fn ktime_get() -> i64;
-    fn ktime_get_real_seconds() -> i64;
     fn mmput(mm: *mut mm_struct);
     fn get_task_mm(task: *mut task_struct) -> *mut mm_struct;
 
@@ -56,6 +54,8 @@ extern "C" {
         tsk: *mut task_struct,
         ids: *mut Ids,
     );
+    fn lupos_tsacct_group_start_time(tsk: *mut task_struct) -> u64;
+    fn lupos_tsacct_start_seconds(tsk: *mut task_struct) -> i64;
     fn lupos_tsacct_cputime(tsk: *mut task_struct, utime: *mut u64, stime: *mut u64);
     fn lupos_tsacct_cputime_scaled(tsk: *mut task_struct, utime: *mut u64, stime: *mut u64);
     fn lupos_tsacct_rss(mm: *mut mm_struct) -> c_ulong;
@@ -80,16 +80,17 @@ pub unsafe extern "C" fn bacct_add_tsk(
     unsafe {
         // calculate task elapsed time in nsec
         let now_ns = ktime_get() as u64;
-        // store whole group time first
+        // store whole group time first, or tsk's own if it's been released
         // Convert to micro seconds
-        let start = (*(*tsk).group_leader).start_time;
+        let start = lupos_tsacct_group_start_time(tsk);
         (*stats).ac_tgetime = now_ns.wrapping_sub(start) / NSEC_PER_USEC;
         let delta = now_ns.wrapping_sub((*tsk).start_time) / NSEC_PER_USEC;
         (*stats).ac_etime = delta;
         // Convert to seconds for btime (note y2106 limit)
-        let btime = ktime_get_real_seconds() - (delta / USEC_PER_SEC) as i64;
+        let btime = lupos_tsacct_start_seconds(tsk);
         (*stats).ac_btime = btime.clamp(0, i64::from(u32::MAX)) as u32;
-        (*stats).ac_btime64 = btime as u64;
+        // Setting the clock back after suspend can make btime negative.
+        (*stats).ac_btime64 = btime.max(0) as u64;
 
         let flags = (*tsk).flags;
         if flags & PF_EXITING != 0 {

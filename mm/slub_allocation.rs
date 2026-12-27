@@ -83,11 +83,71 @@ unsafe extern "C" fn kmem_cache_charge(objp: *mut Void, flags: gfp_t) -> bool {
     !rust_slub_memcg_kmem_online() || memcg_slab_post_charge(objp, flags)
 }
 
+/// Refill `sheaf` from the barn: from its partial sheaf first, then from its full
+/// sheaves. A sheaf that objects were copied from stays in the barn as the partial
+/// sheaf if it still holds objects, or goes on the empty list.
+///
+/// Returns whether the sheaf is now full, at `s->sheaf_capacity`.
+unsafe fn refill_sheaf_from_barn(s: *mut kmem_cache, sheaf: *mut slab_sheaf) -> bool {
+    let barn = get_barn(s);
+    if barn.is_null() {
+        return false;
+    }
+    if rust_slub_barn_nr_full_racy(barn) == 0 && !rust_slub_barn_has_partial_racy(barn) {
+        return false;
+    }
+    let capacity = (*s).sheaf_capacity;
+    let flags = rust_slub_spin_lock_irqsave(addr_of_mut!((*barn).lock));
+    // The partial sheaf can hold fewer objects than needed, and a sheaf on the full
+    // list is not necessarily full (see rcu_free_sheaf()), so keep taking from the
+    // barn until the sheaf is full or nothing is left.
+    while (*sheaf).size < capacity {
+        let mut src = (*barn).sheaf_partial;
+        (*barn).sheaf_partial = null_mut();
+        if src.is_null() {
+            if (*barn).nr_full == 0 {
+                break;
+            }
+            src = rust_slub_sheaf_from_list((*barn).sheaves_full.next);
+            rust_slub_list_del(rust_slub_sheaf_list(src));
+            (*barn).nr_full -= 1;
+        }
+        let to_move = min(capacity - (*sheaf).size, (*src).size);
+        (*src).size -= to_move;
+        core::ptr::copy_nonoverlapping(
+            (*src).objects.as_ptr().add((*src).size as usize),
+            (*sheaf).objects.as_mut_ptr().add((*sheaf).size as usize),
+            to_move as usize,
+        );
+        (*sheaf).size += to_move;
+        if (*src).size != 0 {
+            (*barn).sheaf_partial = src;
+        } else {
+            // No empty-limit check: this sheaf was already in the barn, so the barn
+            // holds no more sheaves than before.
+            rust_slub_list_add(
+                rust_slub_sheaf_list(src),
+                addr_of_mut!((*barn).sheaves_empty),
+            );
+            (*barn).nr_empty += 1;
+        }
+    }
+    rust_slub_spin_unlock_irqrestore(addr_of_mut!((*barn).lock), flags);
+    if (*sheaf).size < capacity {
+        return false;
+    }
+    stat(s, BARN_GET);
+    true
+}
+
 unsafe fn __prefill_sheaf_pfmemalloc(
     s: *mut kmem_cache,
     sheaf: *mut slab_sheaf,
     gfp: gfp_t,
 ) -> i32 {
+    if refill_sheaf_from_barn(s, sheaf) {
+        return 0;
+    }
     let mut restricted = gfp | RSL___GFP_NOMEMALLOC;
     if rust_slub_gfp_pfmemalloc_allowed(gfp) {
         restricted |= RSL___GFP_NOWARN;
@@ -842,6 +902,15 @@ unsafe extern "C" fn __kfree_rcu_sheaf(
                 }
             }
         }
+        if rust_slub_kasan_slab_pre_free(s, obj, false) {
+            rust_slub_pcs_unlock(s);
+            // KASAN reported the free: consume it, without counting it.
+            if !cfg!(CONFIG_PREEMPT_RT) {
+                rust_slub_rcu_sheaf_map_release();
+            }
+            return true;
+        }
+        rust_slub_kasan_mark_rcu_free_pending(obj);
         let rcu_sheaf = (*pcs).rcu_free;
         *(*rcu_sheaf)
             .objects
@@ -1246,7 +1315,7 @@ unsafe extern "C" fn kfree_nolock(object: *const Void) {
     memcg_slab_free_hook(s, slab, &mut x, 1);
     alloc_tagging_slab_free_hook(s, slab, &mut x, 1);
     rust_slub_kmsan_slab_free(s, x);
-    if rust_slub_kasan_slab_pre_free(s, x) {
+    if rust_slub_kasan_slab_pre_free(s, x, false) {
         return;
     }
     rust_slub_kasan_slab_free(s, x, false, false, true);
@@ -1389,6 +1458,11 @@ unsafe extern "C" fn rust_slub_kvmalloc_node_noprof_body(
     let ret = __do_kmalloc_node(b, kmalloc_gfp_adjust(flags, size), node, token, &ac);
     if !ret.is_null() || size <= RSL_PAGE_SIZE as usize {
         return ret;
+    }
+    // vmalloc uses naked spin locks, so it must not be used if the caller already
+    // holds a spin lock that can be used in a soft or hard IRQ.
+    if rust_slub_irqs_disabled() || rust_slub_in_interrupt() {
+        return null_mut();
     }
     if size > RSL_INT_MAX as usize {
         rust_slub_warn_large_size(flags & RSL___GFP_NOWARN == 0);
@@ -1895,6 +1969,7 @@ unsafe fn early_kmem_cache_node_alloc(node: i32) {
     init_slab_obj_iter(kmem_cache_node, slab, &mut iter, true);
     let mut n = next_slab_obj(kmem_cache_node, &mut iter).cast::<kmem_cache_node>();
     rust_slub_bug_on(n.is_null());
+    set_freepointer(kmem_cache_node, n.cast(), null_mut());
     rust_slub_slab_set_inuse(slab, 1);
     build_slab_freelist(kmem_cache_node, slab, &mut iter);
     #[cfg(CONFIG_SLUB_DEBUG)]

@@ -92,6 +92,8 @@ unsafe fn expunge_all(q: *mut msg_queue, result: c_int, wake: *mut wake_q_head) 
         let next = (*node).next;
         let recv = node.cast::<msg_receiver>();
         let task = rust_msg_get_task((*recv).r_tsk);
+        // IPC_RMID must still find this waiter and set -EIDRM.
+        (*recv).r_expunge = true;
         rust_msg_store_release(addr_of_mut!((*recv).r_msg), err_ptr(result));
         wake_q_add_safe(wake, task);
         node = next;
@@ -144,7 +146,8 @@ unsafe fn pipelined_send(q: *mut msg_queue, msg: *mut msg_msg, wake: *mut wake_q
     while node != head {
         let next = (*node).next;
         let recv = node.cast::<msg_receiver>();
-        if testmsg(msg, (*recv).r_msgtype, (*recv).r_mode) &&
+        // IPC_SET needs the receiver to recheck its access.
+        if !(*recv).r_expunge && testmsg(msg, (*recv).r_msgtype, (*recv).r_mode) &&
             rust_msg_security_recv(perm(q), msg, (*recv).r_tsk, (*recv).r_msgtype, (*recv).r_mode) == 0 {
             rust_msg_list_del(node);
             if ((*recv).r_maxsize as usize) < (*msg).m_ts {
@@ -309,11 +312,10 @@ unsafe fn do_msgrcv(id: c_int, buf: *mut c_void, size: usize, mut typ: c_long, f
         free_copy(copy);
         return ptr_err(q) as c_long;
     }
-    let mut locked = false;
+    rust_msg_lock(perm(q));
+    let mut locked = true;
     let msg = loop {
         if ipcperms(ns, perm(q), S_IRUGO as _) != 0 { break err_ptr(-(EACCES as c_int)); }
-        rust_msg_lock(perm(q));
-        locked = true;
         if !rust_msg_valid(perm(q)) { break err_ptr(-(EIDRM as c_int)); }
         let found = find_msg(q, &mut typ, mode);
         if !is_err(found) {
@@ -330,6 +332,7 @@ unsafe fn do_msgrcv(id: c_int, buf: *mut c_void, size: usize, mut typ: c_long, f
             break found;
         }
         if flags & IPC_NOWAIT as c_int != 0 { break err_ptr(-(ENOMSG as c_int)); }
+        // r_expunge is false.
         let mut recv: msg_receiver = zeroed();
         rust_msg_list_add_tail(&raw mut recv.r_list, addr_of_mut!((*q).q_receivers));
         recv.r_tsk = rust_msg_current();
@@ -355,8 +358,6 @@ unsafe fn do_msgrcv(id: c_int, buf: *mut c_void, size: usize, mut typ: c_long, f
         if got != err_ptr(-(EAGAIN as c_int)) { break got; }
         rust_msg_list_del(&raw mut recv.r_list);
         if rust_msg_signal_pending() { break err_ptr(-(ERESTARTNOHAND as c_int)); }
-        rust_msg_unlock(perm(q));
-        locked = false;
     };
     if locked {
         rust_msg_unlock(perm(q));

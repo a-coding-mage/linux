@@ -129,6 +129,8 @@ void lupos_scx_core_deferred_event_idle_denied(struct scx_sched_pcpu *pcpu);
  * where native primitives need them, with no native-to-Rust hint trampoline. */
 bool lupos_scx_core_deferred_unlikely_bypass(struct scx_sched *sch);
 bool lupos_scx_core_deferred_likely_not_bypass(struct scx_sched *sch);
+bool lupos_scx_core_deferred_proxy_exec(void);
+bool lupos_scx_core_deferred_unlikely_inactive(struct rq *rq);
 bool lupos_scx_core_deferred_unlikely_base_missing(struct scx_sched *sch, struct rq *rq);
 bool lupos_scx_core_deferred_unlikely_protected(struct rq *rq, struct task_struct *p);
 bool lupos_scx_core_deferred_unlikely_trylock_failed(struct rq *task_rq);

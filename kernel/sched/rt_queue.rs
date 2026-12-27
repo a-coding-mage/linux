@@ -884,16 +884,17 @@ pub unsafe extern "C" fn wakeup_preempt_rt(rq: *mut b::rq, p: *mut b::task_struc
 /// initialized and live; membership and priority indexes must satisfy the native
 /// operation's enqueue, dequeue or accounting preconditions. Task lifetime protection
 /// must survive any native callback invoked here.
-pub unsafe extern "C" fn set_next_task_rt(rq: *mut b::rq, p: *mut b::task_struct, first: bool) {
+pub unsafe extern "C" fn set_next_task_rt(rq: *mut b::rq, p: *mut b::task_struct, kind: b::snt_e) {
     // SAFETY: The caller must supply the native object lifetimes and
     // synchronization described in this function's safety contract.
     unsafe {
+        if kind == b::SNT_REPICK { return; }
         let rt_se = addr_of_mut!((*p).rt);
         let rr = addr_of_mut!((*rq).rt);
         (*p).se.exec_start = b::rust_rt_rq_clock_task(rq);
         if on_rt_rq(addr_of_mut!((*p).rt)) { update_stats_wait_end_rt(rr, rt_se); }
         dequeue_pushable_task(rq, p);
-        if !first { return; }
+        if kind != b::SNT_PICK { return; }
         if (*b::rust_rt_rq_donor(rq)).sched_class != addr_of!(b::rt_sched_class) { b::rust_rt_update_rt_rq_load_avg(b::rust_rt_rq_clock_pelt(rq), rq, 0); }
         rt_queue_push_tasks(rq);
     }

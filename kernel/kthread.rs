@@ -224,7 +224,7 @@ unsafe fn kthread_fetch_affinity(k: *mut kthread, mask: *mut cpumask) {
         lupos_kthread_node_mask((*k).node as c_int)
     };
     lupos_kthread_cpumask_and(mask, pref, lupos_kthread_housekeeping_mask());
-    if lupos_kthread_cpumask_empty(mask) {
+    if !lupos_kthread_cpumask_any_online(mask) {
         lupos_kthread_cpumask_copy(mask, lupos_kthread_housekeeping_mask());
     }
     lupos_kthread_rcu_unlock();

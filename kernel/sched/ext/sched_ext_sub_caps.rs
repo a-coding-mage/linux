@@ -197,6 +197,7 @@ pub unsafe extern "C" fn scx_sub_grant_locked(cgroup_id: u64, caps: u64,
         let delta = (*scratch).delta;
         let to_deliver = (*scratch).to_deliver;
         let mut any_denied = false;
+        let mut child_gone = false;
         for si in (*reference).shard_first..(*reference).shard_end {
             let pps = *(*parent).pshard.add(si as usize);
             let cps = *(*child).pshard.add(si as usize);
@@ -210,6 +211,13 @@ pub unsafe extern "C" fn scx_sub_grant_locked(cgroup_id: u64, caps: u64,
             scx_cmask_copy(granted, slice);
             lupos_scx_sub_ps_lock(pps);
             lupos_scx_sub_ps_lock_nested(cps);
+            // The child is being disabled, see clear_all_caps().
+            if lupos_scx_sub_unlikely_grant_aborting(lupos_scx_sub_aborting(child)) {
+                lupos_scx_sub_ps_unlock(cps);
+                lupos_scx_sub_ps_unlock(pps);
+                child_gone = true;
+                break;
+            }
             let mut bits = caps;
             while bits != 0 {
                 let bit = bits.trailing_zeros();
@@ -248,7 +256,13 @@ pub unsafe extern "C" fn scx_sub_grant_locked(cgroup_id: u64, caps: u64,
             }
         }
         caps_updated_deliver(to_deliver);
-        if any_denied { -(LUPOS_SCX_SUB_EPERM as c_int) } else { 0 }
+        if child_gone {
+            -(LUPOS_SCX_SUB_ENODEV as c_int)
+        } else if any_denied {
+            -(LUPOS_SCX_SUB_EPERM as c_int)
+        } else {
+            0
+        }
     }
 }
 

@@ -620,7 +620,7 @@ pub unsafe extern "C" fn __vmalloc_node_range_noprof(
     end: ULong,
     mut gfp_mask: gfp_t,
     mut prot: pgprot_t,
-    vm_flags: ULong,
+    mut vm_flags: ULong,
     node: i32,
     caller: *const Void,
 ) -> *mut Void {
@@ -635,6 +635,11 @@ pub unsafe extern "C" fn __vmalloc_node_range_noprof(
         rust_vmalloc_warn_total(gfp_mask, size);
         return null_mut();
     }
+    // VM_REQUIRE_HUGE_VMAP implies VM_ALLOW_HUGE_VMAP.
+    let require_huge = vm_flags & VM_REQUIRE_HUGE_VMAP as ULong != 0;
+    if require_huge {
+        vm_flags |= VM_ALLOW_HUGE_VMAP as ULong;
+    }
     if vmap_allow_huge && vm_flags & VM_ALLOW_HUGE_VMAP as ULong != 0 {
         shift = if arch_vmap_pmd_supported(prot) && size >= pmd_size() {
             pmd_shift() as u32
@@ -642,6 +647,9 @@ pub unsafe extern "C" fn __vmalloc_node_range_noprof(
             arch_vmap_pte_supported_shift(size)
         };
         align = max(original_align, 1 << shift);
+    }
+    if require_huge && shift == PAGE_SHIFT {
+        return null_mut();
     }
     loop {
         let area = __get_vm_area_node(
@@ -688,7 +696,7 @@ pub unsafe extern "C" fn __vmalloc_node_range_noprof(
                 return (*area).addr;
             }
         }
-        if shift > PAGE_SHIFT {
+        if shift > PAGE_SHIFT && !require_huge {
             shift = PAGE_SHIFT;
             align = original_align;
         } else {

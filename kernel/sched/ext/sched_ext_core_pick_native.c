@@ -224,10 +224,20 @@ bool lupos_scx_core_pick_unlikely_cpu_released(struct rq *rq)
 {
 	return unlikely(rq->scx.cpu_released);
 }
-bool lupos_scx_core_pick_unlikely_extra_immed(struct rq *rq)
+bool lupos_scx_core_pick_unlikely_extra_immed(struct rq *rq, enum scx_dsp_verdict verdict)
 {
-	return unlikely(rq->scx.local_dsq.nr > 1 && rq->scx.nr_immed);
+	return unlikely((rq->scx.local_dsq.nr > 1 || verdict == SCX_DSP_PREV) &&
+			rq->scx.nr_immed);
 }
+bool lupos_scx_core_pick_prev_stale(struct rq *rq, struct task_struct *prev)
+{
+	return scx_dsp_prev_stale(rq, prev);
+}
+void lupos_scx_core_pick_cid_sched_update(struct rq *rq, struct scx_sched *sch)
+{
+	scx_cid_sched_update(rq, sch);
+}
+void lupos_scx_core_pick_assert_proxy_rq(struct rq *rq) { lockdep_assert_rq_held(rq); }
 bool lupos_scx_core_pick_unlikely_rescue_no_slice(struct task_struct *p, struct rq *rq)
 {
 	return unlikely(p == scx_rescuee(rq));
@@ -253,11 +263,7 @@ bool lupos_scx_core_pick_unlikely_zero_slice(struct task_struct *p)
 	return unlikely(!p->scx.slice);
 }
 #ifdef CONFIG_SCHED_CORE
-bool lupos_scx_core_pick_unlikely_core_sync_pending(struct rq *rq)
-{
-	return unlikely(rq->scx.kick_sync_pending);
-}
-bool lupos_scx_core_pick_unlikely_foreign_balance(struct rq *rq)
+bool lupos_scx_core_pick_unlikely_core_balance(struct rq *rq)
 {
 	return unlikely(rq->scx.flags & SCX_RQ_BAL_CB_PENDING);
 }

@@ -11,6 +11,7 @@
 #include <linux/kref.h>
 #include <linux/list.h>
 #include <linux/sched.h>
+#include <linux/sched/task.h>
 #include <linux/spinlock.h>
 #include <linux/stddef.h>
 
@@ -21,6 +22,8 @@ static_assert(__alignof__(struct klist) >= 2);
 static DEFINE_SPINLOCK(klist_remove_lock);
 
 void lupos_klist_lock_init(struct klist *k);
+void lupos_klist_get_task(struct task_struct *p);
+void lupos_klist_put_task(struct task_struct *p);
 void lupos_klist_lock(struct klist *k);
 void lupos_klist_unlock(struct klist *k);
 unsigned long lupos_klist_lock_irqsave(struct klist *k);
@@ -129,6 +132,16 @@ void lupos_klist_set_current_uninterruptible(void)
 void lupos_klist_set_current_running(void)
 {
 	__set_current_state(TASK_RUNNING);
+}
+
+void lupos_klist_get_task(struct task_struct *p)
+{
+	get_task_struct(p);
+}
+
+void lupos_klist_put_task(struct task_struct *p)
+{
+	put_task_struct(p);
 }
 
 /* knode_set_klist(): no knode deserves to start its life dead. */

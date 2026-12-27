@@ -108,10 +108,7 @@ unsafe fn __alloc_pages_direct_compact(
     let mut cap: capture_control = zeroed();
     cap.migratetype = (*ac).migratetype;
     cap.order = order as i32;
-    let mut compact_order = order as i32;
-    if flags & RUST_PA_ALLOC_NOFRAGMENT != 0 && (*ac).migratetype != MIGRATE_MOVABLE as i32 {
-        compact_order = max(order, pb_order()) as i32;
-    }
+    let compact_order = (*ac).reclaim_compact_order as i32;
     if compact_order == 0 {
         return null_mut();
     }
@@ -164,6 +161,10 @@ unsafe fn __alloc_pages_direct_compact(
     *result = COMPACT_SKIPPED;
     null_mut()
 }
+/// Whether defrag_mode raised the order that reclaim and compaction work for.
+unsafe fn order_defrag_promoted(order: u32, ac: *const alloc_context) -> bool {
+    (*ac).reclaim_compact_order != order
+}
 #[cfg(CONFIG_COMPACTION)]
 unsafe fn should_compact_retry(
     gfp: gfp_t,
@@ -174,7 +175,8 @@ unsafe fn should_compact_retry(
     priority: *mut compact_priority,
     retries: *mut i32,
 ) -> bool {
-    if order == 0 || rust_pa_late_fatal_signal_pending(rust_pa_late_current()) {
+    if (*ac).reclaim_compact_order == 0
+        || rust_pa_late_fatal_signal_pending(rust_pa_late_current()) {
         return false;
     }
     let old_retries = *retries;
@@ -182,7 +184,9 @@ unsafe fn should_compact_retry(
     let mut max_retries = MAX_COMPACT_RETRIES;
     let ret;
     if result == COMPACT_SKIPPED {
-        ret = compaction_zonelist_suitable(ac, order, flags, gfp);
+        // Promoted requests fall back instead.
+        ret = !order_defrag_promoted(order as u32, ac)
+            && compaction_zonelist_suitable(ac, order, flags, gfp);
     } else {
         let mut success_retry = false;
         if result == COMPACT_SUCCESS {
@@ -282,24 +286,23 @@ pub unsafe extern "C" fn rust_pa_fs_reclaim_release(gfp: gfp_t, ip: ULong) {
 }
 // Native entry thunks capture _RET_IP_ before entering Rust, retaining caller identity.
 unsafe fn zonelist_iter_begin() -> u32 {
-    #[cfg(CONFIG_MEMORY_HOTREMOVE)]
-    {
+    if cfg!(CONFIG_MEMORY_HOTPLUG) {
         return rust_pa_late_read_zonelist_seq();
     }
-    #[cfg(not(CONFIG_MEMORY_HOTREMOVE))]
-    {
-        0
+    0
+}
+/// Never waits for the writer, which an ALLOC_NOLOCK caller in NMI may have interrupted.
+unsafe fn zonelist_iter_sample() -> u32 {
+    if cfg!(CONFIG_MEMORY_HOTPLUG) {
+        return rust_pa_late_sample_zonelist_seq();
     }
+    0
 }
 unsafe fn check_retry_zonelist(seq: u32) -> u32 {
-    #[cfg(CONFIG_MEMORY_HOTREMOVE)]
-    {
+    if cfg!(CONFIG_MEMORY_HOTPLUG) {
         return rust_pa_late_retry_zonelist_seq(seq) as u32;
     }
-    #[cfg(not(CONFIG_MEMORY_HOTREMOVE))]
-    {
-        seq
-    }
+    0
 }
 unsafe fn __perform_reclaim(gfp: gfp_t, order: u32, ac: *const alloc_context) -> ULong {
     rust_pa_late_cond_resched();
@@ -319,12 +322,7 @@ unsafe fn __alloc_pages_direct_reclaim(
     ac: *const alloc_context,
     progress: *mut ULong,
 ) -> *mut page {
-    let reclaim_order =
-        if flags & RUST_PA_ALLOC_NOFRAGMENT != 0 && (*ac).migratetype != MIGRATE_MOVABLE as i32 {
-            max(order, pb_order())
-        } else {
-            order
-        };
+    let reclaim_order = (*ac).reclaim_compact_order;
     let mut pflags: ULong = 0;
     rust_pa_late_psi_memstall_enter(&mut pflags);
     *progress = __perform_reclaim(gfp, reclaim_order, ac);
@@ -434,7 +432,9 @@ unsafe fn should_reclaim_retry(
     progress: bool,
     loops: *mut i32,
 ) -> bool {
-    if progress && order <= RUST_PA_PAGE_ALLOC_COSTLY_ORDER {
+    // Reclaim of a promoted request reports progress when it backs off for compaction
+    // without freeing anything, so don't count that.
+    if progress && order <= RUST_PA_PAGE_ALLOC_COSTLY_ORDER && !order_defrag_promoted(order, ac) {
         *loops = 0;
     } else {
         *loops += 1;
@@ -465,7 +465,7 @@ unsafe fn should_reclaim_retry(
                     available as Long,
                 );
                 rust_pa_late_trace_reclaim_retry_zone(
-                    z,
+                    zone,
                     order,
                     reclaimable,
                     available,
@@ -529,13 +529,21 @@ unsafe fn check_alloc_stall_warn(gfp: gfp_t, mask: *const nodemask_t, order: u32
     rust_pa_warn_alloc_finish(gfp, mask);
 }
 
-unsafe fn __alloc_pages_slowpath(gfp: gfp_t, order: u32, ac: *mut alloc_context) -> *mut page {
+unsafe fn __alloc_pages_slowpath(
+    mut gfp: gfp_t,
+    order: u32,
+    ac: *mut alloc_context,
+) -> *mut page {
+    let costly = order > RUST_PA_PAGE_ALLOC_COSTLY_ORDER;
+    // Costly __GFP_NORETRY callers have a cheap fallback, so don't stall them in reclaim or
+    // compaction. __GFP_THISNODE callers are exempt.
+    if costly && gfp & RUST_PA___GFP_NORETRY != 0 && gfp & RUST_PA___GFP_THISNODE == 0 {
+        gfp &= !RUST_PA___GFP_DIRECT_RECLAIM;
+    }
     let can_reclaim = gfp & RUST_PA___GFP_DIRECT_RECLAIM != 0;
     let can_compact = can_reclaim && rust_pa_late_gfp_compaction_allowed(gfp);
     let nofail = gfp & RUST_PA___GFP_NOFAIL != 0;
-    let costly = order > RUST_PA_PAGE_ALLOC_COSTLY_ORDER;
     let mut compact_first = false;
-    let mut retry_reserves = true;
     let start = rust_pa_late_jiffies();
     if nofail {
         rust_pa_late_warn_nofail_reclaim(!can_reclaim);
@@ -543,7 +551,18 @@ unsafe fn __alloc_pages_slowpath(gfp: gfp_t, order: u32, ac: *mut alloc_context)
             (*rust_pa_late_current()).flags & RUST_PA_PF_MEMALLOC != 0,
         );
     }
+    // A zonelist rebuild during the walk may have handed out an ineligible zone.
+    macro_rules! got_page {
+        ($p:expr, $cookie:expr, $restart:lifetime) => {{
+            if check_retry_zonelist($cookie) != 0 {
+                __free_frozen_pages($p, order, 0);
+                continue $restart;
+            }
+            return $p;
+        }};
+    }
     'restart: loop {
+        let mut retry_reserves = true;
         let mut compact_retries = 0;
         let mut no_progress_loops = 0;
         let mut compact_result = COMPACT_SKIPPED;
@@ -584,7 +603,7 @@ unsafe fn __alloc_pages_slowpath(gfp: gfp_t, order: u32, ac: *mut alloc_context)
                 }
                 let p = pa_late_freelist(gfp, order, flags, ac);
                 if !p.is_null() {
-                    return p;
+                    got_page!(p, zonelist_cookie, 'restart);
                 }
                 let reserves = __gfp_pfmemalloc_flags(gfp) as u32;
                 if reserves != 0 {
@@ -606,8 +625,11 @@ unsafe fn __alloc_pages_slowpath(gfp: gfp_t, order: u32, ac: *mut alloc_context)
                     }
                 }
                 if !can_reclaim {
+                    // Not for __GFP_NORETRY: those have a cheap lower order fallback, so
+                    // failing beats fragmenting.
                     if defrag_mode != 0
                         && flags & RUST_PA_ALLOC_NOFRAGMENT != 0
+                        && gfp & RUST_PA___GFP_NORETRY == 0
                         && gfp & RUST_PA___GFP_KSWAPD_RECLAIM != 0
                     {
                         flags &= !RUST_PA_ALLOC_NOFRAGMENT;
@@ -619,11 +641,23 @@ unsafe fn __alloc_pages_slowpath(gfp: gfp_t, order: u32, ac: *mut alloc_context)
                     break 'attempt;
                 }
                 check_alloc_stall_warn(gfp, (*ac).nodemask, order, start);
+                // If fallbacks are not permitted (defrag_mode), we either need to reclaim
+                // space in a block of matching type, or clear out an entire block to allow
+                // __rmqueue_claim() to convert. Reclaim by itself is primarily freeing space
+                // in movable blocks, so for other requests promote the order to help make
+                // blocks.
+                (*ac).reclaim_compact_order = if flags & RUST_PA_ALLOC_NOFRAGMENT != 0
+                    && (*ac).migratetype != MIGRATE_MOVABLE as i32
+                {
+                    max(order, pb_order())
+                } else {
+                    order
+                };
                 let mut progress: ULong = 0;
                 if !compact_first {
                     let p = __alloc_pages_direct_reclaim(gfp, order, flags, ac, &mut progress);
                     if !p.is_null() {
-                        return p;
+                        got_page!(p, zonelist_cookie, 'restart);
                     }
                 }
                 let p = __alloc_pages_direct_compact(
@@ -635,7 +669,7 @@ unsafe fn __alloc_pages_slowpath(gfp: gfp_t, order: u32, ac: *mut alloc_context)
                     &mut compact_result,
                 );
                 if !p.is_null() {
-                    return p;
+                    got_page!(p, zonelist_cookie, 'restart);
                 }
                 if compact_first {
                     if rust_pa_late_gfp_has_flags(
@@ -687,6 +721,11 @@ unsafe fn __alloc_pages_slowpath(gfp: gfp_t, order: u32, ac: *mut alloc_context)
                 }
                 if defrag_mode != 0 && flags & RUST_PA_ALLOC_NOFRAGMENT != 0 {
                     flags &= !RUST_PA_ALLOC_NOFRAGMENT;
+                    // Retries went into making blocks, start the fallback afresh.
+                    if order_defrag_promoted(order, ac) {
+                        no_progress_loops = 0;
+                        compact_retries = 0;
+                    }
                     continue 'retry;
                 }
                 if check_retry_cpuset(cpuset_cookie, ac)
@@ -696,7 +735,7 @@ unsafe fn __alloc_pages_slowpath(gfp: gfp_t, order: u32, ac: *mut alloc_context)
                 }
                 let p = __alloc_pages_may_oom(gfp, order, ac, &mut progress);
                 if !p.is_null() {
-                    return p;
+                    got_page!(p, zonelist_cookie, 'restart);
                 }
                 if rust_pa_late_tsk_is_oom_victim(rust_pa_late_current())
                     && (flags & RUST_PA_ALLOC_OOM != 0 || gfp & RUST_PA___GFP_NOMEMALLOC != 0)
@@ -720,7 +759,7 @@ unsafe fn __alloc_pages_slowpath(gfp: gfp_t, order: u32, ac: *mut alloc_context)
                     ac,
                 );
                 if !p.is_null() {
-                    return p;
+                    got_page!(p, zonelist_cookie, 'restart);
                 }
                 rust_pa_late_cond_resched();
                 continue 'retry;
@@ -798,12 +837,20 @@ pub unsafe extern "C" fn alloc_pages_bulk_noprof(
             break 'bulk;
         }
         gfp &= gfp_allowed_mask;
+        gfp = rust_pa_late_current_gfp_context(gfp);
+        let zonelist_cookie = zonelist_iter_sample();
         let mut ac: alloc_context = zeroed();
         // prepare_alloc_pages initializes every field used by this fast path;
         // alloc_flags is intentionally unused here, matching the native local.
         let mut flags = RUST_PA_ALLOC_WMARK_LOW;
         if !prepare_alloc_pages(gfp, 0, preferred, mask, &mut ac, &mut gfp, &mut flags) {
             return populated as ULong;
+        }
+        // Read once; see get_page_from_freelist().
+        let preferred_zone =
+            core::ptr::read_volatile(core::ptr::addr_of!((*ac.preferred_zoneref).zone));
+        if preferred_zone.is_null() {
+            break 'bulk;
         }
         let mut z = ac.preferred_zoneref;
         let mut selected = null_mut();
@@ -814,9 +861,8 @@ pub unsafe extern "C" fn alloc_pages_bulk_noprof(
                 && !rust_pa_late_cpuset_zone_allowed(zone, gfp))
             {
                 if rust_pa_late_nr_online_nodes() > 1
-                    && zone != (*ac.preferred_zoneref).zone
-                    && rust_pa_late_zone_to_nid(zone)
-                        != rust_pa_late_zonelist_node_idx(ac.preferred_zoneref)
+                    && zone != preferred_zone
+                    && rust_pa_late_zone_to_nid(zone) != rust_pa_late_zone_to_nid(preferred_zone)
                 {
                     break 'bulk;
                 }
@@ -828,7 +874,7 @@ pub unsafe extern "C" fn alloc_pages_bulk_noprof(
                         zone,
                         0,
                         mark,
-                        (*ac.preferred_zoneref).zone_idx as i32,
+                        rust_pa_late_zone_idx(preferred_zone) as i32,
                         flags,
                         gfp,
                     ) {
@@ -847,6 +893,10 @@ pub unsafe extern "C" fn alloc_pages_bulk_noprof(
             z = rust_pa_late_next_zones_zonelist(z.add(1), ac.highest_zoneidx, ac.nodemask);
         }
         if selected.is_null() {
+            break 'bulk;
+        }
+        // The zone was chosen from a zonelist that a rebuild may have changed.
+        if check_retry_zonelist(zonelist_cookie) != 0 {
             break 'bulk;
         }
         let pcp = pcp_spin_trylock((*selected).per_cpu_pageset);
@@ -876,7 +926,7 @@ pub unsafe extern "C" fn alloc_pages_bulk_noprof(
         }
         pcp_spin_unlock(pcp);
         rust_pa_late_count_pgalloc(rust_pa_late_zone_idx(selected), accounted as Long);
-        zone_statistics((*ac.preferred_zoneref).zone, selected, accounted as Long);
+        zone_statistics(preferred_zone, selected, accounted as Long);
         return populated as ULong;
     }
     let p = __alloc_pages_noprof(gfp, 0, preferred, mask, RUST_PA_ALLOC_DEFAULT);
@@ -940,6 +990,7 @@ pub unsafe extern "C" fn __alloc_frozen_pages_noprof(
     gfp &= gfp_allowed_mask;
     gfp = rust_pa_late_current_gfp_context(gfp);
     let mut alloc_gfp = gfp;
+    let zonelist_cookie = zonelist_iter_sample();
     if !prepare_alloc_pages(
         gfp,
         order,
@@ -956,6 +1007,18 @@ pub unsafe extern "C" fn __alloc_frozen_pages_noprof(
     }
     fast_flags |= alloc_flags_nonblocking(gfp, order) & RUST_PA_ALLOC_HIGHATOMIC;
     let mut p = pa_late_freelist(alloc_gfp, order, fast_flags, &ac);
+    if !p.is_null() && check_retry_zonelist(zonelist_cookie) != 0 {
+        __free_frozen_pages(
+            p,
+            order,
+            if flags & RUST_PA_ALLOC_NOLOCK != 0 {
+                FPI_NOLOCK
+            } else {
+                0
+            },
+        );
+        p = null_mut();
+    }
     if p.is_null() && flags & RUST_PA_ALLOC_NOLOCK == 0 {
         alloc_gfp = gfp;
         ac.spread_dirty_pages = false;

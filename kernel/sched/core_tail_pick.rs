@@ -166,9 +166,14 @@ unsafe fn pick_next_task(rq: *mut rq, rf: *mut rq_flags) -> *mut task_struct {
                     }
                 }
                 let mut max: *mut task_struct = null_mut();
+                let mut max_dl_server: *mut sched_dl_entity = null_mut();
                 let mut i = lupos_core_cpu_next_wrap(-1, smt_mask, cpu);
                 while i < lupos_core_nr_cpu_ids() as c_int {
                     let rq_i = lupos_core_cpu_rq(i);
+                    if !sched_core_sibling(rq, rq_i) {
+                        i = lupos_core_cpu_next_wrap(i, smt_mask, cpu);
+                        continue;
+                    }
                     if i != cpu && (rq_i != (*rq).core || !core_clock_updated) {
                         update_rq_clock(rq_i);
                     }
@@ -182,8 +187,13 @@ unsafe fn pick_next_task(rq: *mut rq, rf: *mut rq_flags) -> *mut task_struct {
                     }
                     (*rq_i).core_pick = p;
                     (*rq_i).core_dl_server = (*rq_i).dl_server;
-                    if max.is_null() || prio_less(max, p, fi_before) {
+                    // p->dl_server is only set once p runs; rank a pick that came through a
+                    // DL server by that server.
+                    if max.is_null()
+                        || __prio_less(max, max_dl_server, p, (*rq_i).dl_server, fi_before)
+                    {
                         max = p;
+                        max_dl_server = (*rq_i).dl_server;
                     }
                     i = lupos_core_cpu_next_wrap(i, smt_mask, cpu);
                 }
@@ -192,6 +202,10 @@ unsafe fn pick_next_task(rq: *mut rq, rf: *mut rq_flags) -> *mut task_struct {
                 i = lupos_core_cpu_next(-1, smt_mask);
                 while i < lupos_core_nr_cpu_ids() as c_int {
                     let rq_i = lupos_core_cpu_rq(i);
+                    if !sched_core_sibling(rq, rq_i) {
+                        i = lupos_core_cpu_next(i, smt_mask);
+                        continue;
+                    }
                     let mut p = (*rq_i).core_pick;
                     if !cookie_equals(p, cookie) {
                         p = if cookie != 0 {
@@ -202,9 +216,12 @@ unsafe fn pick_next_task(rq: *mut rq, rf: *mut rq_flags) -> *mut task_struct {
                         if p.is_null() {
                             p = idle_sched_class.pick_task.unwrap()(rq_i, rf);
                         }
+                        // Neither a core tree pick nor idle comes through a DL server; drop
+                        // the one the replaced pick left.
+                        (*rq_i).dl_server = null_mut();
+                        (*rq_i).core_dl_server = null_mut();
                     }
                     (*rq_i).core_pick = p;
-                    (*rq_i).core_dl_server = null_mut();
                     if p == (*rq_i).idle {
                         if (*rq_i).nr_running != 0 {
                             (*(*rq).core).core_forceidle_count =
@@ -231,6 +248,10 @@ unsafe fn pick_next_task(rq: *mut rq, rf: *mut rq_flags) -> *mut task_struct {
                 i = lupos_core_cpu_next(-1, smt_mask);
                 while i < lupos_core_nr_cpu_ids() as c_int {
                     let rq_i = lupos_core_cpu_rq(i);
+                    if !sched_core_sibling(rq, rq_i) {
+                        i = lupos_core_cpu_next(i, smt_mask);
+                        continue;
+                    }
                     let p = (*rq_i).core_pick;
                     if !p.is_null() {
                         if !(fi_before && (*(*rq).core).core_forceidle_count != 0) {
@@ -290,6 +311,7 @@ unsafe fn try_steal_cookie(this_cpu: c_int, that: c_int) -> bool {
             while !p.is_null() {
                 if p != (*src).core_pick
                     && p != lupos_core_rq_curr(src)
+                    && p != lupos_core_rq_donor(src)
                     && is_cpu_allowed(p, this_cpu)
                     && (*p).core_occupation <= (*(*dst).idle).core_occupation
                     && sched_task_is_throttled(p, this_cpu) == 0

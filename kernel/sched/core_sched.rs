@@ -354,6 +354,11 @@ pub unsafe extern "C" fn __sched_core_account_forceidle(rq: *mut rq) {
         // for_each_cpu compares its signed int cursor with an unsigned bound.
         while (i as c_uint) < lupos_core_cookie_cpu_limit() {
             let rq_i = lupos_core_cookie_cpu_rq(i);
+            // Skip a CPU coming online which isn't linked to this core yet.
+            if (*rq_i).core != (*rq).core {
+                i = lupos_core_cookie_cpu_next(i, smt_mask);
+                continue;
+            }
             let pick = (*rq_i).core_pick;
             let p = if !pick.is_null() {
                 pick

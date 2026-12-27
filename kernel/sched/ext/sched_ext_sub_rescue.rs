@@ -18,13 +18,8 @@ unsafe fn div_s64(dividend: i64, divisor: i32) -> i64 {
 }
 
 unsafe fn scx_rescue_slice_remaining(rq: *mut rq) -> i64 {
-    // SAFETY: Caller holds rq lock with a live admitted rescuee. Runtime counters
-    // use native u64 wrap semantics before interpreting the elapsed signed delta.
-    unsafe {
-        let served = (*(*rq).scx.rescue.curr).se.sum_exec_runtime
-            .wrapping_sub((*rq).scx.rescue.exec_snap) as i64;
-        (*rq).scx.rescue.slice.wrapping_sub(served).max(0)
-    }
+    // SAFETY: Caller holds rq lock with a live admitted rescuee.
+    unsafe { (*rq).scx.rescue.slice.wrapping_sub((*rq).scx.rescue.served).max(0) }
 }
 
 unsafe fn scx_rescue_decay_avg(pcpu: *mut scx_sched_pcpu) -> u64 {
@@ -53,6 +48,10 @@ pub unsafe extern "C" fn scx_rescue_charge(rq: *mut rq, delta_exec: i64) {
     // SAFETY: Rq protection pins its current task, scheduler and per-CPU state.
     unsafe {
         lupos_scx_sub_assert_rescue_charge_rq(rq);
+        // Count delta_exec as served before the clamp below, which bounds only
+        // the budget charge. The slice lost the same delta, so a slice set to
+        // the unserved remainder reaches zero when the remainder does.
+        (*rq).scx.rescue.served = (*rq).scx.rescue.served.wrapping_add(delta_exec);
         let delta = delta_exec.min(scx_rescue_quantum_ns.wrapping_add(LUPOS_SCX_SUB_TICK_NSEC as i64));
         (*rq).scx.rescue.budget = (*rq).scx.rescue.budget.wrapping_sub(delta);
         let sch = lupos_scx_sub_task_sched(lupos_scx_core_rq_curr(rq));
@@ -95,8 +94,8 @@ pub unsafe extern "C" fn scx_rescue_keep(rq: *mut rq, p: *mut task_struct) -> bo
         {
             return false;
         }
-        lupos_scx_sub_set_slice(p, remaining as u64);
-        true
+        // Never called on a protected rescuee, so the write can't be refused.
+        !lupos_scx_sub_warn_slice_refused(lupos_scx_sub_set_slice(p, remaining as u64))
     }
 }
 
@@ -157,7 +156,7 @@ unsafe fn scx_rescue_admit(rq: *mut rq, p: *mut task_struct, slice: i64) {
         lupos_scx_sub_warn_rescue_current(rq);
         (*rq).scx.rescue.curr = p;
         (*rq).scx.rescue.slice = slice;
-        (*rq).scx.rescue.exec_snap = (*p).se.sum_exec_runtime;
+        (*rq).scx.rescue.served = 0;
         lupos_scx_sub_set_slice(p, slice as u64);
         scx_rescue_timer_arm(rq);
     }
@@ -421,7 +420,9 @@ pub unsafe extern "C" fn scx_task_reenq_on_cap_revoke(rq: *mut rq, p: *mut task_
             return false;
         }
         let cpu = lupos_scx_sub_cpu(rq);
-        let missing = lupos_scx_sub_missing_caps(lupos_scx_sub_task_sched(p), cpu,
+        // Check caps against the sched running a bypassed task.
+        let missing = lupos_scx_sub_missing_caps(
+            lupos_scx_sub_exec_sched(lupos_scx_sub_task_sched(p), cpu), cpu,
             lupos_scx_sub_caps_for_task(p));
         if lupos_scx_sub_likely_reenq_caps(missing == 0) {
             return false;

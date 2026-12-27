@@ -323,6 +323,11 @@ bool lupos_scx_core_deferred_likely_not_bypass(struct scx_sched *sch)
 {
 	return likely(!READ_ONCE(sch->bypass_depth));
 }
+bool lupos_scx_core_deferred_proxy_exec(void) { return sched_proxy_exec(); }
+bool lupos_scx_core_deferred_unlikely_inactive(struct rq *rq)
+{
+	return unlikely(!cpu_active(cpu_of(rq)));
+}
 bool lupos_scx_core_deferred_unlikely_base_missing(struct scx_sched *sch, struct rq *rq)
 {
 	return unlikely(scx_missing_caps(sch, cpu_of(rq), SCX_CAP_BASE));

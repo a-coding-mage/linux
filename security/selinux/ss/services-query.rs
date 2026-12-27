@@ -104,6 +104,19 @@ pub unsafe extern "C" fn security_get_bool_value(index: u32) -> c_int {
     (**(*policydb).bool_val_to_struct.add(index as usize)).state
 }
 
+/// Look up the index of a boolean by name in a policy, committed or not.
+#[no_mangle]
+pub unsafe extern "C" fn security_get_bool_index(policy: *mut selinux_policy, name: *const c_char) -> c_int {
+    let booldatum = symtab_search(
+        addr_of!((*policy).policydb.symtab[SYM_BOOLS as usize]),
+        name,
+    ) as *mut cond_bool_datum;
+    if booldatum.is_null() {
+        return -(ENOENT as c_int);
+    }
+    (*booldatum).value.wrapping_sub(1) as c_int
+}
+
 unsafe fn security_preserve_bools(oldpolicy: *mut selinux_policy, newpolicy: *mut selinux_policy) -> c_int {
     let mut bvalues: *mut c_int = null_mut();
     let mut bnames: *mut *mut c_char = null_mut();

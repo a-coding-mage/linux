@@ -474,7 +474,7 @@ pub unsafe extern "C" fn splice_folio_into_pipe(
     folio: *mut folio,
     fpos: loff_t,
     mut size: usize,
-) -> usize {
+) -> isize {
     let mut spliced: usize = 0;
     let mut offset = offset_in_folio(folio, fpos);
     let mut page = folio_page(folio, (offset / PAGE_SIZE as usize) as c_ulong);
@@ -486,18 +486,24 @@ pub unsafe extern "C" fn splice_folio_into_pipe(
             (PAGE_SIZE as usize).wrapping_sub(offset),
             size.wrapping_sub(spliced),
         );
+        if !b::rust_filemap_folio_get_checked(folio) {
+            return if spliced != 0 {
+                spliced as isize
+            } else {
+                -(EFAULT as isize)
+            };
+        }
         *buf = zeroed();
         (*buf).ops = addr_of!(page_cache_pipe_buf_ops);
         (*buf).page = page;
         (*buf).offset = offset as c_uint;
         (*buf).len = part as c_uint;
-        folio_get(folio);
         rust_filemap_pipe_increment_head(pipe);
         page = page_nth(page, 1);
         spliced = spliced.wrapping_add(part);
         offset = 0;
     }
-    spliced
+    spliced as isize
 }
 #[no_mangle]
 pub unsafe extern "C" fn filemap_splice_read(
@@ -552,14 +558,16 @@ pub unsafe extern "C" fn filemap_splice_read(
             }
             let n = core::cmp::min(len as loff_t, isize.wrapping_sub(*ppos)) as usize;
             let n = splice_folio_into_pipe(pipe, folio, *ppos, n);
-            if n == 0 {
+            if n <= 0 {
+                error = n as c_int;
                 break 'out;
             }
+            let n = n as usize;
             len = len.wrapping_sub(n);
             total_spliced = total_spliced.wrapping_add(n);
             *ppos = (*ppos).wrapping_add(n as loff_t);
             (*file_ra(input)).prev_pos = *ppos;
-            if pipe_is_full(pipe) {
+            if pipe_is_full(pipe) || *ppos < b::rust_filemap_folio_next_pos(folio) {
                 break 'out;
             }
         }

@@ -148,7 +148,7 @@ unsafe fn get_cpu_itimer(tsk: *mut task_struct, clock: u32) -> itimerspec64 {
             thread_group_sample_cputime(tsk, samples.as_mut_ptr());
             let now = samples[clock as usize];
 
-            value = if value < now {
+            value = if value <= now {
                 // about to fire
                 lupos_itimer_tick_nsec
             } else {

@@ -637,7 +637,8 @@ unsafe fn snd_timer_start1(ti: *mut snd_timer_instance, start: bool, ticks: c_ul
     );
     result
 }
-unsafe fn snd_timer_start_slave(ti: *mut snd_timer_instance, start: bool) -> c_int {
+// Called with the timer's lock held when the slave is linked to a master.
+unsafe fn __snd_timer_start_slave(ti: *mut snd_timer_instance, start: bool) -> c_int {
     if (*ti).flags & SNDRV_TIMER_IFLG_DEAD != 0 {
         return err!(EINVAL);
     }
@@ -646,7 +647,6 @@ unsafe fn snd_timer_start_slave(ti: *mut snd_timer_instance, start: bool) -> c_i
     }
     (*ti).flags |= SNDRV_TIMER_IFLG_RUNNING;
     if !(*ti).master.is_null() && !(*ti).timer.is_null() {
-        let _s = SpinGuard::new(addr_of_mut!((*(*ti).timer).lock));
         list_add_tail(
             addr_of_mut!((*ti).active_list),
             addr_of_mut!((*(*ti).master).slave_active_head),
@@ -661,6 +661,17 @@ unsafe fn snd_timer_start_slave(ti: *mut snd_timer_instance, start: bool) -> c_i
         );
     }
     1
+}
+// The timer interrupt updates the flags of a linked slave under the timer's
+// lock, so they only change under that lock here too. The caller holds the
+// global timer lock, which keeps ti.timer stable.
+unsafe fn snd_timer_start_slave(ti: *mut snd_timer_instance, start: bool) -> c_int {
+    let t = (*ti).timer;
+    if t.is_null() {
+        return __snd_timer_start_slave(ti, start);
+    }
+    let _s = SpinGuard::new(addr_of_mut!((*t).lock));
+    __snd_timer_start_slave(ti, start)
 }
 unsafe fn snd_timer_stop1(ti: *mut snd_timer_instance, stop: bool) -> c_int {
     let t = (*ti).timer;
@@ -710,11 +721,11 @@ unsafe fn snd_timer_stop1(ti: *mut snd_timer_instance, stop: bool) -> c_int {
     );
     0
 }
-unsafe fn snd_timer_stop_slave(ti: *mut snd_timer_instance, stop: bool) -> c_int {
+// Called with the timer's lock held when the slave is linked to a master.
+unsafe fn __snd_timer_stop_slave(ti: *mut snd_timer_instance, stop: bool) -> c_int {
     let running = (*ti).flags & SNDRV_TIMER_IFLG_RUNNING != 0;
     (*ti).flags &= !SNDRV_TIMER_IFLG_RUNNING;
     if !(*ti).timer.is_null() {
-        let _s = SpinGuard::new(addr_of_mut!((*(*ti).timer).lock));
         list_del_init(addr_of_mut!((*ti).ack_list));
         list_del_init(addr_of_mut!((*ti).active_list));
         if running {
@@ -733,6 +744,15 @@ unsafe fn snd_timer_stop_slave(ti: *mut snd_timer_instance, stop: bool) -> c_int
     } else {
         err!(EBUSY)
     }
+}
+// See snd_timer_start_slave() for the locking.
+unsafe fn snd_timer_stop_slave(ti: *mut snd_timer_instance, stop: bool) -> c_int {
+    let t = (*ti).timer;
+    if t.is_null() {
+        return __snd_timer_stop_slave(ti, stop);
+    }
+    let _s = SpinGuard::new(addr_of_mut!((*t).lock));
+    __snd_timer_stop_slave(ti, stop)
 }
 #[no_mangle]
 pub unsafe extern "C" fn snd_timer_start(ti: *mut snd_timer_instance, ticks: c_uint) -> c_int {
@@ -2089,6 +2109,7 @@ static mut snd_utimer_fops: file_operations = file_operations {
     llseek: Some(noop_llseek),
     release: Some(snd_utimer_release),
     unlocked_ioctl: Some(snd_utimer_ioctl),
+    compat_ioctl: Some(snd_utimer_ioctl),
     ..unsafe { zeroed() }
 };
 // The virtual hardware's four callbacks deliberately do nothing in the original.
@@ -2496,6 +2517,10 @@ pub unsafe extern "C" fn rust_alsa_timer_init() -> c_int {
         return ret;
     }
     snd_timer_f_ops.owner = rust_timer_this_module();
+    #[cfg(CONFIG_SND_UTIMER)]
+    {
+        snd_utimer_fops.owner = rust_timer_this_module();
+    }
     ret = snd_register_device(
         SNDRV_DEVICE_TYPE_TIMER as _,
         null_mut(),

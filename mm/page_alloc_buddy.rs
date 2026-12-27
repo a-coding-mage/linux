@@ -224,6 +224,7 @@ unsafe fn __free_one_page(
         }
         if rust_pa_b_page_is_guard(buddy) {
             rust_pa_b_clear_guard(zone, buddy, order);
+            account_freepages(zone, 1 << order, migratetype);
         } else {
             __del_page_from_free_list(buddy, zone, order, buddy_mt);
         }
@@ -687,6 +688,8 @@ unsafe fn free_one_page(zone: *mut zone, page: *mut page, pfn: ULong, order: u32
             let next = (*node).next;
             let p = rust_pa_b_page_from_llist(node);
             let p_order = page_private(p) as u32;
+            // It may end up as a tail of the merged free page.
+            set_page_private(p, 0);
             split_large_buddy(zone, p, rust_pa_page_to_pfn(p), p_order as i32, fpi_flags);
             rust_pa_b_count_vm_events_local(PGFREE, (1 as ULong) << p_order);
             node = next;
@@ -726,6 +729,8 @@ pub unsafe extern "C" fn __free_pages_core(page: *mut page, order: u32, context:
         }
         rust_pa_b_managed_pages_add(rust_pa_page_zone(page), nr_pages as Long);
     }
+    // These pages were never allocated.
+    rust_pa_late_clear_page_tag_ref(page);
     if page_contains_unaccepted(page, order) {
         if order == RUST_PA_B_MAX_PAGE_ORDER && __free_unaccepted(page) {
             return;

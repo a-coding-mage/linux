@@ -32,17 +32,17 @@ unsafe fn set_tlb_ubc_flush_pending(
     rust_rmap_arch_tlbbatch_add_pending(addr_of_mut!((*ubc).arch), mm, start, end);
     (*ubc).flush_required = true;
     rust_rmap_barrier();
-    let counter = rust_rmap_mm_tlb_flush_batched(mm);
-    let mut batch = rust_rmap_atomic_read(counter);
-    loop {
-        if batch & TLB_FLUSH_BATCH_PENDING_MASK > TLB_FLUSH_BATCH_PENDING_LARGE {
-            if !rust_rmap_atomic_try_cmpxchg(counter, &mut batch, 1) {
-                continue;
-            }
-        } else {
-            rust_rmap_atomic_inc(counter);
-        }
-        break;
+    let pending_ptr = rust_rmap_mm_tlb_flush_batch_pending(mm);
+    let flushed_ptr = rust_rmap_mm_tlb_flush_batch_flushed(mm);
+    rust_rmap_atomic_inc(pending_ptr);
+
+    // If no flusher ran for a long time, "pending" could wrap around and
+    // catch up with "flushed". Move "flushed" forward to prevent that.
+    let pending = rust_rmap_atomic_read(pending_ptr) as c_uint;
+    let flushed = rust_rmap_atomic_read(flushed_ptr) as c_uint;
+    if pending.wrapping_sub(flushed) > c_int::MAX as c_uint {
+        // Pairs with the acquire in flush_tlb_batched_pending().
+        rust_rmap_atomic_set_release(flushed_ptr, pending.wrapping_sub(1) as c_int);
     }
     if writable {
         (*ubc).writable = true;
@@ -71,18 +71,18 @@ unsafe fn should_defer_flush(mm: *mut mm_struct, flags: ttu_flags) -> bool {
 #[cfg(CONFIG_ARCH_WANT_BATCHED_UNMAP_TLB_FLUSH)]
 #[no_mangle]
 pub unsafe extern "C" fn flush_tlb_batched_pending(mm: *mut mm_struct) {
-    let counter = rust_rmap_mm_tlb_flush_batched(mm);
-    let batch = rust_rmap_atomic_read(counter);
-    let pending = batch & TLB_FLUSH_BATCH_PENDING_MASK;
-    let flushed = batch >> TLB_FLUSH_BATCH_FLUSHED_SHIFT;
-    if pending != flushed {
-        rust_rmap_flush_tlb_mm(mm);
-        rust_rmap_atomic_cmpxchg(
-            counter,
-            batch,
-            pending | (pending << TLB_FLUSH_BATCH_FLUSHED_SHIFT),
-        );
+    let flushed_ptr = rust_rmap_mm_tlb_flush_batch_flushed(mm);
+    // Read flushed before pending. Pairs with the release in
+    // set_tlb_ubc_flush_pending(), which updates flushed without a flush.
+    let flushed = rust_rmap_atomic_read_acquire(flushed_ptr);
+    let pending = rust_rmap_atomic_read(rust_rmap_mm_tlb_flush_batch_pending(mm));
+    if pending == flushed {
+        return;
     }
+    rust_rmap_flush_tlb_mm(mm);
+    // Only set "flushed" equal to "pending" after flushing the TLB. Racing flushers
+    // that store an older value can only cause an extra flush.
+    rust_rmap_atomic_set(flushed_ptr, pending);
 }
 unsafe fn folio_unmap_pte_batch(
     folio: *mut folio,
@@ -95,7 +95,7 @@ unsafe fn folio_unmap_pte_batch(
     }
     let vma = (*pvmw).vma;
     let addr = (*pvmw).address;
-    let max_nr = (rust_rmap_pmd_addr_end(addr, rust_rmap_vma_end(vma)).wrapping_sub(addr)
+    let max_nr = (rust_rmap_pte_table_clamped_end(addr, rust_rmap_vma_end(vma)).wrapping_sub(addr)
         >> RUST_RMAP_PAGE_SHIFT) as c_uint;
     if rust_rmap_folio_test_anon(folio) && rust_rmap_folio_test_swapbacked(folio) {
         return 1;
@@ -299,13 +299,6 @@ unsafe extern "C" fn try_to_unmap_one(
             break;
         }
         if pvmw.pte.is_null() {
-            if rust_rmap_folio_test_lazyfree(folio) {
-                if !rust_rmap_unmap_huge_pmd_locked(vma, pvmw.address, pvmw.pmd, folio) {
-                    ret = false;
-                }
-                rust_rmap_page_vma_mapped_walk_done(&mut pvmw);
-                break;
-            }
             if flags & TTU_SPLIT_HUGE_PMD != 0 {
                 rust_rmap_split_huge_pmd_locked(vma, pvmw.address, pvmw.pmd, false);
                 flags &= !TTU_SPLIT_HUGE_PMD;

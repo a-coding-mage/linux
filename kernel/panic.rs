@@ -236,17 +236,6 @@ pub unsafe extern "C" fn lupos_panic_force_cpu_setup(s: *mut c_char) -> c_int {
 }
 
 #[cfg(all(CONFIG_SMP, CONFIG_CRASH_DUMP))]
-#[no_mangle]
-#[link_section = ".init.text"]
-pub unsafe extern "C" fn lupos_panic_force_cpu_late_init() -> c_int {
-    if panic_force_cpu < 0 {
-        return 0;
-    }
-    panic_force_buf = lupos_panic_kmalloc(PANIC_MSG_BUFSZ, LUPOS_PANIC_GFP_KERNEL).cast();
-    0
-}
-
-#[cfg(all(CONFIG_SMP, CONFIG_CRASH_DUMP))]
 unsafe extern "C" fn do_panic_on_target_cpu(info: *mut c_void) {
     panic(cstr!("%s"), info.cast::<c_char>());
 }
@@ -261,6 +250,8 @@ pub unsafe extern "C" fn lupos_panic_default_redirect_cpu(target_cpu: c_int,
     smp_call_function_single_async(target_cpu, addr_of_mut!(panic_csd.data))
 }
 
+// Returns true when this CPU must stop: the panic was redirected or is already
+// running on another CPU. Returns false when panic() should proceed here.
 #[cfg(all(CONFIG_SMP, CONFIG_CRASH_DUMP))]
 unsafe fn panic_try_force_cpu(fmt: *const c_char, args: VaList<'_, '_>) -> bool {
     let this_cpu = lupos_panic_raw_cpu();
@@ -273,19 +264,20 @@ unsafe fn panic_try_force_cpu(fmt: *const c_char, args: VaList<'_, '_>) -> bool 
             panic_force_cpu, this_cpu);
         return false;
     }
+    // Don't redirect when a panic is already in progress. Stop this CPU when
+    // it's another one, proceed when it's this one.
     if panic_in_progress() {
-        return false;
+        return panic_on_other_cpu();
     }
+    // Only one CPU can do the redirection. Continue with panic() when this CPU
+    // already tried it before, for example via nmi_panic().
     if !lupos_panic_atomic_try_cmpxchg(addr_of_mut!(panic_redirect_cpu),
         addr_of_mut!(old_cpu), this_cpu) {
-        return false;
+        return old_cpu != this_cpu;
     }
-    let msg = if !panic_force_buf.is_null() {
-        native_vsnprintf(panic_force_buf, PANIC_MSG_BUFSZ, fmt, args);
-        panic_force_buf.cast_const()
-    } else {
-        cstr!("Redirected panic (buffer unavailable)")
-    };
+    // Do not consume args, the caller reuses them if this fails.
+    let msg = addr_of_mut!(panic_force_buf).cast::<c_char>();
+    args.with_copy(|copy| native_vsnprintf(msg, PANIC_MSG_BUFSZ, fmt, copy));
     console_verbose();
     bust_spinlocks(1);
     emerg!("panic: Redirecting from CPU %d to CPU %d for crash kernel.\n",
@@ -294,7 +286,7 @@ unsafe fn panic_try_force_cpu(fmt: *const c_char, args: VaList<'_, '_>) -> bool 
         && cfg!(CONFIG_DEBUG_BUGVERBOSE) {
         dump_stack();
     }
-    if bindings::panic_smp_redirect_cpu(panic_force_cpu, msg.cast_mut().cast()) != 0 {
+    if bindings::panic_smp_redirect_cpu(panic_force_cpu, msg.cast()) != 0 {
         lupos_panic_atomic_set(addr_of_mut!(panic_redirect_cpu), PANIC_CPU_INVALID);
         warn!("panic: failed to redirect to CPU %d, continuing on CPU %d\n",
             panic_force_cpu, this_cpu);
@@ -334,10 +326,18 @@ pub unsafe extern "C" fn panic_on_other_cpu() -> bool {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn nmi_panic(regs: *mut pt_regs, msg: *const c_char) {
+pub unsafe extern "C" fn nmi_panic(regs: *mut pt_regs, fmt: *const c_char, mut args: ...) {
+    // Try to redirect to the requested CPU before claiming panic_cpu.
+    if panic_try_force_cpu(fmt, args.as_va_list()) {
+        // Mark this CPU offline so panic_other_cpus_shutdown() won't wait for it
+        // on architectures that check num_online_cpus().
+        set_cpu_online(lupos_panic_raw_cpu() as _, false);
+        bindings::nmi_panic_self_stop(regs);
+    }
     if panic_try_start() {
-        panic(cstr!("%s"), msg);
-    } else if panic_on_other_cpu() {
+        vpanic(fmt, args.as_va_list());
+    }
+    if panic_on_other_cpu() {
         bindings::nmi_panic_self_stop(regs);
     }
 }
@@ -391,8 +391,7 @@ pub unsafe extern "C" fn vpanic(fmt: *const c_char, mut args: VaList<'_, '_>) ->
     lupos_panic_local_irq_disable();
     lupos_panic_preempt_disable_notrace();
     // as_va_list reborrows the same native list on the admitted x86_64 ABI;
-    // no va_copy is introduced. Failed redirection therefore preserves C's
-    // exact consumption behavior before its later vscnprintf call.
+    // the redirection formats a va_copy, so a failed one leaves args unread.
     if panic_try_force_cpu(fmt, args.as_va_list()) {
         set_cpu_online(lupos_panic_smp_cpu() as _, false);
         bindings::panic_smp_self_stop();
@@ -520,7 +519,7 @@ pub unsafe extern "C" fn lupos_panic_alloc_taint_buf() -> c_int {
         size += 2 + 4 + strlen(taint_flags.0[i].desc);
     }
     size += 1;
-    let buf = lupos_panic_kmalloc(size, LUPOS_PANIC_GFP_KERNEL).cast::<c_char>();
+    let buf = lupos_panic_kzalloc(size, LUPOS_PANIC_GFP_KERNEL).cast::<c_char>();
     if buf.is_null() {
         panic(cstr!("Failed to allocate taint string buffer"));
     }

@@ -1050,6 +1050,11 @@ static mut BIN_ATTR_INITRD: bindings::bin_attribute = {
     attribute
 };
 
+/// End of the initrd memory before the bootconfig was trimmed off, or zero.
+#[no_mangle]
+#[link_section = ".init.data"]
+pub static mut initrd_mem_end: c_ulong = 0;
+
 struct InitFsGuard(*mut bindings::fs_struct);
 impl Drop for InitFsGuard {
     #[link_section = ".init.text"]
@@ -1071,6 +1076,16 @@ unsafe extern "C" fn do_populate_rootfs(_unused: *mut c_void, cookie: bindings::
             #[cfg(CONFIG_SECURITY)]
             bindings::security_initramfs_populated();
         }
+        // The bootconfig loader trims the bootconfig off initrd_end. Restore it to
+        // free the memory used by the bootconfig too, unless the initrd is
+        // retained (which must not expose the bootconfig).
+        if !DO_RETAIN_INITRD
+            && bindings::initrd_start != 0
+            && bindings::initrd_end < initrd_mem_end
+        {
+            bindings::initrd_end = initrd_mem_end;
+        }
+        initrd_mem_end = 0;
         if !DO_RETAIN_INITRD && bindings::initrd_start != 0 && !kexec_free_initrd() {
             bindings::free_initrd_mem(bindings::initrd_start, bindings::initrd_end);
         } else if DO_RETAIN_INITRD && bindings::initrd_start != 0 {

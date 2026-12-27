@@ -53,6 +53,12 @@ void rust_vmalloc_warn_overlap(struct vmap_area *a, struct vmap_area *b) { WARN(
 void rust_vmalloc_warn_range(unsigned long size, unsigned long start, unsigned long end) { pr_warn("vmalloc_node_range for size %lu failed: Address range restricted to %#lx - %#lx\n",size,start,end); }
 extern void rust_vmalloc_purge_vmap_node(struct work_struct *);
 void rust_vmalloc_init_purge_work(struct work_struct *w) { INIT_WORK(w, rust_vmalloc_purge_vmap_node); }
+struct workqueue_struct *rust_vmalloc_alloc_drain_wq(void) { return alloc_workqueue("vmap_drain", WQ_UNBOUND | WQ_MEM_RECLAIM, 0); }
+struct workqueue_struct *rust_vmalloc_alloc_drain_helpers_wq(void) { return alloc_workqueue("vmap_drain_helpers", WQ_UNBOUND | WQ_MEM_RECLAIM, 0); }
+void rust_vmalloc_warn_drain_wq(bool failed) { WARN_ON_ONCE(failed); }
+void rust_vmalloc_warn_drain_helpers_wq(bool failed) { WARN_ON_ONCE(failed); }
+extern int rust_vmalloc_init_workqueue(void);
+early_initcall(rust_vmalloc_init_workqueue);
 static DEFINE_PER_CPU(struct vmap_block_queue, vmap_block_queue);
 static DEFINE_PER_CPU(struct vfree_deferred, vfree_deferred);
 struct vmap_block_queue *rust_vmalloc_vbq(int cpu) { return &per_cpu(vmap_block_queue,cpu); }

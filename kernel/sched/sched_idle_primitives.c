@@ -87,6 +87,8 @@ void lupos_idle_hrtimer_setup(struct hrtimer *timer, enum hrtimer_restart (*fn)(
 { hrtimer_setup_on_stack(timer, fn, CLOCK_MONOTONIC, HRTIMER_MODE_REL_HARD); }
 void lupos_idle_hrtimer_start(struct hrtimer *timer, s64 duration)
 { hrtimer_start(timer, ns_to_ktime(duration), HRTIMER_MODE_REL_PINNED_HARD); }
+void lupos_idle_hrtimer_destroy(struct hrtimer *timer) { destroy_hrtimer_on_stack(timer); }
+bool lupos_idle_forced_idle_rq(struct rq *rq) { return forced_idle_rq(rq); }
 int lupos_idle_task_cpu(struct task_struct *p) { return task_cpu(p); }
 bool lupos_idle_scx_enabled(void) { return scx_enabled(); }
 bool lupos_idle_smt_active(void) { return sched_smt_active(); }

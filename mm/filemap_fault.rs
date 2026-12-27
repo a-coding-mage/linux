@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Original mm/filemap.c:3275-4080, CONFIG_MMU.
 const MMAP_LOTSAMISS: u16 = 100;
+/// Returns 1 with the folio locked, or 0 if locking failed.
+///
+/// On both entry and return, a non-NULL `*fpin` means the fault lock has already been dropped
+/// and the caller must eventually fput() the file. Otherwise the fault lock is still held,
+/// including on failure.
 unsafe fn lock_folio_maybe_drop_mmap(
     vmf: *mut vm_fault,
     folio: *mut folio,
@@ -14,15 +19,9 @@ unsafe fn lock_folio_maybe_drop_mmap(
     }
     *fpin = maybe_unlock_mmap_for_io(vmf, *fpin);
     if (*vmf).flags & RUST_FILEMAP_FAULT_FLAG_KILLABLE != 0 {
-        if __folio_lock_killable(folio) != 0 {
-            if (*fpin).is_null() {
-                release_fault_lock(vmf);
-            }
-            return 0;
-        }
-    } else {
-        __folio_lock(folio);
+        return (__folio_lock_killable(folio) == 0) as c_int;
     }
+    __folio_lock(folio);
     1
 }
 unsafe fn do_sync_mmap_readahead(vmf: *mut vm_fault) -> *mut file {
@@ -269,6 +268,8 @@ pub unsafe extern "C" fn filemap_fault(vmf: *mut vm_fault) -> vm_fault_t {
         (*vmf).page = folio_file_page(folio, index);
         return ret | RUST_FILEMAP_VM_FAULT_LOCKED;
     }
+    // With fpin set, the fault lock was already dropped. Otherwise it is still held. Release
+    // invalidate_lock before dropping either protection.
     if !IS_ERR(folio.cast()) {
         folio_put(folio);
     }
@@ -277,6 +278,8 @@ pub unsafe extern "C" fn filemap_fault(vmf: *mut vm_fault) -> vm_fault_t {
     }
     if !fpin.is_null() {
         fput(fpin);
+    } else if (*vmf).flags & RUST_FILEMAP_FAULT_FLAG_RETRY_NOWAIT == 0 {
+        release_fault_lock(vmf);
     }
     ret | RUST_FILEMAP_VM_FAULT_RETRY
 }
@@ -307,7 +310,8 @@ unsafe fn next_uptodate_folio(
     let mut folio = xas_next_entry(xas, end_pgoff) as *mut folio;
     while !folio.is_null() {
         if !xas_retry(xas, folio.cast()) && !xa_is_value(folio.cast()) && folio_try_get(folio) {
-            if !folio_test_locked(folio)
+            if !b::rust_filemap_folio_ref_count_over_limit(folio)
+                && !folio_test_locked(folio)
                 && folio.cast() == xas_reload(xas)
                 && folio_test_uptodate(folio)
                 && !folio_test_readahead(folio)
@@ -458,6 +462,12 @@ pub unsafe extern "C" fn filemap_map_pages(
         }
         let folio_type = mm_counter_file(folio);
         loop {
+            // A lower index could move vmf->pte out of its page table.
+            if xas.xa_index < last_pgoff {
+                folio_unlock(folio);
+                folio_put(folio);
+                break;
+            }
             let delta = xas.xa_index.wrapping_sub(last_pgoff);
             addr = addr.wrapping_add(delta.wrapping_shl(PAGE_SHIFT));
             (*vmf).pte = (*vmf).pte.add(delta as usize);

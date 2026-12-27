@@ -167,7 +167,7 @@ unsafe fn choose_idle_cpu(cpu: c_int, p: *mut b::task_struct) -> bool {
         b::rust_fair_available_idle_cpu(cpu) != 0 || choose_sched_idle_rq(b::rust_fair_cpu_rq(cpu), p)
     }
 }
-unsafe fn requeue_delayed_entity(cfs_rq: *mut b::cfs_rq, se: *mut b::sched_entity) {
+unsafe fn requeue_delayed_task(cfs_rq: *mut b::cfs_rq, se: *mut b::sched_entity) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
@@ -184,7 +184,7 @@ unsafe fn requeue_delayed_entity(cfs_rq: *mut b::cfs_rq, se: *mut b::sched_entit
             }
             (*cfs_rq).h_nr_queued = (*cfs_rq).h_nr_queued.wrapping_add(1);
         }
-        update_load_avg(cfs_rq, se, 0);
+        update_load_avg(b::rust_fair_cfs_rq_of(se), se, 0);
         clear_delayed(se);
     }
 }
@@ -193,10 +193,11 @@ unsafe fn enqueue_hierarchy(p: *mut b::task_struct, mut flags: c_int) -> c_ulong
     // original C caller-side synchronization required by this operation.
     unsafe {
         let mut weight = b::RUST_FAIR_NICE_0_LOAD as c_ulong;
-        let task_new = flags & b::RUST_FAIR_ENQUEUE_WAKEUP == 0;
         let mut se = addr_of_mut!((*p).se);
         let mut h_nr_idle = b::rust_fair_task_has_idle_policy(p) as c_uint;
-        let h_nr_runnable = (!(task_new && ((*se).sched_delayed != 0))) as c_uint;
+        // Accounted via requeue_delayed_task() calling clear_delayed() when a delayed task
+        // wakes up.
+        let h_nr_runnable = ((*se).sched_delayed == 0) as c_uint;
         while !se.is_null() {
             let cfs_rq = b::rust_fair_cfs_rq_of(se);
             update_curr(cfs_rq);
@@ -247,18 +248,17 @@ unsafe extern "C" fn enqueue_task_fair(rq: *mut b::rq, p: *mut b::task_struct, f
         }
         update_curr_eevdf(cfs_rq);
         if flags & b::RUST_FAIR_ENQUEUE_DELAYED != 0 {
-            requeue_delayed_entity(cfs_rq, se);
+            requeue_delayed_task(cfs_rq, se);
             return;
         }
+        // Wakeup of delayed tasks must be handled above.
+        b::rust_fair_warn_enqueue_task_fair_1(!task_new && (*se).sched_delayed != 0);
         if b::rust_fair_task_in_iowait(p) {
             b::rust_fair_cpufreq_update_util(rq, b::RUST_FAIR_SCHED_CPUFREQ_IOWAIT);
         }
         let curr = (*cfs_rq).curr == se;
         if curr {
             place_entity(cfs_rq, se, flags);
-        }
-        if (*se).on_rq != 0 && ((*se).sched_delayed != 0) {
-            requeue_delayed_entity(cfs_rq, se);
         }
         let weight = enqueue_hierarchy(p, flags);
         if !curr {
@@ -282,10 +282,9 @@ unsafe fn dequeue_hierarchy(p: *mut b::task_struct, mut flags: c_int) {
     // original C caller-side synchronization required by this operation.
     unsafe {
         let mut se = addr_of_mut!((*p).se);
-        let task_sleep = flags & b::RUST_FAIR_DEQUEUE_SLEEP != 0;
-        let task_delayed = flags & b::RUST_FAIR_DEQUEUE_DELAYED != 0;
         let task_throttled = flags & b::RUST_FAIR_DEQUEUE_THROTTLE != 0;
-        let h_nr_runnable = (task_sleep || task_delayed || !((*se).sched_delayed != 0)) as c_uint;
+        // Already accounted via set_delayed().
+        let h_nr_runnable = ((*se).sched_delayed == 0) as c_uint;
         let mut h_nr_idle = b::rust_fair_task_has_idle_policy(p) as c_uint;
         let mut dequeue = true;
         while !se.is_null() {
@@ -353,7 +352,9 @@ unsafe fn __dequeue_task(rq: *mut b::rq, p: *mut b::task_struct, flags: c_int) -
             (*rq).next_balance = b::rust_fair_jiffies();
         }
         if task_delayed {
-            clear_delayed(se);
+            // Skip accounting since set_delayed() has already adjusted it. Just clear
+            // se->sched_delayed.
+            __clear_delayed(se);
             b::rust_fair_warn___dequeue_task_3(!task_sleep);
             b::rust_fair_warn___dequeue_task_4((*p).on_rq != 1);
             // Last use of p: __block_task may release the task's last reference.
@@ -1914,6 +1915,10 @@ unsafe fn can_migrate_llc_task(env: *mut b::lb_env, p: *mut b::task_struct) -> b
         if cpu < 0 || b::rust_fair_cpus_share_cache(src_cpu, dst_cpu) {
             return b::mig_unrestricted;
         }
+        // Prioritize asym packing to idle core over cache awareness.
+        if (*env).idle != 0 && sched_asym((*env).sd, dst_cpu, src_cpu) {
+            return b::mig_unrestricted;
+        }
         if invalid_llc_nr(grp, p, dst_cpu) || exceed_llc_capacity(grp, dst_cpu) {
             if read_once!((*grp).cpu) != -1 {
                 write_once!((*grp).cpu, -1);
@@ -1951,8 +1956,13 @@ unsafe fn alb_break_llc(env: *mut b::lb_env) -> bool {
             if (*src_rq).nr_running <= 1 {
                 return true;
             }
-            let cur = b::rust_fair_rcu_rq_curr(src_rq);
-            let util = if !cur.is_null() && (*cur).sched_class == addr_of!(b::fair_sched_class) {
+            let mut cur = b::rust_fair_rcu_rq_curr(src_rq);
+            // Active balance only detaches CFS tasks, so a non-fair curr is never migrated.
+            // Ignore it and avoid using its stale util in the misfit and LLC checks.
+            if !cur.is_null() && (*cur).sched_class != addr_of!(b::fair_sched_class) {
+                cur = null_mut();
+            }
+            let util = if !cur.is_null() {
                 task_util(cur)
             } else {
                 0
@@ -2721,6 +2731,13 @@ unsafe fn record_sg_llc_stats(
         {
             return;
         }
+        // A redo repeats stats published on the first pass. Hotplug can still leave env->cpus
+        // partial, so util would not match capacity.
+        if (*env).flags & b::RUST_FAIR_LBF_ALL_PINNED as c_uint != 0
+            || !b::rust_fair_cpumask_subset(b::rust_fair_sched_group_span(group), (*env).cpus)
+        {
+            return;
+        }
         let cpu = b::rust_fair_cpumask_first(b::rust_fair_sched_group_span(group)) as c_int;
         let sd_share = b::rust_fair_rcu_sd_llc_shared(cpu);
         if sd_share.is_null() {
@@ -2749,6 +2766,9 @@ unsafe fn llc_balance(
             // comes before aggregating tasks on their preferred LLC.
             || ((*(*env).sd).flags & b::RUST_FAIR_SD_ASYM_CPUCAPACITY != 0
                 && (*sgs).group_misfit_task_load != 0)
+            // Likewise prioritize asym packing if the destination CPU has higher priority
+            // than all CPUs in the source group.
+            || (*sgs).group_asym_packing != 0
             || (*(*env).sd).nr_balance_failed >= (*(*env).sd).cache_nice_tries.wrapping_add(1)
         {
             return false;
@@ -3254,7 +3274,8 @@ unsafe fn update_idle_cpu_scan(env: *mut b::lb_env, sum_util: c_ulong) {
         tmp /= (10000 * b::RUST_FAIR_SCHED_CAPACITY_SCALE) as u32 as u64;
         tmp = min(tmp as c_long, b::RUST_FAIR_SCHED_CAPACITY_SCALE as c_long) as u64;
         let mut y = (b::RUST_FAIR_SCHED_CAPACITY_SCALE as u64).wrapping_sub(tmp);
-        y = y.wrapping_mul(llc_weight as u64) / b::RUST_FAIR_SCHED_CAPACITY_SCALE as u64;
+        y = y.wrapping_mul(max(llc_weight, 32) as u64) / b::RUST_FAIR_SCHED_CAPACITY_SCALE as u64;
+        y = min(y, llc_weight as u64);
         if y as c_int != b::rust_fair_sd_nr_idle_scan_plain(sd_share) {
             b::rust_fair_sd_set_nr_idle_scan(sd_share, y as c_int);
         }
@@ -3619,10 +3640,13 @@ unsafe fn need_active_balance(env: *mut b::lb_env) -> bool {
     // original C caller-side synchronization required by this operation.
     unsafe {
         let sd = (*env).sd;
+        if asym_active_balance(env) {
+            return true;
+        }
         if alb_break_llc(env) {
             return false;
         }
-        if asym_active_balance(env) || imbalanced_active_balance(env) {
+        if imbalanced_active_balance(env) {
             return true;
         }
         if (*env).idle != 0
@@ -4622,21 +4646,15 @@ unsafe fn task_tick_core(rq: *mut b::rq, curr: *mut b::task_struct) {
     }
 }
 #[cfg(CONFIG_SCHED_CORE)]
-unsafe fn se_fi_update(mut se: *const b::sched_entity, fi_seq: c_uint, forceidle: bool) {
+unsafe fn cfs_rq_fi_update(cfs_rq: *mut b::cfs_rq, fi_seq: c_uint, forceidle: bool) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        while !se.is_null() {
-            let cfs_rq = b::rust_fair_cfs_rq_of(se.cast_mut());
-            if forceidle {
-                if (*cfs_rq).forceidle_seq == fi_seq {
-                    break;
-                }
-                (*cfs_rq).forceidle_seq = fi_seq;
-            }
-            (*cfs_rq).zero_vruntime_fi = (*cfs_rq).zero_vruntime;
-            se = parent_entity(se.cast_mut());
+        if forceidle && (*cfs_rq).forceidle_seq == fi_seq {
+            return;
         }
+        (*cfs_rq).forceidle_seq = fi_seq;
+        (*cfs_rq).zero_vruntime_fi = (*cfs_rq).zero_vruntime;
     }
 }
 #[cfg(CONFIG_SCHED_CORE)]
@@ -4648,7 +4666,11 @@ pub unsafe extern "C" fn task_vruntime_update(rq: *mut b::rq, p: *mut b::task_st
         if (*p).sched_class != addr_of!(b::fair_sched_class) {
             return;
         }
-        se_fi_update(addr_of!((*p).se), (*(*rq).core).core_forceidle_seq, in_fi);
+        cfs_rq_fi_update(
+            addr_of_mut!((*rq).cfs),
+            (*(*rq).core).core_forceidle_seq,
+            in_fi,
+        );
     }
 }
 #[cfg(CONFIG_SCHED_CORE)]
@@ -4656,7 +4678,7 @@ pub unsafe extern "C" fn task_vruntime_update(rq: *mut b::rq, p: *mut b::task_st
 pub unsafe extern "C" fn cfs_prio_less(
     a: *const b::task_struct,
     bb: *const b::task_struct,
-    _in_fi: bool,
+    in_fi: bool,
 ) -> bool {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
@@ -4665,8 +4687,10 @@ pub unsafe extern "C" fn cfs_prio_less(
         let sea = addr_of!((*a).se);
         let seb = addr_of!((*bb).se);
         b::rust_fair_warn_cfs_prio_less_1((*b::rust_fair_task_rq(bb.cast_mut())).core != (*rq).core);
-        let cfs_rqa = addr_of!((*b::rust_fair_task_rq(a.cast_mut())).cfs);
-        let cfs_rqb = addr_of!((*b::rust_fair_task_rq(bb.cast_mut())).cfs);
+        let cfs_rqa = addr_of_mut!((*b::rust_fair_task_rq(a.cast_mut())).cfs);
+        let cfs_rqb = addr_of_mut!((*b::rust_fair_task_rq(bb.cast_mut())).cfs);
+        cfs_rq_fi_update(cfs_rqa, (*(*rq).core).core_forceidle_seq, in_fi);
+        cfs_rq_fi_update(cfs_rqb, (*(*rq).core).core_forceidle_seq, in_fi);
         let delta = ((*sea).vruntime.wrapping_sub((*seb).vruntime) as i64).wrapping_add(
             (*cfs_rqb)
                 .zero_vruntime_fi
@@ -4860,10 +4884,19 @@ unsafe extern "C" fn switched_to_fair(rq: *mut b::rq, p: *mut b::task_struct) {
     }
 }
 #[export_name = "rust_fair_set_next_task_fair"]
-unsafe extern "C" fn set_next_task_fair(rq: *mut b::rq, p: *mut b::task_struct, first: bool) {
+unsafe extern "C" fn set_next_task_fair(rq: *mut b::rq, p: *mut b::task_struct, kind: b::snt_e) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
+        if kind == b::SNT_REPICK {
+            // A same-task repick skips put_prev_task_fair(), but pick_task_fair() refreshed
+            // the entity hrtick_start_fair() reads before selecting it again.
+            if b::rust_fair_hrtick_enabled_fair(rq) {
+                hrtick_start_fair(rq, p);
+            }
+            return;
+        }
+        let first = kind == b::SNT_PICK;
         let mut se = addr_of_mut!((*p).se);
         let mut throttled = false;
         let mut cfs_rq = addr_of_mut!((*rq).cfs);
@@ -4905,11 +4938,11 @@ unsafe extern "C" fn set_next_task_fair(rq: *mut b::rq, p: *mut b::task_struct, 
             return;
         }
         b::rust_fair_warn_set_next_task_fair_1((*se).sched_delayed != 0);
+        update_misfit_status(p, rq);
+        sched_fair_update_stop_tick(rq, p);
         if b::rust_fair_hrtick_enabled_fair(rq) {
             hrtick_start_fair(rq, p);
         }
-        update_misfit_status(p, rq);
-        sched_fair_update_stop_tick(rq, p);
     }
 }
 #[no_mangle]
@@ -4989,6 +5022,8 @@ pub unsafe extern "C" fn online_fair_sched_group(tg: *mut b::task_group) {
             b::update_rq_clock(rq);
             attach_entity_cfs_rq(se);
             sync_throttle(tg, i);
+            (*b::rust_fair_tg_cfs_rq(tg, i)).idle =
+                (*b::rust_fair_tg_cfs_rq((*tg).parent, i)).idle;
             b::rust_fair_rq_unlock_irq(rq, &mut rf);
         });
     }
@@ -5083,16 +5118,68 @@ unsafe fn __sched_group_set_shares(tg: *mut b::task_group, mut shares: c_ulong) 
 }
 #[cfg(CONFIG_FAIR_GROUP_SCHED)]
 #[no_mangle]
+pub unsafe extern "C" fn sched_group_set_shares_locked(
+    tg: *mut b::task_group,
+    shares: c_ulong,
+) -> c_int {
+    // SAFETY: The caller holds cpu_weight_mutex and keeps the group live.
+    unsafe {
+        b::rust_fair_lockdep_assert_shares_mutex();
+        if tg_is_idle(tg) != 0 {
+            -(b::EINVAL as c_int)
+        } else {
+            __sched_group_set_shares(tg, shares)
+        }
+    }
+}
+#[cfg(CONFIG_FAIR_GROUP_SCHED)]
+struct TgSetIdle {
+    idle: c_int,
+    cpu: c_int,
+}
+#[cfg(CONFIG_FAIR_GROUP_SCHED)]
+unsafe extern "C" fn tg_set_idle_up(tg: *mut b::task_group, data: *mut core::ffi::c_void) -> c_int {
+    // SAFETY: sched_group_set_idle() passes its own TgSetIdle, holds the CPU's rq lock and
+    // walks live groups.
+    unsafe {
+        let tsi = &*data.cast::<TgSetIdle>();
+        let grp_cfs_rq = b::rust_fair_tg_cfs_rq(tg, tsi.cpu);
+        let mut se = b::rust_fair_tg_se(tg, tsi.cpu);
+        let old_idle = (*grp_cfs_rq).idle;
+        (*grp_cfs_rq).idle = old_idle.wrapping_add(tsi.idle);
+        if (old_idle != 0) == ((*grp_cfs_rq).idle != 0) {
+            return 0;
+        }
+        let task_delta = (*grp_cfs_rq)
+            .h_nr_queued
+            .wrapping_sub((*grp_cfs_rq).h_nr_idle)
+            .wrapping_mul(tsi.idle as c_uint);
+        if task_delta == 0 {
+            return 0;
+        }
+        while !se.is_null() {
+            let cfs_rq = b::rust_fair_cfs_rq_of(se);
+            if (*se).on_rq == 0 {
+                break;
+            }
+            (*cfs_rq).h_nr_idle = (*cfs_rq).h_nr_idle.wrapping_add(task_delta);
+            // Already accounted at parent level and above.
+            if cfs_rq_is_idle(cfs_rq) != 0 {
+                break;
+            }
+            se = parent_entity(se);
+        }
+        0
+    }
+}
+#[cfg(CONFIG_FAIR_GROUP_SCHED)]
+#[no_mangle]
 pub unsafe extern "C" fn sched_group_set_shares(tg: *mut b::task_group, shares: c_ulong) -> c_int {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
         b::rust_fair_shares_mutex_lock();
-        let ret = if tg_is_idle(tg) != 0 {
-            -(b::EINVAL as c_int)
-        } else {
-            __sched_group_set_shares(tg, shares)
-        };
+        let ret = sched_group_set_shares_locked(tg, shares);
         b::rust_fair_shares_mutex_unlock();
         ret
     }
@@ -5103,52 +5190,36 @@ pub unsafe extern "C" fn sched_group_set_idle(tg: *mut b::task_group, idle: c_lo
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
+        b::rust_fair_lockdep_assert_shares_mutex();
         if tg == b::rust_fair_root_task_group() || idle < 0 || idle > 1 {
             return -(b::EINVAL as c_int);
         }
-        b::rust_fair_shares_mutex_lock();
         if (*tg).idle as c_long == idle {
-            b::rust_fair_shares_mutex_unlock();
             return 0;
         }
         (*tg).idle = idle as _;
         fair_each_cpu!(i, b::rust_fair_cpu_possible_mask(), {
             let rq = b::rust_fair_cpu_rq(i);
-            let mut se = b::rust_fair_tg_se(tg, i);
-            let grp_cfs_rq = b::rust_fair_tg_cfs_rq(tg, i);
-            let was_idle = cfs_rq_is_idle(grp_cfs_rq);
+            let mut tsi = TgSetIdle {
+                idle: if idle != 0 { 1 } else { -1 },
+                cpu: i,
+            };
             let mut rf: b::rq_flags = core::mem::zeroed();
             b::rust_fair_rq_lock_irqsave(rq, &mut rf);
-            (*grp_cfs_rq).idle = idle as _;
-            if !b::rust_fair_warn_sched_group_set_idle_1(was_idle == cfs_rq_is_idle(grp_cfs_rq)) {
-                let mut idle_task_delta = (*grp_cfs_rq)
-                    .h_nr_queued
-                    .wrapping_sub((*grp_cfs_rq).h_nr_idle)
-                    as c_long;
-                if cfs_rq_is_idle(grp_cfs_rq) == 0 {
-                    idle_task_delta = idle_task_delta.wrapping_neg();
-                }
-                while !se.is_null() {
-                    let cfs_rq = b::rust_fair_cfs_rq_of(se);
-                    if (*se).on_rq == 0 {
-                        break;
-                    }
-                    (*cfs_rq).h_nr_idle =
-                        ((*cfs_rq).h_nr_idle as c_long).wrapping_add(idle_task_delta) as c_uint;
-                    if cfs_rq_is_idle(cfs_rq) != 0 {
-                        break;
-                    }
-                    se = parent_entity(se);
-                }
-            }
+            b::walk_tg_tree_from(
+                tg,
+                Some(b::tg_nop),
+                Some(tg_set_idle_up),
+                addr_of_mut!(tsi).cast(),
+            );
             b::rust_fair_rq_unlock_irqrestore(rq, &mut rf);
         });
+        // Idle groups have minimum weight.
         if tg_is_idle(tg) != 0 {
             __sched_group_set_shares(tg, b::rust_fair_scale_load(b::RUST_FAIR_WEIGHT_IDLEPRIO as c_ulong));
         } else {
             __sched_group_set_shares(tg, b::RUST_FAIR_NICE_0_LOAD as c_ulong);
         }
-        b::rust_fair_shares_mutex_unlock();
         0
     }
 }

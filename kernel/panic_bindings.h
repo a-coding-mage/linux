@@ -100,7 +100,7 @@ unsigned long lupos_panic_spin_lock_irqsave(spinlock_t *lock);
 void lupos_panic_spin_unlock_irqrestore(spinlock_t *lock, unsigned long flags);
 void lupos_panic_spin_lock(spinlock_t *lock);
 void lupos_panic_spin_unlock(spinlock_t *lock);
-void *lupos_panic_kmalloc(size_t size, gfp_t flags);
+void *lupos_panic_kzalloc(size_t size, gfp_t flags);
 void lupos_panic_mdelay(unsigned long msecs);
 void lupos_panic_touch_nmi_watchdog(void);
 void lupos_panic_touch_softlockup_watchdog(void);

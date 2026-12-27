@@ -113,6 +113,7 @@ unsigned long rust_mglru_pmd_pfn(pmd_t p) { return pmd_pfn(p); }
 bool rust_mglru_pmd_present(pmd_t p) { return pmd_present(p); }
 bool rust_mglru_is_huge_zero_pmd(pmd_t p) { return is_huge_zero_pmd(p); }
 bool rust_mglru_pmd_young(pmd_t p) { return pmd_young(p); }
+void rust_mglru_calculate_protection_path(struct mem_cgroup *memcg) { mem_cgroup_calculate_protection_path(NULL, memcg); }
 bool rust_mglru_pmd_dirty(pmd_t p) { return pmd_dirty(p); }
 bool rust_mglru_pmd_trans_huge(pmd_t p) { return pmd_trans_huge(p); }
 bool rust_mglru_pmd_same(pmd_t a, pmd_t b) { return pmd_same(a, b); }

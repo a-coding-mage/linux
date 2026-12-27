@@ -69,6 +69,9 @@ unsafe extern "C" fn no_initrd(_argument: *mut c_char) -> c_int {
 
 #[link_section = ".init.text"]
 unsafe extern "C" fn early_initrdmem(argument: *mut c_char) -> c_int {
+    if argument.is_null() {
+        return -(kernel::bindings::EINVAL as c_int);
+    }
     let mut end = core::mem::MaybeUninit::<*mut c_char>::uninit();
     // SAFETY: the early parser provides the same live C option string as the
     // original callback; memparse always initializes its end-pointer output.

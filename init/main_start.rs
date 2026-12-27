@@ -73,12 +73,12 @@ pub unsafe extern "C" fn start_kernel() {
             Some(main_bootoptions::unknown_bootoption),
         );
         main_unknown::print_unknown_bootoptions();
-        if !after_dashes.is_null() && !kernel::bindings::IS_ERR(after_dashes.cast()) {
-            bindings::parse_args(c"Setting init args".as_ptr().cast(), after_dashes,
-                ptr::null(), 0, -1, -1, ptr::null_mut(), Some(main_bootoptions::set_init_arg));
-        }
         if !main_globals::extra_init_args.is_null() {
             bindings::parse_args(c"Setting extra init args".as_ptr().cast(), main_globals::extra_init_args,
+                ptr::null(), 0, -1, -1, ptr::null_mut(), Some(main_bootoptions::set_init_arg));
+        }
+        if !after_dashes.is_null() && !kernel::bindings::IS_ERR(after_dashes.cast()) {
+            bindings::parse_args(c"Setting init args".as_ptr().cast(), after_dashes,
                 ptr::null(), 0, -1, -1, ptr::null_mut(), Some(main_bootoptions::set_init_arg));
         }
         bindings::random_init_early(command_line);

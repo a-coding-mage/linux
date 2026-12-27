@@ -108,9 +108,10 @@ pub unsafe extern "C" fn do_exit(code: c_long) -> ! {
     exit_mm();
     #[cfg(CONFIG_BSD_PROCESS_ACCT)] { if group_dead { b::acct_process(); } }
     #[cfg(CONFIG_SYSVIPC)] { b::exit_sem(tsk); b::exit_shm(tsk); }
+    // Hang the tty up before the last close of it can clear the session.
+    #[cfg(CONFIG_TTY)] if group_dead { b::disassociate_ctty(1); }
     b::exit_files(tsk);
     b::exit_fs(tsk);
-    #[cfg(CONFIG_TTY)] if group_dead { b::disassociate_ctty(1); }
     b::exit_nsproxy_namespaces(tsk);
     b::task_work_run();
     #[cfg(CONFIG_HAVE_EXIT_THREAD)] b::exit_thread(tsk);

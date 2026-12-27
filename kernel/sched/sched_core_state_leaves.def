@@ -23,8 +23,8 @@ LUPOS_CORE_VALUE(struct cpu_stop_work *, lupos_core_this_push_work, (void), this
 #ifdef CONFIG_PREEMPT_DYNAMIC
 LUPOS_CORE_VALUE(struct mutex *, lupos_core_sched_dynamic_mutex, (void), &sched_dynamic_mutex)
 #endif
-#ifdef CONFIG_CFS_BANDWIDTH
-LUPOS_CORE_VALUE(struct mutex *, lupos_core_cfs_constraints_mutex, (void), &cfs_constraints_mutex)
+#ifdef CONFIG_GROUP_SCHED_BANDWIDTH
+LUPOS_CORE_VALUE(struct mutex *, lupos_core_cpu_max_mutex, (void), &cpu_max_mutex)
 #endif
 #ifdef CONFIG_CGROUP_SCHED
 LUPOS_CORE_VALUE(struct kmem_cache **, lupos_core_task_group_cache_slot, (void), &task_group_cache)

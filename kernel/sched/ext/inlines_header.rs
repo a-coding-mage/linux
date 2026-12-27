@@ -40,17 +40,21 @@ pub unsafe fn scx_dispatch_sched(
     let dspc: *mut scx_dsp_ctx = lupos_scx_core_pick_inline_dsp_ctx(sch);
     let mut nr_loops: c_int = SCX_DSP_MAX_LOOPS as c_int;
     let cpu: i32 = lupos_scx_core_pick_cpu_of(rq);
-    let prev_on_sch: bool = (scx_shared_class_read(prev) == lupos_scx_core_ext_class())
-        && lupos_scx_core_pick_inline_task_on_sched(sch, prev);
 
     if scx_consume_global_dsq(sch, rq) {
         return SCX_DSP_LOCAL;
     }
 
+    /*
+     * A bypass consume puts a task on the cpu being dispatched for, to run
+     * right away. That is an IMMED insert and needs only the base cap, which
+     * @sch holds here as dispatch descends into it only on such cpus. The same
+     * holds for the consume at the end of this function.
+     */
     if lupos_scx_core_pick_inline_bypass_enabled(sch) {
         /* if @sch is bypassing, only the bypass DSQs are active */
         if lupos_scx_core_bypassing(sch, cpu) {
-            if scx_consume_dispatch_q(sch, rq, lupos_scx_core_bypass_dsq(sch, cpu), 0) {
+            if scx_consume_dispatch_q(sch, rq, lupos_scx_core_bypass_dsq(sch, cpu), SCX_ENQ_IMMED as u64) {
                 return SCX_DSP_LOCAL;
             }
             return SCX_DSP_NONE;
@@ -75,7 +79,7 @@ pub unsafe fn scx_dispatch_sched(
             let seq = (*pcpu).bypass_host_seq;
             (*pcpu).bypass_host_seq = seq.wrapping_add(1);
             if seq % SCX_BYPASS_HOST_NTH as u32 == 0
-                && scx_consume_dispatch_q(sch, rq, lupos_scx_core_bypass_dsq(sch, cpu), 0)
+                && scx_consume_dispatch_q(sch, rq, lupos_scx_core_bypass_dsq(sch, cpu), SCX_ENQ_IMMED as u64)
             {
                 lupos_scx_core_pick_inline_event_sub_bypass(sch);
                 return SCX_DSP_LOCAL;
@@ -85,7 +89,7 @@ pub unsafe fn scx_dispatch_sched(
 
     /*
      * scx_rq_online() can't be used. Its cpu_active() test goes false before
-     * CPU hotplug waits for an RCU grace period, and rq_offline_scx() moves
+     * CPU hotplug waits for an RCU grace period, and handle_hotplug() moves
      * this CPU's tasks to the local DSQ only after the wait. The grace period
      * can depend on those tasks running.
      */
@@ -112,6 +116,11 @@ pub unsafe fn scx_dispatch_sched(
             (*rq).scx.sub_dispatch_prev = prev;
         }
 
+        // The dispatch so far may have dropped the rq lock.
+        let prev_on_sch = !lupos_scx_core_pick_prev_stale(rq, prev)
+            && scx_shared_class_read(prev) == lupos_scx_core_ext_class()
+            && lupos_scx_core_pick_inline_task_on_sched(sch, prev);
+
         lupos_scx_core_pick_inline_call_dispatch(sch, rq, cpu, prev, prev_on_sch);
 
         #[cfg(CONFIG_EXT_SUB_SCHED)]
@@ -121,7 +130,9 @@ pub unsafe fn scx_dispatch_sched(
 
         scx_flush_dispatch_buf(sch, rq);
 
-        if (scx_shared_flags_read(core::ptr::addr_of!((*prev).scx)) & SCX_TASK_QUEUED as u32) != 0
+        // ops.dispatch() and the flush may have dropped the rq lock.
+        if !lupos_scx_core_pick_prev_stale(rq, prev)
+            && (scx_shared_flags_read(core::ptr::addr_of!((*prev).scx)) & SCX_TASK_QUEUED as u32) != 0
             && scx_shared_slice_read(core::ptr::addr_of!((*prev).scx)) != 0 {
             return SCX_DSP_PREV;
         }
@@ -149,7 +160,7 @@ pub unsafe fn scx_dispatch_sched(
      * scheduler's ops.dispatch() doesn't yield any tasks.
      */
     if lupos_scx_core_pick_inline_bypass_enabled(sch)
-        && scx_consume_dispatch_q(sch, rq, lupos_scx_core_bypass_dsq(sch, cpu), 0)
+        && scx_consume_dispatch_q(sch, rq, lupos_scx_core_bypass_dsq(sch, cpu), SCX_ENQ_IMMED as u64)
     {
         lupos_scx_core_pick_inline_event_sub_bypass(sch);
         return SCX_DSP_LOCAL;

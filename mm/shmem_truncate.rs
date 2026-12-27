@@ -29,12 +29,13 @@ unsafe fn shmem_undo_range(inode: *mut inode, lstart: loff_t, lend: uoff_t, unfa
             let f = batch_folio(fb, i);
             if xa_is_value(f.cast()) {
                 if !unfalloc {
-                    swaps = swaps.wrapping_add(shmem_free_swap(
+                    shmem_free_swap(
                         mapping,
                         *indices.add(i),
                         end.wrapping_sub(1),
                         f.cast(),
-                    ));
+                        &mut swaps,
+                    );
                 }
                 continue;
             }
@@ -45,7 +46,7 @@ unsafe fn shmem_undo_range(inode: *mut inode, lstart: loff_t, lend: uoff_t, unfa
         }
         folio_batch_remove_exceptionals(fb);
         folio_batch_release(fb);
-        rust_shmem_cond_resched();
+        rust_shmem_cond_resched_tasks_rcu_qs();
     }
     if !unfalloc {
         let first = lstart >> RUST_SHMEM_PAGE_SHIFT;
@@ -78,7 +79,7 @@ unsafe fn shmem_undo_range(inode: *mut inode, lstart: loff_t, lend: uoff_t, unfa
     }
     index = start;
     while index < end {
-        rust_shmem_cond_resched();
+        rust_shmem_cond_resched_tasks_rcu_qs();
         if find_get_entries(mapping, &mut index, end.wrapping_sub(1), fb, indices) == 0 {
             if index == start || end != Pgoff::MAX {
                 break;
@@ -92,21 +93,27 @@ unsafe fn shmem_undo_range(inode: *mut inode, lstart: loff_t, lend: uoff_t, unfa
                 if unfalloc {
                     continue;
                 }
-                let freed =
-                    shmem_free_swap(mapping, *indices.add(i), end.wrapping_sub(1), f.cast());
-                if freed == 0 {
+                if !shmem_free_swap(
+                    mapping,
+                    *indices.add(i),
+                    end.wrapping_sub(1),
+                    f.cast(),
+                    &mut swaps,
+                ) {
                     let mut base = *indices.add(i);
                     let order = shmem_confirm_swap(mapping, base, radix_to_swp_entry(f.cast()));
+                    // Skip boundary entries when restarting the scan to avoid endless
+                    // loops after swapin failure.
                     if order > 0 {
                         base = round_down(base, order_nr(order));
                         if base < start || base.wrapping_add(order_nr(order)) > end {
+                            start = core::cmp::max(start, base.wrapping_add(order_nr(order)));
                             continue;
                         }
                     }
                     index = base;
                     break;
                 }
-                swaps = swaps.wrapping_add(freed);
                 continue;
             }
             folio_lock(f);
@@ -117,14 +124,23 @@ unsafe fn shmem_undo_range(inode: *mut inode, lstart: loff_t, lend: uoff_t, unfa
                     break;
                 }
                 vm_bug_folio!(folio_test_writeback(f), f);
-                if !folio_test_large(f) {
+                // A shared mapping can have dirty PTEs while the folio is still clean. Mark
+                // the folio dirty so a failed split cannot discard data outside the range.
+                if !unfalloc && folio_test_large(f) {
+                    folio_mark_dirty(f);
+                }
+                if unfalloc || !folio_test_large(f) {
                     truncate_inode_folio(mapping, f);
-                } else if truncate_inode_partial_folio(f, lstart, lend as loff_t)
-                    && !folio_test_large(f)
-                {
+                } else if truncate_inode_partial_folio(f, lstart, lend as loff_t) {
+                    // The folio was split. Retry the scan to find the split folios.
                     folio_unlock(f);
                     index = start;
                     break;
+                } else if !(*rust_shmem_folio_mapping_ptr(f)).is_null() {
+                    // Splitting failed, but the part in the range is already zeroed. The
+                    // folio was not dropped, so skip it when restarting the scan to avoid
+                    // retrying it forever.
+                    start = core::cmp::max(start, folio_next_index(f));
                 }
             }
             folio_unlock(f);
@@ -176,6 +192,28 @@ unsafe extern "C" fn shmem_getattr(
     }
     0
 }
+#[cfg(CONFIG_TMPFS_POSIX_ACL)]
+#[export_name = "rust_shmem_owner_shmem_set_acl"]
+unsafe extern "C" fn shmem_set_acl(
+    idmap: *mut mnt_idmap,
+    dentry: *mut dentry,
+    acl: *mut posix_acl,
+    ty: c_int,
+) -> c_int {
+    let inode = d_inode(dentry);
+    let mut mode = (*inode).i_mode;
+    if ty == RUST_SHMEM_ACL_TYPE_ACCESS as c_int {
+        let error = rust_shmem_posix_acl_equiv_mode(acl, &mut mode);
+        if error < 0 {
+            return error;
+        }
+        let error = rust_shmem_check_seals_mode((*SHMEM_I(inode)).seals, (*inode).i_mode, mode);
+        if error != 0 {
+            return error;
+        }
+    }
+    rust_shmem_simple_set_acl(idmap, dentry, acl, ty)
+}
 #[export_name = "rust_shmem_owner_shmem_setattr"]
 unsafe extern "C" fn shmem_setattr(
     idmap: *mut mnt_idmap,
@@ -190,11 +228,11 @@ unsafe extern "C" fn shmem_setattr(
     if error != 0 {
         return error;
     }
-    if (*info).seals & RUST_SHMEM_F_SEAL_EXEC as c_uint != 0
-        && (*attr).ia_valid & RUST_SHMEM_ATTR_MODE as c_uint != 0
-        && ((*inode).i_mode ^ (*attr).ia_mode) & 0o111 != 0
-    {
-        return -(RUST_SHMEM_EPERM as c_int);
+    if (*attr).ia_valid & RUST_SHMEM_ATTR_MODE as c_uint != 0 {
+        error = rust_shmem_check_seals_mode((*info).seals, (*inode).i_mode, (*attr).ia_mode);
+        if error != 0 {
+            return error;
+        }
     }
     if rust_shmem_isreg((*inode).i_mode) && (*attr).ia_valid & RUST_SHMEM_ATTR_SIZE as c_uint != 0 {
         let old = (*inode).i_size;
@@ -222,7 +260,8 @@ unsafe extern "C" fn shmem_setattr(
             if old > hole {
                 unmap_mapping_range((*inode).i_mapping, hole, 0, 1);
             }
-            if (*info).alloced != 0 {
+            // Swapin-error markers are not counted in alloced.
+            if (*info).alloced != 0 || !rust_shmem_mapping_empty((*inode).i_mapping) {
                 shmem_truncate_range(inode, new, uoff_t::MAX);
             }
             if old > hole {
@@ -275,8 +314,13 @@ unsafe extern "C" fn shmem_evict_inode(inode: *mut inode) {
             }
             spin_unlock(addr_of_mut!((*sb).shrinklist_lock));
         }
-        while !rust_shmem_list_empty(swap) {
+        // Writeout may still use the inode after swapoff has removed it from the swaplist,
+        // so always wait at least once.
+        loop {
             rust_shmem_wait_eviction(info);
+            if rust_shmem_list_empty(swap) {
+                break;
+            }
             spin_lock(addr_of_mut!(rust_shmem_data_shmem_swaplist_lock));
             if atomic_read(addr_of!((*info).stop_eviction)) == 0 {
                 list_del_init(swap);

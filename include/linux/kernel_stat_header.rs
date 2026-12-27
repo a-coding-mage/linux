@@ -96,7 +96,7 @@ pub unsafe fn kstat_cpu_irqs_sum(cpu: u32) -> ::kernel::ffi::c_ulong {
 #[cfg(all(CONFIG_NO_HZ_COMMON, CONFIG_HAVE_VIRT_CPU_ACCOUNTING_IDLE))]
 pub unsafe fn kcpustat_dyntick_start(_now: u64) {}
 #[cfg(all(CONFIG_NO_HZ_COMMON, CONFIG_HAVE_VIRT_CPU_ACCOUNTING_IDLE))]
-pub unsafe fn kcpustat_dyntick_stop(_now: u64) {}
+pub unsafe fn kcpustat_dyntick_stop(_now: u64, _tick_start: u64) {}
 #[cfg(all(CONFIG_NO_HZ_COMMON, CONFIG_HAVE_VIRT_CPU_ACCOUNTING_IDLE))]
 pub unsafe fn kcpustat_irq_enter(_now: u64) {}
 #[cfg(all(CONFIG_NO_HZ_COMMON, CONFIG_HAVE_VIRT_CPU_ACCOUNTING_IDLE))]

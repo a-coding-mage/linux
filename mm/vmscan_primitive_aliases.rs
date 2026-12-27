@@ -165,7 +165,6 @@ use b::rust_vs_try_to_unmap_flush_dirty as try_to_unmap_flush_dirty;
 use b::rust_vs___swap_entry_to_info as __swap_entry_to_info;
 use b::rust_vs_swap_cluster_get_and_lock_irq as swap_cluster_get_and_lock_irq;
 use b::rust_vs_swap_cluster_unlock_irq as swap_cluster_unlock_irq;
-use b::rust_vs___memcg1_swapout as __memcg1_swapout;
 use b::rust_vs___swap_cache_del_folio as __swap_cache_del_folio;
 use b::rust_vs_swap_writeout as swap_writeout;
 use b::rust_vs_swap_write_submit as swap_write_submit;

@@ -299,7 +299,6 @@ fn is_standalone_pb_bit(bit: pageblock_bits) -> bool {
 }
 #[inline]
 unsafe fn get_pfnblock_bitmap_bitidx(p: *const page, pfn: ULong) -> (*mut ULong, ULong) {
-    pa_vm_bug_page!(!zone_spans(rust_pa_page_zone(p), pfn), p);
     let idx = pfn_to_bitidx(p, pfn) as ULong;
     (
         get_pageblock_bitmap(p, pfn).add((idx / ULong::BITS as ULong) as usize),
@@ -496,13 +495,20 @@ unsafe fn pcp_allowed_order(order: u32) -> bool {
     }
     false
 }
+/// Set up the metadata on the head page and the tail pages.
+/// The caller must set PG_head before this.
 #[no_mangle]
-pub unsafe extern "C" fn prep_compound_page(p: *mut page, order: u32) {
-    rust_pa_set_page_head(p);
+pub unsafe extern "C" fn __prep_compound_page(p: *mut page, order: u32) {
     for i in 1..(1usize << order) {
         rust_pa_prep_compound_tail(p.add(i), p, order);
     }
     rust_pa_prep_compound_head(p, order);
+}
+/// PG_head is set non-atomically: use this when no one else can modify the page's flags.
+#[no_mangle]
+pub unsafe extern "C" fn prep_compound_page(p: *mut page, order: u32) {
+    rust_pa_set_page_head(p);
+    __prep_compound_page(p, order);
 }
 #[inline]
 unsafe fn set_buddy_order(p: *mut page, order: u32) {

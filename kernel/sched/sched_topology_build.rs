@@ -546,7 +546,12 @@ unsafe fn build_sched_domains(cpu_map: *const cpumask, attr: *mut sched_domain_a
                     sd = (*sd).parent;
                 }
                 if (*sd).flags & SD_SHARE_LLC != 0 {
-                    init_sched_domain_shared(d, sd, SD_SHARE_LLC);
+                    /*
+                     * The asym path above may have claimed a shared object on this very
+                     * domain; claiming it again overwrites sd->shared and leaks the first
+                     * reference.
+                     */
+                    if (*sd).shared.is_null() { init_sched_domain_shared(d, sd, SD_SHARE_LLC); }
                     /* Higher domains require NUMA imbalance hierarchy adjustment. */
                     if !(*sd).parent.is_null() {
                         if cfg!(CONFIG_NUMA) { adjust_numa_imbalance(sd); }
@@ -682,7 +687,13 @@ unsafe fn detach_destroy_domains(cpu_map: *const cpumask) {
     unsafe {
         let cpu = lupos_topology_build_mask_any(cpu_map) as c_int;
         if lupos_topology_build_asym_present(cpu) { lupos_topology_build_asym_dec(); }
-        if lupos_topology_build_cluster_active() { lupos_topology_build_cluster_dec(); }
+        if lupos_topology_build_cluster_active() {
+            lupos_topology_groups_rcu_read_lock();
+            let has_cluster = topology_groups_cpus(cpu_map)
+                .any(|i| !lupos_topology_lowest_flag_domain(i, SD_CLUSTER).is_null());
+            lupos_topology_groups_rcu_read_unlock();
+            if has_cluster { lupos_topology_build_cluster_dec(); }
+        }
         lupos_topology_groups_rcu_read_lock();
         for i in topology_groups_cpus(cpu_map) { cpu_attach_domain(null_mut(), &raw mut def_root_domain, i); }
         lupos_topology_groups_rcu_read_unlock();

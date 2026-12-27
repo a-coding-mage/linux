@@ -43,6 +43,7 @@ enum lupos_scx_structops_native_consts {
 	LUPOS_SCX_ST_EXIT = offsetof(struct sched_ext_ops, exit),
 	LUPOS_SCX_ST_SUB_ATTACH = offsetof(struct sched_ext_ops, sub_attach),
 	LUPOS_SCX_ST_SUB_DETACH = offsetof(struct sched_ext_ops, sub_detach),
+	LUPOS_SCX_ST_SUB_CAPS_UPDATED = offsetof(struct sched_ext_ops, sub_caps_updated),
 #ifdef CONFIG_EXT_GROUP_SCHED
 	LUPOS_SCX_ST_CGROUP_INIT = offsetof(struct sched_ext_ops, cgroup_init),
 	LUPOS_SCX_ST_CGROUP_EXIT = offsetof(struct sched_ext_ops, cgroup_exit),
@@ -52,7 +53,6 @@ enum lupos_scx_structops_native_consts {
 #ifdef CONFIG_EXT_SUB_SCHED
 	LUPOS_SCX_ST_SUB_CGROUP_ID = offsetof(struct sched_ext_ops, sub_cgroup_id),
 	LUPOS_SCX_ST_DISPATCH = offsetof(struct sched_ext_ops, dispatch),
-	LUPOS_SCX_ST_SUB_CAPS_UPDATED = offsetof(struct sched_ext_ops, sub_caps_updated),
 #endif
 };
 
@@ -105,6 +105,7 @@ void lupos_scx_st_set_hotplug_seq(void *kdata, u64 value);
 void lupos_scx_st_set_cid_shard_size(void *kdata, u32 value);
 void lupos_scx_st_set_rescue_bandwidth_ppt(void *kdata, u32 value);
 void lupos_scx_st_set_rescue_quantum_us(void *kdata, u32 value);
+bool lupos_scx_st_jit_private_stack(void);
 bool lupos_scx_st_prog_sleepable(const struct bpf_prog *prog);
 #ifdef CONFIG_EXT_SUB_SCHED
 void lupos_scx_st_set_sub_cgroup_id(void *kdata, u64 value);
@@ -135,6 +136,8 @@ bool lupos_scx_st_in_idle(u32 kfunc_id);
 bool lupos_scx_st_in_any(u32 kfunc_id);
 bool lupos_scx_st_in_cpu_only(u32 kfunc_id);
 bool lupos_scx_st_in_cid(u32 kfunc_id);
+bool lupos_scx_st_in_no_tracing(u32 kfunc_id);
+bool lupos_scx_st_in_no_sub_caps(u32 kfunc_id);
 enum bpf_prog_type lupos_scx_st_prog_type(const struct bpf_prog *prog);
 const struct bpf_struct_ops *lupos_scx_st_prog_ops(const struct bpf_prog *prog);
 const struct bpf_struct_ops *lupos_scx_st_cpu_ops(void);

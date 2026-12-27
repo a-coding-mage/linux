@@ -42,6 +42,7 @@ struct scx_tid_alloc {
 struct scx_dump_data {
 	s32			cpu;
 	bool			first;
+	bool			busy;
 	s32			cursor;
 	struct seq_buf		*s;
 	const char		*prefix;
@@ -169,6 +170,10 @@ unsigned int lupos_scx_core_bypass_lb_intv_us_read_once(void);
 unsigned int lupos_scx_core_slice_bypass_us_read_once(void);
 /* F12 requested additive primitives over F00's existing single native slots. */
 struct mutex *lupos_scx_core_enable_mutex(void);
+bool lupos_scx_core_task_switch_enabled_acquire(void);
+void lupos_scx_core_task_switch_enabled_release(void);
+void lupos_scx_core_task_switch_enabled_clear(void);
+void lupos_scx_core_warn_task_switch_enabled(void);
 void lupos_scx_core_switching_all_write_once(bool value);
 void lupos_scx_core_init_task_enabled_write(bool value);
 void lupos_scx_core_cgroup_enabled_write(bool value);

@@ -31,7 +31,7 @@ pub(super) unsafe extern "C" fn init_setup(value: *mut c_char) -> c_int {
     // canonical INIT_ENV_ARG_LIMIT as the original C declaration.
     unsafe {
         execute_command = value;
-        for index in 1..bindings::RUST_INIT_MAIN_MAX_INIT_ARGS as usize {
+        for index in 1..=bindings::RUST_INIT_MAIN_MAX_INIT_ARGS as usize {
             argv_init[index] = core::ptr::null();
         }
     }
@@ -50,7 +50,7 @@ pub(super) unsafe extern "C" fn rdinit_setup(value: *mut c_char) -> c_int {
     unsafe {
         ramdisk_execute_command = value;
         ramdisk_execute_command_set = true;
-        for index in 1..bindings::RUST_INIT_MAIN_MAX_INIT_ARGS as usize {
+        for index in 1..=bindings::RUST_INIT_MAIN_MAX_INIT_ARGS as usize {
             argv_init[index] = core::ptr::null();
         }
     }

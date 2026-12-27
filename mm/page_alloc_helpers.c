@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "page_alloc_bindings.h"
+#include <linux/crash_dump.h>
 /* Native registration and static lock/percpu initialization retain compiler ABI. */
 DEFINE_MUTEX(pcp_batch_high_lock);
 DEFINE_MUTEX(pcpu_drain_mutex);
@@ -128,7 +129,8 @@ bool rust_pa_numa_stat_enabled(void) {
 int rust_pa_numa_node_id(void) { return numa_node_id(); }
 bool rust_pa_kswapd_test_hopeless(struct pglist_data *p) { return kswapd_test_hopeless(p); }
 void rust_pa_kswapd_clear_hopeless(struct pglist_data *p) { kswapd_clear_hopeless(p, KSWAPD_CLEAR_HOPELESS_PCP); }
-int rust_pa_next_memory_node(int n) { return next_memory_node(n); }
+bool rust_pa_many_memory_nodes(void) { return num_node_state(N_MEMORY) > 1; }
+bool rust_pa_is_kdump_kernel(void) { return is_kdump_kernel(); }
 unsigned int rust_pa_online_nodes(void) { return nr_online_nodes; }
 struct page *rust_pa_folio_page(struct folio *f) { return &f->page; }
 unsigned int rust_pa_folio_order(struct folio *f) { return folio_order(f); }

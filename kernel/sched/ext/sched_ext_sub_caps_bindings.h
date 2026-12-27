@@ -49,4 +49,5 @@ s32 lupos_scx_sub_caps_locked(u64 id, u64 caps, struct scx_cmask *out, const str
 struct scx_pshard **lupos_scx_sub_acquire_pshards(struct scx_sched *sch);
 const struct scx_cid_shard *lupos_scx_sub_shard_range_all(s32 index);
 void lupos_scx_sub_exit_bstr(struct scx_sched *child, struct scx_sched *parent, char *fmt, unsigned long long *data, u32 size);
+bool lupos_scx_sub_unlikely_grant_aborting(bool condition);
 #endif

@@ -64,7 +64,8 @@ void lupos_kthread_free_cpumask(struct lupos_kthread_cpumask *storage) { free_cp
 struct cpumask *lupos_kthread_cpumask_ptr(struct lupos_kthread_cpumask *storage) { return storage->mask; }
 void lupos_kthread_cpumask_and(struct cpumask *dst, const struct cpumask *a, const struct cpumask *b)
 { cpumask_and(dst, a, b); }
-bool lupos_kthread_cpumask_empty(const struct cpumask *mask) { return cpumask_empty(mask); }
+bool lupos_kthread_cpumask_any_online(const struct cpumask *mask)
+{ return cpumask_intersects(mask, cpu_online_mask); }
 void lupos_kthread_cpumask_copy(struct cpumask *dst, const struct cpumask *src) { cpumask_copy(dst, src); }
 void lupos_kthread_raw_lock_init(raw_spinlock_t *lock) { raw_spin_lock_init(lock); }
 void lupos_kthread_lockdep_class(raw_spinlock_t *lock, struct lock_class_key *key, const char *name)

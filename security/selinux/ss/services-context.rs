@@ -188,6 +188,8 @@ unsafe fn security_context_to_sid_core(text: *const c_char, len: u32,
                     ctx.str_ = null_mut();
                 }
                 lupos_services_context_destroy(addr_of_mut!(ctx));
+                // string_to_context_struct() changed the copy, restore it.
+                core::ptr::copy_nonoverlapping(text, copy, len as usize);
                 continue;
             }
             lupos_services_context_destroy(addr_of_mut!(ctx));

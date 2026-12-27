@@ -56,8 +56,13 @@ pub unsafe extern "C" fn __filemap_remove_folio(folio: *mut folio, shadow: *mut 
     filemap_unaccount_folio(mapping, folio);
     page_cache_delete(mapping, folio, shadow);
 }
-unsafe fn filemap_free_folio(mapping: *const address_space, folio: *mut folio) {
-    if let Some(free_folio) = (*mapping_aops(mapping)).free_folio {
+/// Drops the page cache's references. `free_folio` must have been read while the mapping
+/// was still locked: the mapping may be gone by now.
+unsafe fn filemap_free_folio(
+    free_folio: Option<unsafe extern "C" fn(*mut folio)>,
+    folio: *mut folio,
+) {
+    if let Some(free_folio) = free_folio {
         free_folio(folio);
     }
     folio_put_refs(folio, folio_nr_pages(folio) as c_int);
@@ -73,8 +78,9 @@ pub unsafe extern "C" fn filemap_remove_folio(folio: *mut folio) {
     if mapping_shrinkable(mapping) {
         inode_lru_list_add(mapping_host(mapping));
     }
+    let free_folio = (*mapping_aops(mapping)).free_folio;
     spin_unlock(inode_lock_ptr(mapping_host(mapping)));
-    filemap_free_folio(mapping, folio);
+    filemap_free_folio(free_folio, folio);
 }
 unsafe fn page_cache_delete_batch(mapping: *mut address_space, fbatch: *mut folio_batch) {
     let mut xas = rust_filemap_xa_state(mapping_i_pages(mapping), folio_index((*fbatch).folios[0]));
@@ -124,9 +130,10 @@ pub unsafe extern "C" fn delete_from_page_cache_batch(
     if mapping_shrinkable(mapping) {
         inode_lru_list_add(mapping_host(mapping));
     }
+    let free_folio = (*mapping_aops(mapping)).free_folio;
     spin_unlock(inode_lock_ptr(mapping_host(mapping)));
     for i in 0..folio_batch_count(fbatch) as usize {
-        filemap_free_folio(mapping, folio_batch_entry(fbatch, i));
+        filemap_free_folio(free_folio, folio_batch_entry(fbatch, i));
     }
 }
 #[no_mangle]

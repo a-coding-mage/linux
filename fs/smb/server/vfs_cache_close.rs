@@ -25,7 +25,7 @@ unsafe fn __ksmbd_remove_fd(ft: *mut ksmbd_file_table, fp: *mut ksmbd_file) {
     rvc_list_del_init(addr_of_mut!((*fp).node));
     up_write(addr_of_mut!((*(*fp).f_ci).m_lock));
 
-    if !has_file_id((*fp).volatile_id) {
+    if ft.is_null() || !has_file_id((*fp).volatile_id) {
         return;
     }
 
@@ -37,9 +37,7 @@ unsafe fn __ksmbd_remove_fd(ft: *mut ksmbd_file_table, fp: *mut ksmbd_file) {
 unsafe fn __ksmbd_close_fd(ft: *mut ksmbd_file_table, fp: *mut ksmbd_file) {
     fd_limit_close();
     ksmbd_remove_durable_fd(fp);
-    if !ft.is_null() {
-        __ksmbd_remove_fd(ft, fp);
-    }
+    __ksmbd_remove_fd(ft, fp);
 
     close_id_del_oplock(fp);
     let filp = (*fp).filp;
@@ -99,16 +97,22 @@ unsafe fn __ksmbd_close_fd(ft: *mut ksmbd_file_table, fp: *mut ksmbd_file) {
         ksmbd_free_work_struct(cn_work);
     }
 
-    // A disconnected durable handle has already dropped this connection
-    // reference in session_fd_check(). Other handles still own it here.
+    // A disconnected durable handle has already dropped these references in
+    // session_fd_check(). Other handles still own them here.
     if !(*fp).conn.is_null() {
+        rvc_atomic_dec(addr_of_mut!((*(*fp).conn).stats.open_files_count));
         ksmbd_conn_put((*fp).conn);
         (*fp).conn = null_mut();
+    }
+    if !(*fp).tcon.is_null() {
+        ksmbd_tree_connect_put((*fp).tcon);
+        (*fp).tcon = null_mut();
     }
 
     if ksmbd_stream_fd(fp) {
         kfree((*fp).stream.name.cast());
     }
+    rvc_share_config_put((*fp).share_conf);
     kfree((*fp).owner.name.cast());
     kmem_cache_free(filp_cache, fp.cast());
 }
@@ -208,15 +212,13 @@ unsafe fn __ksmbd_lookup_fd(ft: *mut ksmbd_file_table, id: u64) -> *mut ksmbd_fi
 }
 
 unsafe fn __put_fd_final(work: *mut ksmbd_work, fp: *mut ksmbd_file) {
-    // Detached durable handles are no longer counted by any connection.
-    // A final put from an unrelated inode walker must not decrement its
-    // connection's open-file counter or use its file table.
-    if (*fp).conn.is_null() {
-        __ksmbd_close_fd(null_mut(), fp);
-        return;
-    }
-    __ksmbd_close_fd(addr_of_mut!((*(*work).sess).file_table), fp);
-    rvc_atomic_dec(addr_of_mut!((*(*work).conn).stats.open_files_count));
+    // A detached durable handle isn't in this session's file table.
+    let ft = if (*fp).conn.is_null() {
+        null_mut()
+    } else {
+        addr_of_mut!((*(*work).sess).file_table)
+    };
+    __ksmbd_close_fd(ft, fp);
 }
 
 unsafe fn set_close_state_blocked_works(fp: *mut ksmbd_file) {
@@ -253,6 +255,26 @@ pub unsafe extern "C" fn ksmbd_wake_session_blocked_works(sess: *mut ksmbd_sessi
         id = id.wrapping_add(1);
     }
     rvc_read_unlock(addr_of_mut!((*ft).lock));
+}
+
+/// Remove a reopened durable handle from the session file table after its
+/// CREATE failed.
+///
+/// The reopen publishes `fp` in this table without a reference for the entry,
+/// so another holder of a global-table reference could free it with the entry
+/// still there. The caller still holds its references. Every path that removes
+/// the id before the final put also clears it under the table's lock, so a
+/// valid id is still the entry of `fp`.
+#[no_mangle]
+pub unsafe extern "C" fn ksmbd_unpublish_reopened_fd(work: *mut ksmbd_work, fp: *mut ksmbd_file) {
+    let ft = addr_of_mut!((*(*work).sess).file_table);
+
+    rvc_write_lock(addr_of_mut!((*ft).lock));
+    if has_file_id((*fp).volatile_id) {
+        idr_remove((*ft).idr, (*fp).volatile_id as c_ulong);
+        (*fp).volatile_id = KSMBD_NO_FID as u64;
+    }
+    rvc_write_unlock(addr_of_mut!((*ft).lock));
 }
 
 #[no_mangle]
@@ -409,18 +431,40 @@ pub unsafe extern "C" fn ksmbd_has_other_active_fd(fp: *mut ksmbd_file) -> bool 
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn ksmbd_lookup_fd_app_instance_id(
+pub unsafe extern "C" fn ksmbd_app_instance_id_matches(
+    work: *mut ksmbd_work,
+    fp: *mut ksmbd_file,
+) -> bool {
+    // Keep the current connection and share alive across the comparison.
+    rvc_spin_lock(addr_of_mut!((*fp).f_lock));
+    let matches = rvc_read_fstate(fp) == FP_INITED as c_uint
+        && !(*fp).conn.is_null()
+        && !(*fp).share_conf.is_null()
+        && strcmp((*(*fp).share_conf).name, (*(*(*work).tcon).share_conf).name) == 0
+        && memcmp(
+            addr_of!((*(*fp).conn).ClientGUID).cast(),
+            addr_of!((*(*work).conn).ClientGUID).cast(),
+            SMB2_CLIENT_GUID_SIZE as _,
+        ) != 0;
+    rvc_spin_unlock(addr_of_mut!((*fp).f_lock));
+    matches
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ksmbd_lookup_fd_app_instance_id_next(
     app_instance_id: *mut c_char,
+    cursor: *mut c_int,
 ) -> *mut ksmbd_file {
-    let mut id: u32 = 0;
+    let mut found: *mut ksmbd_file = null_mut();
+    let mut id = *cursor;
+
     rvc_read_lock(addr_of_mut!(global_ft.lock));
-    let mut fp;
     loop {
-        fp = idr_get_next(global_ft.idr, &mut id as *mut u32 as *mut c_int)
-            .cast::<ksmbd_file>();
+        let fp = idr_get_next(global_ft.idr, addr_of_mut!(id)).cast::<ksmbd_file>();
         if fp.is_null() {
             break;
         }
+        *cursor = id.wrapping_add(1);
         if (*fp).has_app_instance_id
             && memcmp(
                 addr_of!((*fp).app_instance_id).cast(),
@@ -428,50 +472,25 @@ pub unsafe extern "C" fn ksmbd_lookup_fd_app_instance_id(
                 SMB2_CREATE_GUID_SIZE as _,
             ) == 0
         {
-            fp = ksmbd_fp_get(fp);
-            break;
+            found = ksmbd_fp_get(fp);
+            if !found.is_null() {
+                break;
+            }
         }
         id = id.wrapping_add(1);
     }
     rvc_read_unlock(addr_of_mut!(global_ft.lock));
-    fp
+    found
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn ksmbd_close_fd_app_instance_id(
-    app_instance_id: *mut c_char,
+    work: *mut ksmbd_work,
+    fp: *mut ksmbd_file,
+    closed: *mut bool,
 ) -> c_int {
-    let fp = ksmbd_lookup_fd_app_instance_id(app_instance_id);
-    if fp.is_null() {
-        return 0;
-    }
-
-    let opinfo = opinfo_get(fp);
-    if opinfo.is_null() {
-        ksmbd_put_durable_fd(fp);
-        return 0;
-    }
-
-    down_read(addr_of_mut!((*(*fp).f_ci).m_lock));
-    if (*opinfo).conn.is_null() {
-        up_read(addr_of_mut!((*(*fp).f_ci).m_lock));
-        opinfo_put(opinfo);
-        ksmbd_put_durable_fd(fp);
-        return 0;
-    }
-
-    let ft = addr_of_mut!((*(*opinfo).sess).file_table);
-    let mut n_to_drop = 0;
-    rvc_write_lock(addr_of_mut!((*ft).lock));
-    if (*fp).f_state == FP_INITED as c_uint && has_file_id((*fp).volatile_id) {
-        idr_remove((*ft).idr, (*fp).volatile_id as c_ulong);
-        (*fp).volatile_id = KSMBD_NO_FID as u64;
-        n_to_drop = ksmbd_mark_fp_closed(fp);
-    }
-    rvc_write_unlock(addr_of_mut!((*ft).lock));
-    up_read(addr_of_mut!((*(*fp).f_ci).m_lock));
-    opinfo_put(opinfo);
-
+    *closed = false;
+    let n_to_drop = close_app_instance_claim(work, fp);
     if n_to_drop == 0 {
         ksmbd_put_durable_fd(fp);
         return 0;
@@ -481,13 +500,70 @@ pub unsafe extern "C" fn ksmbd_close_fd_app_instance_id(
     rvc_list_del_init(addr_of_mut!((*fp).node));
     up_write(addr_of_mut!((*(*fp).f_ci).m_lock));
 
+    *closed = true;
     if rvc_atomic_sub_and_test(n_to_drop, addr_of_mut!((*fp).refcount)) {
-        if !(*fp).conn.is_null() {
-            rvc_atomic_dec(addr_of_mut!((*(*fp).conn).stats.open_files_count));
-        }
         __ksmbd_close_fd(null_mut(), fp);
     }
     0
+}
+
+// Unpublish fp from its owner's file table and mark it closed. Returns the
+// number of references to drop, or zero when there is nothing to close.
+unsafe fn close_app_instance_claim(work: *mut ksmbd_work, fp: *mut ksmbd_file) -> c_int {
+    let m_lock = addr_of_mut!((*(*fp).f_ci).m_lock);
+    let opinfo = opinfo_get(fp);
+    if opinfo.is_null() {
+        return 0;
+    }
+
+    down_read(m_lock);
+    if (*opinfo).conn.is_null() {
+        up_read(m_lock);
+        opinfo_put(opinfo);
+        return 0;
+    }
+    // opinfo.sess has no reference and m_lock does not keep it alive: the owner
+    // can be torn down while only fp is held here. Look the owner up by id to
+    // take a real reference.
+    let session_id = (*opinfo).session_id;
+    up_read(m_lock);
+
+    // destroy_previous_session() takes m_lock under sessions_table_lock.
+    let sess = ksmbd_session_lookup_slowpath(session_id);
+    if sess.is_null() {
+        opinfo_put(opinfo);
+        return 0;
+    }
+
+    down_read(m_lock);
+    if (*opinfo).sess != sess {
+        up_read(m_lock);
+        ksmbd_user_session_put(sess);
+        opinfo_put(opinfo);
+        return 0;
+    }
+
+    let ft = addr_of_mut!((*sess).file_table);
+    let mut n_to_drop = 0;
+    rvc_write_lock(addr_of_mut!((*ft).lock));
+    // destroy_previous_session() may already have detached the table, and a new
+    // session could reuse the old id and address. Only remove fp if this table
+    // still publishes it.
+    if !(*ft).idr.is_null()
+        && (*fp).f_state == FP_INITED as c_uint
+        && has_file_id((*fp).volatile_id)
+        && idr_find((*ft).idr, (*fp).volatile_id as c_ulong).cast::<ksmbd_file>() == fp
+        && ksmbd_app_instance_id_matches(work, fp)
+    {
+        idr_remove((*ft).idr, (*fp).volatile_id as c_ulong);
+        (*fp).volatile_id = KSMBD_NO_FID as u64;
+        n_to_drop = ksmbd_mark_fp_closed(fp);
+    }
+    rvc_write_unlock(addr_of_mut!((*ft).lock));
+    up_read(m_lock);
+    ksmbd_user_session_put(sess);
+    opinfo_put(opinfo);
+    n_to_drop
 }
 
 #[no_mangle]

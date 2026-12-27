@@ -18,6 +18,7 @@
 #include "vfs.h"
 #include "connection.h"
 #include "misc.h"
+#include "mgmt/share_config.h"
 #include "mgmt/tree_connect.h"
 #include "mgmt/user_session.h"
 #include "mgmt/user_config.h"
@@ -46,7 +47,6 @@ void rvc_atomic_dec(atomic_t *v);
 bool rvc_atomic_inc_not_zero(atomic_t *v);
 bool rvc_atomic_dec_and_test(atomic_t *v);
 bool rvc_atomic_sub_and_test(int i, atomic_t *v);
-void rvc_atomic_sub(int i, atomic_t *v);
 void rvc_atomic_long_set(atomic_long_t *v, long i);
 long rvc_atomic_long_dec_return(atomic_long_t *v);
 void rvc_atomic_long_inc(atomic_long_t *v);
@@ -113,6 +113,7 @@ void rvc_debug_reconnect(const char *name);
 void rvc_err_durable(void *conn, void *tcon);
 void rvc_err_in_use(unsigned long long id);
 void rvc_err_cache(void);
+void rvc_share_config_put(struct ksmbd_share_config *share);
 
 /* Clang evaluates target endian/GFP/cache macros, bindgen owns the values. */
 static const unsigned long RVC_GOLDEN_RATIO_PRIME = GOLDEN_RATIO_PRIME;
@@ -123,6 +124,8 @@ static const unsigned int RVC_GFP_KERNEL = GFP_KERNEL;
 static const unsigned int RVC_GFP_NOWAIT = GFP_NOWAIT;
 static const slab_flags_t RVC_SLAB_HWCACHE_ALIGN = SLAB_HWCACHE_ALIGN;
 static const unsigned int RVC_DELETE_ON_CLOSE = FILE_DELETE_ON_CLOSE_LE;
+static const unsigned int RVC_SHARE_CHECKED_ACCESS = FILE_SHARE_CHECKED_ACCESS_LE;
+static const unsigned int RVC_TREE_CONNECTED = TREE_CONNECTED;
 static const unsigned int RVC_SHARE_DELETE = FILE_SHARE_DELETE_LE;
 static const unsigned int RVC_LEASE_HANDLE_LE = SMB2_LEASE_HANDLE_CACHING_LE;
 static const unsigned int RVC_DURABLE_FLAG = KSMBD_GLOBAL_FLAG_DURABLE_HANDLE;

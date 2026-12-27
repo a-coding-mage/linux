@@ -107,8 +107,9 @@ bool lupos_scx_core_task_on_cpu(struct rq *rq, struct task_struct *p);
  * refcounted interrupt semantics must not be replaced by saved-flags leaves. */
 void lupos_scx_core_task_post_fork_publish(struct task_struct *p);
 void lupos_scx_core_task_post_fork_publish_body(struct task_struct *p);
-void lupos_scx_core_task_dead_unpublish(struct task_struct *p);
-void lupos_scx_core_task_dead_unpublish_body(struct task_struct *p);
+bool lupos_scx_core_task_dead_unpublish(struct task_struct *p);
+void lupos_scx_core_task_assert_reset_rq(struct rq *rq);
+bool lupos_scx_core_task_dead_unpublish_body(struct task_struct *p);
 void lupos_scx_core_task_tid_remove(struct task_struct *p);
 void lupos_scx_core_task_assert_reweight_rq(struct task_struct *p);
 unsigned long lupos_scx_core_task_scale_load_down(unsigned long weight);

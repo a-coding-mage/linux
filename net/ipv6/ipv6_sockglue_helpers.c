@@ -12,9 +12,7 @@ struct user_namespace *rust_ip6_user_ns(struct net *net) { return net->user_ns; 
 int rust_ip6_optmem_max(struct net *net) { return READ_ONCE(net->core.sysctl_optmem_max); }
 int rust_ip6_default_hoplimit(struct net *net) { return READ_ONCE(net->ipv6.devconf_all->hop_limit); }
 unsigned int rust_ip6_sk_type(struct sock *sk) { return sk->sk_type; }
-unsigned int rust_ip6_sk_protocol(struct sock *sk) { return sk->sk_protocol; }
 unsigned int rust_ip6_sk_state(struct sock *sk) { return sk->sk_state; }
-unsigned int rust_ip6_sk_family(struct sock *sk) { return sk->sk_family; }
 unsigned int rust_ip6_inet_num(struct sock *sk) { return inet_sk(sk)->inet_num; }
 unsigned int rust_ip6_inet_daddr(struct sock *sk) { return inet_sk(sk)->inet_daddr; }
 int rust_ip6_bound_dev(struct sock *sk) { return READ_ONCE(sk->sk_bound_dev_if); }
@@ -22,15 +20,9 @@ u32 rust_ip6_mark(struct sock *sk) { return sk->sk_mark; }
 struct in6_addr *rust_ip6_daddr(struct sock *sk) { return &sk->sk_v6_daddr; }
 bool rust_ip6_only(struct sock *sk) { return ipv6_only_sock(sk); }
 void rust_ip6_set_only(struct sock *sk, bool val) { sk->sk_ipv6only = val; }
-struct proto *rust_ip6_prot(struct sock *sk) { return sk->sk_prot; }
-void rust_ip6_set_prot(struct sock *sk, struct proto *p) { WRITE_ONCE(sk->sk_prot, p); }
-void rust_ip6_set_ops(struct sock *sk, const struct proto_ops *p) { WRITE_ONCE(sk->sk_socket->ops, p); }
-void rust_ip6_set_family(struct sock *sk, unsigned short family) { WRITE_ONCE(sk->sk_family, family); }
-int rust_ip6_udp_pending(struct sock *sk) { return udp_sk(sk)->pending; }
 u32 rust_ip6_pmtu_cookie(struct sock *sk) { return inet_csk(sk)->icsk_pmtu_cookie; }
 void rust_ip6_set_ext_hdr_len(struct sock *sk, u16 len) { inet_csk(sk)->icsk_ext_hdr_len = len; }
 void rust_ip6_sync_mss(struct sock *sk, u32 cookie) { inet_csk(sk)->icsk_sync_mss(sk, cookie); }
-void rust_ip6_set_af_ops(struct sock *sk, const struct inet_connection_sock_af_ops *p) { WRITE_ONCE(inet_csk(sk)->icsk_af_ops, p); }
 u32 rust_ip6_psp_overhead(struct sock *sk) { return psp_sk_overhead(sk); }
 bool rust_ip6_test_bit(struct sock *sk, int bit) { return test_bit(bit, &inet_sk(sk)->inet_flags); }
 void rust_ip6_assign_bit(struct sock *sk, int bit, bool val) { assign_bit(bit, &inet_sk(sk)->inet_flags, val); }
@@ -67,11 +59,8 @@ void rust_ip6_errqueue_purge(struct sock *sk) { skb_errqueue_purge(&sk->sk_error
 int rust_ip6_l3master(struct net_device *dev) { return l3mdev_master_ifindex_rcu(dev); }
 void rust_ip6_dev_put(struct net_device *dev) { dev_put(dev); }
 bool rust_ip6_dev_equal(struct sock *sk, int ifindex) { return sk_dev_equal_l3scope(sk, ifindex); }
-bool rust_ip6_v4mapped(const struct in6_addr *addr) { return ipv6_addr_v4mapped(addr); }
 bool rust_ip6_autoflowlabel(struct net *net, struct sock *sk) { return ip6_autoflowlabel(net, sk); }
-void rust_ip6_module_put(void) { module_put(THIS_MODULE); }
 int rust_ip6_xfrm_policy(struct sock *sk, int optname, sockptr_t optval, int optlen) { return xfrm_user_policy(sk, optname, optval, optlen); }
 int rust_ip6_get_user_int(int __user *p, int *v) { return get_user(*v, p); }
 int rust_ip6_put_user_int(int __user *p, int v) { return put_user(v, p); }
-void rust_ip6_prot_inuse_add(struct net *net, struct proto *prot, int val) { sock_prot_inuse_add(net, prot, val); }
 int rust_ip6_set_addr_preferences(struct sock *sk, int val) { return ip6_sock_set_addr_preferences(sk, val); }

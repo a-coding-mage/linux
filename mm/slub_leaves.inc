@@ -221,14 +221,14 @@ RSL_LEAF(void, debug_check_no_locks_freed, (const void *p, unsigned long z), deb
 RSL_LEAF(void, debug_check_no_obj_freed, (const void *p, unsigned long z), debug_check_no_obj_freed(p, z);)
 RSL_LEAF(void, kcsan_check_free, (const void *p, size_t z), __kcsan_check_access(p, z, KCSAN_ACCESS_WRITE | KCSAN_ACCESS_ASSERT);)
 RSL_LEAF(bool, kfence_free, (void *p), return kfence_free(p);)
-RSL_LEAF(bool, kasan_slab_pre_free, (struct kmem_cache *s, void *p), return kasan_slab_pre_free(s, p);)
+RSL_LEAF(bool, kasan_slab_pre_free, (struct kmem_cache *s, void *p, bool after_rcu_delay), return kasan_slab_pre_free(s, p, after_rcu_delay);)
 RSL_LEAF(bool, kasan_slab_free, (struct kmem_cache *s, void *p, bool i, bool a, bool r), return kasan_slab_free(s, p, i, a, r);)
 RSL_LEAF(void *, kasan_init_slab_obj, (struct kmem_cache *s, void *p), return kasan_init_slab_obj(s, p);)
 RSL_LEAF(void, kasan_unpoison_new_object, (struct kmem_cache *s, void *p), kasan_unpoison_new_object(s, p);)
 RSL_LEAF(void, kasan_poison_new_object, (struct kmem_cache *s, void *p), kasan_poison_new_object(s, p);)
+RSL_LEAF(void, kasan_mark_rcu_free_pending, (void *p), kasan_mark_rcu_free_pending(p);)
 #ifdef CONFIG_SLUB_RCU_DEBUG
 RSL_LEAF(void *, kmalloc_rcu_delayed, (void), return kmalloc_obj(struct rcu_delayed_free, GFP_NOWAIT);)
-RSL_LEAF(void, kasan_record_aux_stack, (void *p), kasan_record_aux_stack(p);)
 #endif
 RSL_LEAF(int, printk, (const char *fmt, ...), va_list args; int r; va_start(args, fmt); r = vprintk(fmt, args); va_end(args); return r;)
 RSL_LEAF(unsigned int, read_uint, (const unsigned int *p), return READ_ONCE(*p);)

@@ -10,7 +10,6 @@ int lupos_scx_core_pt_select_task_rq_body(struct task_struct *p, int prev_cpu,
 void lupos_scx_core_pt_task_woken_body(struct rq *rq, struct task_struct *p);
 void lupos_scx_core_pt_set_cpus_allowed_body(struct task_struct *p,
                                           struct affinity_context *ac);
-void lupos_scx_core_pt_rq_online_body(struct rq *rq);
 void lupos_scx_core_pt_rq_offline_body(struct rq *rq);
 bool lupos_scx_core_pt_check_timeouts_locked_body(struct rq *rq);
 void lupos_scx_core_pt_watchdog_work_body(struct work_struct *work);
@@ -49,7 +48,8 @@ void lupos_scx_core_pt_call_cpu_online(struct scx_sched *sch, s32 cpu_or_cid);
 void lupos_scx_core_pt_call_cpu_offline(struct scx_sched *sch, s32 cpu_or_cid);
 void lupos_scx_core_pt_exit_hotplug(struct scx_sched *sch, s32 cpu, bool online);
 void lupos_scx_core_pt_rescue_flush(struct rq *rq);
-bool lupos_scx_core_pt_cpu_active(s32 cpu);
+void lupos_scx_core_pt_set_offline(struct rq *rq);
+void lupos_scx_core_pt_set_online(struct rq *rq);
 void lupos_scx_core_pt_offline_cycle_task(struct task_struct *p);
 void lupos_scx_core_pt_assign_online_cid(struct scx_cmask *mask, s32 cid, bool online);
 bool lupos_scx_core_pt_check_timeouts_locked(struct rq *rq);
@@ -57,7 +57,7 @@ struct scx_sched *lupos_scx_core_pt_timeout_root_bh(void);
 struct task_struct *lupos_scx_core_pt_runnable_task(struct list_head *node);
 bool lupos_scx_core_pt_unlikely_task_timeout(struct scx_sched *sch,
                                            unsigned long last_runnable);
-struct scx_dispatch_q *lupos_scx_core_pt_task_dsq_read_once(struct task_struct *p);
+struct scx_sched *lupos_scx_core_pt_exec_sched(struct task_struct *p, struct rq *rq);
 u32 lupos_scx_core_pt_duration_ms(unsigned long last);
 void lupos_scx_core_pt_exit_task_stall(struct scx_sched *sch, struct rq *rq,
                                      struct task_struct *p, u32 dur_ms);

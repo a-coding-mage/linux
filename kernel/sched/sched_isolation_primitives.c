@@ -95,6 +95,17 @@ void lupos_isolation_enable(void)
 	static_branch_enable(&housekeeping_overridden);
 }
 
+void lupos_isolation_enable_cpuslocked(void)
+{
+	static_branch_enable_cpuslocked(&housekeeping_overridden);
+}
+
+void lupos_isolation_assert_publish_locks(void)
+{
+	lockdep_assert_cpus_held();
+	lockdep_assert_cpuset_lock_held();
+}
+
 struct cpumask *lupos_isolation_mask_dereference(enum hk_type type)
 {
 	/* Keep conditional evaluation of the Rust predicate inside the macro. */

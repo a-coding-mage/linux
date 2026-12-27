@@ -146,25 +146,13 @@ pub unsafe extern "C" fn __mmdrop(mm: *mut mm_struct) {
     free_mm(mm);
 }
 
-unsafe extern "C" fn mmdrop_async_fn(work: *mut work_struct) {
-    __mmdrop(rust_fork_mm_work_to_mm(work));
-}
-
-unsafe fn mmdrop_async(mm: *mut mm_struct) {
-    if rust_fork_mm_atomic_dec_and_test(rust_fork_mm_mm_mm_count(mm)) {
-        let work = rust_fork_mm_mm_async_put_work(mm);
-        rust_fork_mm_init_drop_work(work, Some(mmdrop_async_fn));
-        rust_fork_mm_schedule_work(work);
-    }
-}
-
 unsafe fn free_signal_struct(sig: *mut signal_struct) {
     rust_fork_mm_taskstats_tgid_free(sig);
     rust_fork_mm_autogroup_exit(sig);
     let oom_mm = *rust_fork_mm_sig_oom_mm(sig);
     // x86 pgd_dtor cannot run in softirq context; the final drop is queued.
     if !oom_mm.is_null() {
-        mmdrop_async(oom_mm);
+        rust_fork_mm_mmdrop_async(oom_mm);
     }
     rust_fork_mm_cache_free(signal_cachep, sig.cast());
 }
@@ -272,7 +260,7 @@ unsafe fn mm_init(mm: *mut mm_struct, task: *mut task_struct) -> *mut mm_struct 
     rust_fork_mm_pasid_init(mm);
     rust_fork_mm_exe_init_pointer(mm, core::ptr::null_mut());
     rust_fork_mm_notifier_init(mm);
-    rust_fork_mm_init_tlb_flush_pending(mm);
+    rust_fork_mm_init_tlb_flush(mm);
     #[cfg(all(CONFIG_TRANSPARENT_HUGEPAGE, not(CONFIG_SPLIT_PMD_PTLOCKS)))]
     {
         *rust_fork_mm_mm_pmd_huge_pte(mm) = core::ptr::null_mut();
@@ -593,11 +581,19 @@ unsafe fn dup_mm(tsk: *mut task_struct, oldmm: *mut mm_struct) -> *mut mm_struct
     if mm.is_null() {
         return core::ptr::null_mut();
     }
-    core::ptr::copy_nonoverlapping(oldmm, mm, 1);
-    if mm_init(mm, tsk).is_null() {
+    rust_fork_mm_uprobe_start_dup_mmap();
+    if rust_fork_mm_mmap_write_lock_killable(oldmm) != 0 {
+        free_mm(mm);
+        rust_fork_mm_uprobe_end_dup_mmap();
         return core::ptr::null_mut();
     }
-    rust_fork_mm_uprobe_start_dup_mmap();
+    core::ptr::copy_nonoverlapping(oldmm, mm, 1);
+    if mm_init(mm, tsk).is_null() {
+        rust_fork_mm_mmap_write_unlock(oldmm);
+        rust_fork_mm_uprobe_end_dup_mmap();
+        return core::ptr::null_mut();
+    }
+    // Drops the lock of oldmm in any case.
     let error = dup_mmap(mm, oldmm);
     if error == 0 {
         rust_fork_mm_uprobe_end_dup_mmap();
@@ -718,6 +714,7 @@ unsafe fn copy_files(clone_flags: u64, tsk: *mut task_struct, no_files: i32) -> 
     }
     if clone_flags & CLONE_FILES as u64 != 0 {
         rust_fork_mm_atomic_inc(rust_fork_mm_files_count(old));
+        *rust_fork_mm_task_files(tsk) = old;
         return 0;
     }
     let copied = dup_fd(old, core::ptr::null_mut());

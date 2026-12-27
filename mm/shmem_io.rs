@@ -266,7 +266,7 @@ unsafe extern "C" fn shmem_file_splice_read(
             );
         }
         let part = core::cmp::min(isize.wrapping_sub(*pos), size as loff_t) as usize;
-        let n;
+        let n: ssize_t;
         if !f.is_null() {
             if rust_shmem_mapping_writably_mapped(mapping) {
                 if !fallback {
@@ -280,13 +280,14 @@ unsafe extern "C" fn shmem_file_splice_read(
             folio_put(f);
             f = null_mut();
         } else {
-            n = splice_zeropage_into_pipe(pipe, *pos, part);
+            n = splice_zeropage_into_pipe(pipe, *pos, part) as ssize_t;
         }
-        if n == 0 {
+        if n <= 0 {
+            error = n as c_int;
             break;
         }
-        len = len.wrapping_sub(n);
-        total = total.wrapping_add(n);
+        len = len.wrapping_sub(n as usize);
+        total = total.wrapping_add(n as usize);
         *pos = (*pos).wrapping_add(n as loff_t);
         (*rust_shmem_file_prev_pos(input)) = *pos;
         if pipe_is_full(pipe) {
