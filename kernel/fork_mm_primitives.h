@@ -151,9 +151,6 @@ RFMM_MM_MEMBER(context_ldt, context.ldt)
 #ifdef CONFIG_SCHED_MM_CID
 RFMM_MM_MEMBER(cid_pcpu, mm_cid.pcpu)
 #endif
-#ifdef CONFIG_SCHED_CACHE
-RFMM_MM_MEMBER(sched_pcpu, sc_stat.pcpu_sched)
-#endif
 #undef RFMM_MM_MEMBER
 
 #define RFMM_VOID(name, args, call) void rust_fork_mm_##name args; void rust_fork_mm_##name args { call; }
@@ -203,8 +200,10 @@ RFMM_VOID(init_cid, (struct mm_struct *mm, struct task_struct *t), mm_init_cid(m
 #endif
 #ifdef CONFIG_SCHED_CACHE
 RFMM_RET(struct sched_cache_time __percpu *, alloc_sched_pcpu, (void), alloc_hooks(alloc_percpu_noprof(struct sched_cache_time)))
-RFMM_VOID(free_sched_pcpu, (struct sched_cache_time __percpu *pcpu), free_percpu(pcpu))
-RFMM_VOID(init_sched, (struct mm_struct *mm, struct sched_cache_time __percpu *pcpu), mm_init_sched(mm, pcpu))
+RFMM_VOID(destroy_sched, (struct mm_struct *mm), mm_destroy_sched(mm))
+RFMM_VOID(sched_cache_fork, (struct task_struct *t), sched_cache_fork(t))
+RFMM_VOID(sched_cache_fork_cleanup, (struct task_struct *t), sched_cache_fork_cleanup(t))
+RFMM_RET(int, init_sched, (struct mm_struct *mm, struct sched_cache_time __percpu *pcpu), mm_init_sched(mm, pcpu))
 #endif
 RFMM_VOID(spin_lock, (spinlock_t *l), spin_lock(l))
 RFMM_VOID(spin_unlock, (spinlock_t *l), spin_unlock(l))

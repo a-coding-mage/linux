@@ -233,7 +233,8 @@ unsafe fn pick_next_pushable_dl_task(rq: *mut b::rq) -> *mut b::task_struct {
         let mut p: *mut b::task_struct = core::ptr::null_mut();
         while !node.is_null() {
             let task = b::rust_dl_pushable_from_node(node);
-            if !b::rust_dl_task_on_cpu(rq, task) { p = task; break; }
+            // Skip tasks that cannot be migrated.
+            if !b::rust_dl_task_on_cpu(rq, task) && !b::rust_dl_is_migration_disabled(task) { p = task; break; }
             node = b::rb_next(node);
         }
         if p.is_null() { return p; }

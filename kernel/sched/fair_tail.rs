@@ -1609,7 +1609,7 @@ pub unsafe extern "C" fn pick_task_fair(
         loop {
             if (*cfs_rq).h_nr_queued != 0 {
                 if !(*cfs_rq).curr.is_null() && (*(*cfs_rq).curr).on_rq != 0 {
-                    update_curr(cfs_rq);
+                    update_curr_eevdf(cfs_rq);
                 }
                 let se = pick_next_entity(rq, true);
                 if se.is_null() {
@@ -1707,7 +1707,7 @@ unsafe extern "C" fn yield_task_fair(rq: *mut b::rq) {
         }
         clear_buddies(cfs_rq, se);
         b::update_rq_clock(rq);
-        update_curr(cfs_rq);
+        update_curr_eevdf(cfs_rq);
         b::rust_fair_rq_clock_skip_update(rq);
         if entity_eligible(cfs_rq, se) != 0 {
             (*se).vruntime = (*se).deadline;
@@ -1883,26 +1883,40 @@ unsafe fn can_migrate_llc(
         b::mig_llc
     }
 }
+// On asymmetric CPU capacity domains, do not let cache-aware balancing pull a
+// task onto a CPU it does not fit, unless it already does not fit its source.
 #[cfg(CONFIG_SCHED_CACHE)]
-unsafe fn can_migrate_llc_task(
-    src_cpu: c_int,
-    dst_cpu: c_int,
-    p: *mut b::task_struct,
-) -> b::llc_mig {
+unsafe fn task_misfits_asym_cpu(env: *mut b::lb_env, p: *mut b::task_struct) -> bool {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        let mm = (*p).mm;
-        if mm.is_null() {
+        (*(*env).sd).flags & b::RUST_FAIR_SD_ASYM_CPUCAPACITY != 0
+            && !p.is_null()
+            && task_fits_cpu(p, (*env).dst_cpu) == 0
+            && task_fits_cpu(p, (*env).src_cpu) != 0
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+unsafe fn can_migrate_llc_task(env: *mut b::lb_env, p: *mut b::task_struct) -> b::llc_mig {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        if task_misfits_asym_cpu(env, p) {
+            return b::mig_forbid;
+        }
+        let src_cpu = (*env).src_cpu;
+        let dst_cpu = (*env).dst_cpu;
+        let grp = read_once!((*p).sched_cache_grp);
+        if grp.is_null() {
             return b::mig_unrestricted;
         }
-        let cpu = read_once!((*mm).__bindgen_anon_1.sc_stat.cpu);
+        let cpu = read_once!((*grp).cpu);
         if cpu < 0 || b::rust_fair_cpus_share_cache(src_cpu, dst_cpu) {
             return b::mig_unrestricted;
         }
-        if invalid_llc_nr(mm, p, dst_cpu) || exceed_llc_capacity(mm, dst_cpu) {
-            if read_once!((*mm).__bindgen_anon_1.sc_stat.cpu) != -1 {
-                write_once!((*mm).__bindgen_anon_1.sc_stat.cpu, -1);
+        if invalid_llc_nr(grp, p, dst_cpu) || exceed_llc_capacity(grp, dst_cpu) {
+            if read_once!((*grp).cpu) != -1 {
+                write_once!((*grp).cpu, -1);
             }
             return b::mig_unrestricted;
         }
@@ -1930,6 +1944,10 @@ unsafe fn alb_break_llc(env: *mut b::lb_env) -> bool {
         if (*src_rq).nr_pref_llc_running != 0
             && (*src_rq).nr_pref_llc_running == (*src_rq).cfs.h_nr_runnable
         {
+            // Prioritize a better fitting CPU for a misfit task over its LLC.
+            if (*env).migration_type == b::migrate_misfit {
+                return false;
+            }
             if (*src_rq).nr_running <= 1 {
                 return true;
             }
@@ -1939,12 +1957,32 @@ unsafe fn alb_break_llc(env: *mut b::lb_env) -> bool {
             } else {
                 0
             };
-            if can_migrate_llc((*env).src_cpu, (*env).dst_cpu, util, false) == b::mig_forbid {
+            if task_misfits_asym_cpu(env, cur)
+                || can_migrate_llc((*env).src_cpu, (*env).dst_cpu, util, false) == b::mig_forbid
+            {
                 return true;
             }
         }
         false
     }
+}
+// True if p's preferred LLC does not match the destination CPU under
+// migrate_llc_task semantics. Active balance carries LBF_ACTIVE_LB_LLC in the
+// flags instead of overwriting migration_type.
+#[cfg(CONFIG_SCHED_CACHE)]
+unsafe fn migrate_llc_task_wrong_dst(p: *mut b::task_struct, env: *mut b::lb_env) -> bool {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        b::rust_fair_sched_cache_enabled()
+            && ((*env).migration_type == b::migrate_llc_task
+                || (*env).flags & b::RUST_FAIR_LBF_ACTIVE_LB_LLC as c_uint != 0)
+            && read_once!((*p).preferred_llc) != llc_id((*env).dst_cpu)
+    }
+}
+#[cfg(not(CONFIG_SCHED_CACHE))]
+unsafe fn migrate_llc_task_wrong_dst(_p: *mut b::task_struct, _env: *mut b::lb_env) -> bool {
+    false
 }
 #[cfg(CONFIG_SCHED_CACHE)]
 unsafe fn migrate_degrades_llc(p: *mut b::task_struct, env: *mut b::lb_env) -> bool {
@@ -1957,12 +1995,10 @@ unsafe fn migrate_degrades_llc(p: *mut b::task_struct, env: *mut b::lb_env) -> b
         {
             return false;
         }
-        if (*env).migration_type == b::migrate_llc_task
-            && read_once!((*p).preferred_llc) != llc_id((*env).dst_cpu)
-        {
+        if migrate_llc_task_wrong_dst(p, env) {
             return true;
         }
-        can_migrate_llc_task((*env).src_cpu, (*env).dst_cpu, p) == b::mig_forbid
+        can_migrate_llc_task(env, p) == b::mig_forbid
     }
 }
 #[cfg(not(CONFIG_SCHED_CACHE))]
@@ -2021,7 +2057,7 @@ unsafe fn can_migrate_task(p: *mut b::task_struct, env: *mut b::lb_env) -> bool 
             return false;
         }
         if (*env).flags & (b::RUST_FAIR_LBF_ACTIVE_LB as c_uint) != 0 {
-            return true;
+            return !migrate_llc_task_wrong_dst(p, env);
         }
         let degrades = migrate_degrades_locality(p, env);
         let hot = if degrades == 0 {
@@ -2709,6 +2745,10 @@ unsafe fn llc_balance(
     unsafe {
         if !b::rust_fair_sched_cache_enabled()
             || (*(*env).sd).flags & b::RUST_FAIR_SD_SHARE_LLC != 0
+            // On asymmetric domains moving misfit tasks to a CPU that fits them
+            // comes before aggregating tasks on their preferred LLC.
+            || ((*(*env).sd).flags & b::RUST_FAIR_SD_ASYM_CPUCAPACITY != 0
+                && (*sgs).group_misfit_task_load != 0)
             || (*(*env).sd).nr_balance_failed >= (*(*env).sd).cache_nice_tries.wrapping_add(1)
         {
             return false;
@@ -3795,7 +3835,7 @@ unsafe fn sched_balance_rq(
             b::rust_fair_raw_spin_rq_unlock_irqrestore(busiest, irq_flags);
             b::rust_fair_stop_one_cpu_nowait(
                 b::rust_fair_cpu_of(busiest) as c_uint,
-                Some(active_load_balance_cpu_stop),
+                Some(alb_stop_fn(&env)),
                 busiest.cast(),
                 addr_of_mut!((*busiest).active_balance_work),
             );
@@ -3866,7 +3906,30 @@ unsafe fn update_next_balance(sd: *mut b::sched_domain, next_balance: *mut c_ulo
         }
     }
 }
+// migration_type decides migration policy elsewhere, so an LLC-directed active
+// balance is flagged by the choice of callback instead.
+fn alb_stop_fn(env: &b::lb_env) -> unsafe extern "C" fn(*mut core::ffi::c_void) -> c_int {
+    if env.migration_type == b::migrate_llc_task {
+        active_load_balance_llc_cpu_stop
+    } else {
+        active_load_balance_cpu_stop
+    }
+}
 unsafe extern "C" fn active_load_balance_cpu_stop(data: *mut core::ffi::c_void) -> c_int {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        __active_load_balance_cpu_stop(data, 0)
+    }
+}
+unsafe extern "C" fn active_load_balance_llc_cpu_stop(data: *mut core::ffi::c_void) -> c_int {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        __active_load_balance_cpu_stop(data, b::RUST_FAIR_LBF_ACTIVE_LB_LLC as c_uint)
+    }
+}
+unsafe fn __active_load_balance_cpu_stop(data: *mut core::ffi::c_void, lb_flags: c_uint) -> c_int {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
@@ -3903,7 +3966,7 @@ unsafe extern "C" fn active_load_balance_cpu_stop(data: *mut core::ffi::c_void) 
                 env.src_cpu = (*busiest_rq).cpu;
                 env.src_rq = busiest_rq;
                 env.idle = b::CPU_IDLE;
-                env.flags = b::RUST_FAIR_LBF_ACTIVE_LB as c_uint;
+                env.flags = b::RUST_FAIR_LBF_ACTIVE_LB as c_uint | lb_flags;
                 b::rust_fair_stat_alb_count(sd);
                 b::update_rq_clock(busiest_rq);
                 p = detach_one_task(&mut env);

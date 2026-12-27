@@ -323,7 +323,7 @@ unsafe fn filemap_end_dropbehind(folio: *mut folio) {
     if !folio_test_clear_dropbehind(folio) {
         return;
     }
-    if !mapping.is_null() {
+    if !mapping.is_null() && !folio_mapped(folio) {
         folio_unmap_invalidate(mapping, folio, 0);
     }
 }

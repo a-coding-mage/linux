@@ -227,12 +227,32 @@ unsafe fn set_close_state_blocked_works(fp: *mut ksmbd_file) {
         let cancel_work = node
             .byte_sub(offset_of!(ksmbd_work, fp_entry))
             .cast::<ksmbd_work>();
-        (*cancel_work).state = KSMBD_WORK_CLOSED as u8;
-        // The C work-list contract requires a valid cancellation callback.
-        ((*cancel_work).cancel_fn.unwrap_unchecked())((*cancel_work).cancel_argv);
+        if rvc_xchg_work_state(cancel_work, KSMBD_WORK_CLOSED as c_uint)
+            == KSMBD_WORK_ACTIVE as c_uint
+        {
+            // The C work-list contract requires a valid cancellation callback.
+            ((*cancel_work).cancel_fn.unwrap_unchecked())((*cancel_work).cancel_argv);
+        }
         node = (*node).next;
     }
     rvc_spin_unlock(addr_of_mut!((*fp).f_lock));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ksmbd_wake_session_blocked_works(sess: *mut ksmbd_session) {
+    let ft = addr_of_mut!((*sess).file_table);
+    let mut id: c_uint = 0;
+
+    rvc_read_lock(addr_of_mut!((*ft).lock));
+    loop {
+        let fp = idr_get_next((*ft).idr, addr_of_mut!(id).cast::<c_int>()).cast::<ksmbd_file>();
+        if fp.is_null() {
+            break;
+        }
+        set_close_state_blocked_works(fp);
+        id = id.wrapping_add(1);
+    }
+    rvc_read_unlock(addr_of_mut!((*ft).lock));
 }
 
 #[no_mangle]

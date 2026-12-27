@@ -245,7 +245,7 @@ unsafe fn io_allocate_rbuf_ring(ctx: *mut io_ring_ctx, ifq: *mut io_zcrx_ifq,
     let size = off + size_of::<io_uring_zcrx_rqe>() * (*reg).rq_entries as usize;
     if size as u64 > (*rd).size { return neg(EINVAL); }
     let mmap_offset = (IORING_MAP_OFF_ZCRX_REGION as u64).wrapping_add((id as u64) << IORING_OFF_ZCRX_SHIFT);
-    let ret = io_create_region(ctx, addr_of_mut!((*ifq).rq_region), rd, mmap_offset as c_ulong);
+    let ret = io_create_region((*ctx).user, addr_of_mut!((*ifq).rq_region), rd, mmap_offset as c_ulong);
     if ret < 0 { return ret; }
     let ptr = rust_zcrx_region_ptr(addr_of_mut!((*ifq).rq_region));
     (*ifq).rq.ring = ptr.cast();
@@ -942,7 +942,7 @@ unsafe fn io_zcrx_recv_frag(req: *mut io_kiocb, ifq: *mut io_zcrx_ifq,
     // Page-pool reference must precede the user reference to prevent recycling.
     rust_zcrx_pp_ref(rust_zcrx_niov_to_netmem(n)); io_zcrx_get_niov_uref(n); len
 }
-struct io_zcrx_args { req: *mut io_kiocb, ifq: *mut io_zcrx_ifq, nr_skbs: c_uint }
+struct io_zcrx_args { req: *mut io_kiocb, ifq: *mut io_zcrx_ifq, nr_skbs: c_uint, stopped_early: bool }
 unsafe extern "C" fn io_zcrx_recv_skb(desc: *mut read_descriptor_t, skb: *mut sk_buff,
     mut offset: c_uint, len: usize) -> c_int {
     let args: *mut io_zcrx_args = rust_zcrx_desc_data(desc).cast();
@@ -993,6 +993,8 @@ unsafe extern "C" fn io_zcrx_recv_skb(desc: *mut read_descriptor_t, skb: *mut sk
             start = end; frag_iter = rust_zcrx_skb_next(frag_iter);
         }
     }
+    // Bytes left in len mean an error stopped the walk early.
+    if len != 0 { (*args).stopped_early = true; }
     if offset == start_off { return ret; }
     let consumed = offset.wrapping_sub(start_off);
     (*desc).count -= consumed as usize;
@@ -1001,7 +1003,7 @@ unsafe extern "C" fn io_zcrx_recv_skb(desc: *mut read_descriptor_t, skb: *mut sk
 unsafe fn io_zcrx_tcp_recvmsg(req: *mut io_kiocb, ifq: *mut io_zcrx_ifq,
     sk: *mut sock, _flags: c_int, issue_flags: c_uint, outlen: *mut c_uint) -> c_int {
     let len = *outlen;
-    let mut args = io_zcrx_args { req, ifq, nr_skbs: 0 };
+    let mut args = io_zcrx_args { req, ifq, nr_skbs: 0, stopped_early: false };
     let mut desc: read_descriptor_t = zeroed();
     desc.count = (if len != 0 { len } else { u32::MAX }) as usize;
     rust_zcrx_desc_set_data(addr_of_mut!(desc), addr_of_mut!(args).cast());
@@ -1015,7 +1017,8 @@ unsafe fn io_zcrx_tcp_recvmsg(req: *mut io_kiocb, ifq: *mut io_zcrx_ifq,
             else if rust_zcrx_sock_state(sk) as u32 == TCP_CLOSE { ret = neg(ENOTCONN); }
             else { ret = neg(EAGAIN); }
         }
-    } else if args.nr_skbs > IO_SKBS_PER_CALL_LIMIT && issue_flags & RUST_ZCRX_F_MULTISHOT != 0 {
+    } else if issue_flags & RUST_ZCRX_F_MULTISHOT != 0
+        && (args.nr_skbs > IO_SKBS_PER_CALL_LIMIT || args.stopped_early) {
         ret = IOU_REQUEUE as c_int;
     } else if rust_zcrx_sock_done(sk) {
         ret = if issue_flags & RUST_ZCRX_F_MULTISHOT != 0 { IOU_REQUEUE as c_int } else { neg(EAGAIN) };

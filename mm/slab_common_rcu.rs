@@ -223,11 +223,6 @@ mod batched_rcu {
     }
 
     unsafe fn kfree_rcu_sheaf(obj: *mut Void) -> bool {
-        let free_flags = if cfg!(CONFIG_PREEMPT_RT) {
-            RSC_RCU_SLAB_FREE_NOLOCK as UInt
-        } else {
-            RSC_RCU_SLAB_FREE_DEFAULT as UInt
-        };
         if rust_slab_common_rcu_is_vmalloc_addr(obj) {
             return false;
         }
@@ -239,7 +234,7 @@ mod batched_rcu {
         if !cfg!(CONFIG_NUMA)
             || rust_slab_common_rcu_slab_nid(slab) == rust_slab_common_rcu_numa_mem_id()
         {
-            return __kfree_rcu_sheaf(s, obj, free_flags);
+            return __kfree_rcu_sheaf(s, obj, RSC_RCU_SLAB_FREE_DEFAULT as UInt);
         }
         false
     }
@@ -527,7 +522,9 @@ mod batched_rcu {
         if head.is_null() {
             rust_slab_common_rcu_might_sleep();
         }
-        if kfree_rcu_sheaf(ptr) {
+        // kvfree_rcu() is called by set_cpus_allowed_force() with pi_lock held.
+        // On PREEMPT_RT the local_trylock() below would take the waitlock.
+        if !cfg!(CONFIG_PREEMPT_RT) && kfree_rcu_sheaf(ptr) {
             return;
         }
         if rust_slab_common_rcu_debug_head_queue(ptr) != 0 {

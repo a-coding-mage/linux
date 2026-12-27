@@ -690,36 +690,56 @@ unsafe fn vrm_stat_account(v: *mut vma_remap_struct, bytes: c_ulong) {
         *locked = (*locked).wrapping_add(pages);
     }
 }
-unsafe fn __check_map_count_against_split(mm: *mut mm_struct, before_unmaps: bool) -> bool {
+unsafe fn __check_map_count_against_split(
+    mm: *mut mm_struct,
+    pre_split: bool,
+    before_unmaps: bool,
+) -> bool {
     let limit = rust_mremap_get_sysctl_max_map_count();
     let mut count = *rust_mremap_mm_map_count(mm);
     rust_mremap_mmap_assert_write_locked(mm);
     if before_unmaps {
         count = count.wrapping_add(2);
     }
-    count.wrapping_add(2) <= limit
+    count = count.wrapping_add(2);
+    // If pre-split, unmapping the source does not give one VMA back.
+    if pre_split {
+        count = count.wrapping_add(1);
+    }
+    count <= limit
 }
-unsafe fn check_map_count_against_split() -> bool {
-    __check_map_count_against_split(mm(), false)
+// An MREMAP_DONTUNMAP of a mlock()'d VMA needs to unlock the source VMA, so
+// split in this case.
+unsafe fn needs_pre_split(v: *mut vma_remap_struct) -> bool {
+    (*v).flags & MREMAP_DONTUNMAP as c_ulong != 0 && test((*v).vma, VMA_LOCKED_BIT as vma_flag_t)
 }
-unsafe fn check_map_count_against_split_early() -> bool {
-    __check_map_count_against_split(mm(), true)
+unsafe fn check_map_count_against_split(v: *mut vma_remap_struct) -> bool {
+    __check_map_count_against_split(mm(), needs_pre_split(v), false)
+}
+unsafe fn check_map_count_against_split_early(v: *mut vma_remap_struct) -> bool {
+    __check_map_count_against_split(
+        mm(),
+        (*v).flags & MREMAP_DONTUNMAP as c_ulong != 0,
+        true,
+    )
 }
 unsafe fn prep_move_vma(v: *mut vma_remap_struct) -> c_ulong {
     let vma = (*v).vma;
     let old = (*v).addr;
     let len = (*v).old_len;
     let mut dummy = flags(vma);
-    if !check_map_count_against_split() {
+    let split_before = start(vma) != old;
+    let split_after = end(vma) != old.wrapping_add(len);
+    if !check_map_count_against_split(v) {
         return err(ENOMEM);
     }
     if !(*vma).vm_ops.is_null() {
         if let Some(may_split) = (*(*vma).vm_ops).may_split {
             let mut res = 0;
-            if start(vma) != old {
+            if split_before {
                 res = may_split(vma, old);
             }
-            if res == 0 && end(vma) != old.wrapping_add(len) {
+            if res == 0 && split_after {
                 res = may_split(vma, old.wrapping_add(len));
             }
             if res != 0 {
@@ -735,6 +755,20 @@ unsafe fn prep_move_vma(v: *mut vma_remap_struct) -> c_ulong {
         &mut dummy,
     );
     if res != 0 {
+        return res as c_long as c_ulong;
+    }
+    // To account mlock()'d pages correctly in the MREMAP_DONTUNMAP case perform
+    // any split ahead of time for an mlock()'d VMA.
+    if needs_pre_split(v) {
+        let mut vmi = iterator((*vma).__bindgen_anon_2.vm_mm, old);
+        let mut res = 0;
+        if split_before {
+            res = split_vma(&mut vmi, vma, old, 1);
+        }
+        if res == 0 && split_after {
+            res = split_vma(&mut vmi, vma, old.wrapping_add(len), 0);
+        }
+        (*v).vmi_needs_invalidate = true;
         return res as c_long as c_ulong;
     }
     0
@@ -793,6 +827,7 @@ unsafe fn copy_vma_and_data(v: *mut vma_remap_struct, out: *mut *mut vm_area_str
         pgoff,
         anon_pgoff,
         &mut pmc.need_rmap_locks,
+        (*v).flags & MREMAP_DONTUNMAP as c_ulong != 0,
     );
     if new.is_null() {
         vrm_uncharge(v);
@@ -829,15 +864,25 @@ unsafe fn copy_vma_and_data(v: *mut vma_remap_struct, out: *mut *mut vm_area_str
     res
 }
 unsafe fn dontunmap_complete(v: *mut vma_remap_struct, new: *mut vm_area_struct) {
-    let old_start = start((*v).vma);
-    let old_end = end((*v).vma);
-    rust_mremap_vma_clear_locked((*v).vma);
-    if new != (*v).vma && (*v).addr == old_start && (*v).addr.wrapping_add((*v).old_len) == old_end
-    {
-        rust_mremap_unlink_anon_vmas((*v).vma);
+    let vma = (*v).vma;
+    let old_start = start(vma);
+    let old_end = end(vma);
+    // Self-merge is disallowed.
+    rust_mremap_warn_self_merge(new == vma);
+    rust_mremap_vma_clear_locked(vma);
+    if (*v).addr == old_start && (*v).addr.wrapping_add((*v).old_len) == old_end {
+        let pgoff_unfaulted = old_start >> PAGE_SHIFT;
+        rust_mremap_unlink_anon_vmas(vma);
+        // The VMA is now unfaulted and it is an invariant that unfaulted
+        // anonymous VMAs have page offset equal to vm_start >> PAGE_SHIFT.
+        rust_mremap_vma_set_anon_pgoff(vma, pgoff_unfaulted);
+        if rust_mremap_vma_is_anonymous(vma) && (*vma).vm_file.is_null() {
+            rust_mremap_vma_set_pgoff(vma, pgoff_unfaulted);
+        }
     }
 }
 unsafe fn move_vma(v: *mut vma_remap_struct) -> c_ulong {
+    let is_dontunmap = (*v).flags & MREMAP_DONTUNMAP as c_ulong != 0;
     let mm = mm();
     let res = prep_move_vma(v);
     if res != 0 {
@@ -853,10 +898,11 @@ unsafe fn move_vma(v: *mut vma_remap_struct) -> c_ulong {
         return res as c_long as c_ulong;
     }
     let hiwater = *rust_mremap_mm_hiwater_vm(mm);
-    vrm_stat_account(v, (*v).new_len);
-    if res == 0 && (*v).flags & MREMAP_DONTUNMAP as c_ulong != 0 {
+    if is_dontunmap && res == 0 {
         dontunmap_complete(v, new);
-    } else {
+    }
+    vrm_stat_account(v, (*v).new_len);
+    if !is_dontunmap || res != 0 {
         unmap_source_vma(v);
     }
     *rust_mremap_mm_hiwater_vm(mm) = hiwater;
@@ -1199,7 +1245,7 @@ unsafe fn do_mremap(v: *mut vma_remap_struct) -> c_ulong {
         return err(EINTR);
     }
     (*v).mmap_locked = true;
-    if !check_map_count_against_split_early() {
+    if !check_map_count_against_split_early(v) {
         rust_mremap_mmap_write_unlock(mm);
         return err(ENOMEM);
     }

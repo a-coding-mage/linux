@@ -81,6 +81,7 @@ RT_LEAF(bool, plist_head_empty, (const struct plist_head *head), { return plist_
 RT_LEAF(struct task_struct *, plist_first_task, (struct plist_head *head), { return plist_first_entry(head, struct task_struct, pushable_tasks); })
 RT_LEAF(bool, task_current, (struct rq *rq, struct task_struct *p), { return task_current(rq, p); })
 RT_LEAF(bool, task_current_donor, (struct rq *rq, struct task_struct *p), { return task_current_donor(rq, p); })
+RT_LEAF(bool, is_migration_disabled, (struct task_struct *p), { return is_migration_disabled(p); })
 RT_LEAF(bool, task_on_cpu, (struct rq *rq, struct task_struct *p), { return task_on_cpu(rq, p); })
 RT_LEAF(bool, task_on_rq_queued, (struct task_struct *p), { return task_on_rq_queued(p); })
 RT_LEAF(bool, task_is_blocked, (struct task_struct *p), { return task_is_blocked(p); })

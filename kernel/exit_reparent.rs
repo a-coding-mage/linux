@@ -78,21 +78,12 @@ pub unsafe extern "C" fn mm_update_next_owner(mm: *mut mm_struct) {
     b::rust_exit_tasklist_read_unlock();
     write_volatile(b::rust_exit_mm_owner(mm), null_mut());
 }
-unsafe fn exit_mm_sched_cache(mm: *mut mm_struct) {
-    #[cfg(all(CONFIG_SCHED_CACHE, CONFIG_NUMA_BALANCING))] {
-        let faults = (*current_task()).total_numa_faults;
-        if faults == 0 { return; }
-        let footprint = b::rust_exit_mm_footprint(mm);
-        let fp = read_volatile(footprint);
-        write_volatile(footprint, fp - core::cmp::min(fp, faults));
-    }
-}
 unsafe fn exit_mm() {
     let tsk = current_task();
     let mm = (*tsk).mm;
     b::mm_exit_exec_release(tsk, mm);
     if mm.is_null() { return; }
-    exit_mm_sched_cache(mm);
+    #[cfg(CONFIG_SCHED_CACHE)] b::rust_exit_sched_cache_exit_mm(tsk);
     b::rust_exit_mmap_read_lock(mm);
     #[cfg(CONFIG_MMU_LAZY_TLB_REFCOUNT)] b::rust_exit_atomic_inc(b::rust_exit_mm_count(mm));
     b::rust_exit_bug_on(mm != (*tsk).active_mm);

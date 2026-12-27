@@ -92,26 +92,27 @@ mod topology_cache {
             lupos_topology_cache_cpus_read_unlock();
         }
     }
-    /// Refreshes effective LLC bytes for a CPU and its LLC siblings.
+    /// Refreshes effective LLC bytes for the CPUs sharing one physical LLC.
     ///
     /// # Safety
-    /// `cpu` must identify an initialized runqueue. The caller must hold the CPU
+    /// `cpus` must name CPUs with initialized runqueues. The caller must hold the CPU
     /// hotplug lock and permit acquiring the scheduler-domain mutex.
     #[no_mangle]
-    pub unsafe extern "C" fn sched_update_llc_bytes(cpu: c_uint) {
+    pub unsafe extern "C" fn sched_update_llc_bytes(cpus: *const cpumask) {
         // SAFETY: Hotplug and the acquired domain mutex stabilize cacheinfo and
         // the RCU-protected domain chain while sibling byte counts are updated.
         unsafe {
             sched_domains_mutex_lock();
-            let sdp = lupos_topology_cache_sd_llc_dereference(cpu);
-            if !sdp.is_null() {
-                let mask = lupos_topology_domain_span(sdp);
-                let mut i = lupos_topology_mask_first(mask);
-                while i < lupos_topology_mask_bound() {
+            // The CPUs may belong to different cpuset partitions, so use each
+            // CPU's own LLC domain to scale its share of the physical cache.
+            let mut i = lupos_topology_mask_first(cpus);
+            while i < lupos_topology_mask_bound() {
+                let sdp = lupos_topology_cache_sd_llc_dereference(i);
+                if !sdp.is_null() {
                     let sd = lupos_topology_cache_rq_sd_dereference(i);
                     if !sd.is_null() { (*sd).llc_bytes = get_effective_llc_bytes(i as c_int, sdp); }
-                    i = lupos_topology_mask_next(i as c_int, mask);
                 }
+                i = lupos_topology_mask_next(i as c_int, cpus);
             }
             sched_domains_mutex_unlock();
         }

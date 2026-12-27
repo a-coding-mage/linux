@@ -65,7 +65,10 @@ pub unsafe extern "C" fn __anon_vma_prepare(vma: *mut vm_area_struct) -> c_int {
     rust_rmap_anon_vma_lock_write(av);
     rust_rmap_spin_lock(rust_rmap_mm_page_table_lock(mm));
     if (*vma).anon_vma.is_null() {
-        (*vma).anon_vma = av;
+        // Make anon_vma fields visible before anon_vma is published. Paired with
+        // an address dependency in reusable_anon_vma().
+        core::sync::atomic::AtomicPtr::from_ptr(core::ptr::addr_of_mut!((*vma).anon_vma))
+            .store(av, core::sync::atomic::Ordering::Release);
         anon_vma_chain_assign(vma, avc, av);
         rust_rmap_anon_rmap_tree_insert(avc, av);
         (*av).num_active_vmas = (*av).num_active_vmas.wrapping_add(1);

@@ -116,7 +116,7 @@ unsafe fn rv_task_fork(p: *mut task_struct) {
     core::ptr::write_bytes(addr_of_mut!((*p).rv), 0, 1);
 }
 fn need_futex_hash_allocate_default(flags: u64) -> bool {
-    (flags & (CLONE_VM | CLONE_VFORK) as u64) == CLONE_VM as u64
+    flags & CLONE_VM as u64 != 0
 }
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
 #[repr(u8)]
@@ -219,6 +219,9 @@ pub unsafe extern "C" fn copy_process(
         if p.is_null() {
             break 'build (-(ENOMEM as c_int), None);
         }
+        // Must run before the first fallible op, so error paths never free the
+        // parent's ret_stack.
+        rust_fork_ftrace_graph_init_task(p);
         macro_rules! attempt {
             ($call:expr, $stage:ident) => {{
                 let e = $call;
@@ -255,7 +258,6 @@ pub unsafe extern "C" fn copy_process(
         } else {
             null_mut()
         };
-        rust_fork_ftrace_graph_init_task(p);
         rt_mutex_init_task(p);
         rust_fork_blocked_lock_init(p);
         rust_fork_assert_irqs_enabled();
@@ -366,7 +368,12 @@ pub unsafe extern "C" fn copy_process(
         attempt!(rust_fork_security_task_alloc(p, flags as c_ulong), Audit);
         attempt!(rust_fork_copy_semundo(flags, p), Security);
         attempt!(copy_files(flags, p, (*args).no_files() as c_int), Semundo);
-        attempt!(copy_fs(flags, p, (*args).umh() != 0), Files);
+        attempt!(copy_fs(
+            flags,
+            p,
+            (if (*args).umh() != 0 { COPY_FS_UMH } else { 0 })
+                | (if (*args).idle != 0 { COPY_FS_IDLE } else { 0 })
+        ), Files);
         attempt!(copy_sighand(flags, p), Fs);
         attempt!(copy_signal(flags, p), Sighand);
         attempt!(copy_mm(flags, p), Signal);
@@ -561,6 +568,10 @@ pub unsafe extern "C" fn copy_process(
         }
         if stage >= Namespaces {
             rust_fork_exit_nsproxy_namespaces(p);
+        }
+        #[cfg(CONFIG_SCHED_CACHE)]
+        if stage >= Mm {
+            rust_fork_mm_sched_cache_fork_cleanup(p);
         }
         if stage >= Mm && !(*p).mm.is_null() {
             mm_clear_owner((*p).mm, p);

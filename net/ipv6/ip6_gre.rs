@@ -428,15 +428,17 @@ unsafe fn ip6gre_xmit_other(skb: *mut sk_buff, dev: *mut net_device) -> c_int {
     __gre6_xmit(skb, dev, dsfield, &mut fl6, encap_limit, &mut mtu, rust_ip6gre_protocol(skb))
 }
 unsafe extern "C" fn ip6gre_tunnel_xmit(skb: *mut sk_buff, dev: *mut net_device) -> netdev_tx_t {
+    let mut tun_info: *mut ip_tunnel_info = null_mut();
     let t = tunnel_priv(dev);
     if rust_ip6gre_inet_may_pull(skb) && ip6_tnl_xmit_ctl(t, addr_of!((*t).parms.laddr), addr_of!((*t).parms.raddr)) != 0 {
+        if (*t).parms.collect_md { tun_info = skb_tunnel_info_txcheck(skb); }
         let protocol = rust_ip6gre_skb_protocol(skb, true);
         let ret = if protocol == be16(ETH_P_IP) { ip6gre_xmit_ipv4(skb, dev) }
             else if protocol == be16(ETH_P_IPV6) { ip6gre_xmit_ipv6(skb, dev) }
             else { ip6gre_xmit_other(skb, dev) };
         if ret >= 0 { return NETDEV_TX_OK; }
     }
-    if !(*t).parms.collect_md || !rust_ip6gre_is_err(skb_tunnel_info_txcheck(skb).cast()) { rust_ip6gre_tx_errors(dev); }
+    if !rust_ip6gre_is_err(tun_info.cast()) { rust_ip6gre_tx_errors(dev); }
     rust_ip6gre_tx_dropped(dev);
     rust_ip6gre_kfree_skb(skb);
     NETDEV_TX_OK
@@ -445,7 +447,6 @@ unsafe extern "C" fn ip6gre_tunnel_xmit(skb: *mut sk_buff, dev: *mut net_device)
 unsafe extern "C" fn ip6erspan_tunnel_xmit(skb: *mut sk_buff, dev: *mut net_device) -> netdev_tx_t {
     let mut tun_info: *mut ip_tunnel_info = null_mut();
     let t = tunnel_priv(dev);
-    let dst = rust_ip6gre_skb_dst(skb);
     let mut flags: TunnelFlags = zeroed();
     let mut truncate = false;
     let mut encap_limit = -1;
@@ -517,12 +518,6 @@ unsafe extern "C" fn ip6erspan_tunnel_xmit(skb: *mut sk_buff, dev: *mut net_devi
         }
         rust_ip6gre_set_bit(IP_TUNNEL_SEQ_BIT, flags.as_mut_ptr());
         rust_ip6gre_gre_build(skb, 8, flags.as_ptr(), proto, 0, be32(rust_ip6gre_atomic_fetch_inc(addr_of_mut!((*t).o_seqno)) as u32));
-        if !(*t).parms.collect_md && !dst.is_null() {
-            mtu = rust_ip6gre_read_uint(addr_of!((*rust_ip6gre_dst_dev(dst)).mtu));
-            if rust_ip6gre_dst_mtu(dst) > mtu {
-                ((*(*dst).ops).update_pmtu.unwrap_unchecked())(dst, null_mut(), skb, mtu, false);
-            }
-        }
         let err = ip6_tnl_xmit(skb, dev, dsfield, &mut fl6, encap_limit, &mut mtu, NEXTHDR_GRE as u8);
         if err != 0 {
             if err == neg(EMSGSIZE) {
@@ -1293,8 +1288,7 @@ unsafe extern "C" fn ip6erspan_changelink(dev: *mut net_device, tb: *mut *mut nl
     t = ip6gre_changelink_common(dev, tb, data, addr_of_mut!(p), extack);
     if rust_ip6gre_is_err(t.cast()) { return t as isize as c_int; }
     ip6erspan_set_version(data, addr_of_mut!(p));
-    // The C ERSPAN change path intentionally uses the GRE metadata unlink.
-    ip6gre_tunnel_unlink_md(ign, t);
+    ip6erspan_tunnel_unlink_md(ign, t);
     ip6gre_tunnel_unlink(ign, t);
     ip6erspan_tnl_change(t, addr_of!(p), gre_attr(tb, IFLA_MTU).is_null() as c_int);
     ip6erspan_tunnel_link_md(ign, t);

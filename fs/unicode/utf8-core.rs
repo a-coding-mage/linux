@@ -183,11 +183,19 @@ pub unsafe extern "C" fn utf8_load(version: u32) -> *mut unicode_map {
     err_ptr(neg(EINVAL))
 }
 
+unsafe extern "C" fn utf8_unload_rcu(head: *mut callback_head) {
+    let um = head.byte_sub(core::mem::offset_of!(unicode_map, rcu)).cast::<unicode_map>();
+    rust_utf8_core_symbol_put();
+    kfree(um.cast());
+}
+
+// A pathwalk in rcu mode may still be in ->d_hash() or ->d_compare() of a
+// filesystem that is being torn down and read the map through its superblock,
+// so the map and the tables it points to have to outlive the grace period.
 #[no_mangle]
 pub unsafe extern "C" fn utf8_unload(um: *mut unicode_map) {
     if !um.is_null() {
-        rust_utf8_core_symbol_put();
-        kfree(um.cast());
+        call_rcu(core::ptr::addr_of_mut!((*um).rcu), Some(utf8_unload_rcu));
     }
 }
 

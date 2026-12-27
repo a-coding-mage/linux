@@ -232,12 +232,16 @@ pub unsafe extern "C" fn ksys_unshare(mut flags: c_ulong) -> c_int {
                 rust_fork_exit_shm(t);
                 rust_fork_shm_init_task(t);
             }
+            if !new_fs.is_null() {
+                new_fs = switch_fs_struct(new_fs);
+                if !new_fs.is_null() {
+                    free_fs_struct(new_fs);
+                    new_fs = null_mut();
+                }
+            }
             if !new_nsproxy.is_null() {
                 switch_task_namespaces(t, new_nsproxy);
                 new_nsproxy = null_mut();
-            }
-            if !new_fs.is_null() {
-                new_fs = switch_fs_struct(new_fs);
             }
             if !new_fd.is_null() {
                 rust_fork_task_lock(t);
@@ -255,7 +259,8 @@ pub unsafe extern "C" fn ksys_unshare(mut flags: c_ulong) -> c_int {
         0
     };
     if !new_nsproxy.is_null() {
-        rust_fork_put_nsproxy(new_nsproxy);
+        // Never installed, so no active references to drop.
+        rust_fork_nsproxy_free(new_nsproxy);
     }
     if !new_cred.is_null() {
         rust_fork_put_cred(new_cred);

@@ -263,7 +263,7 @@ RFR(bool, thread_group_empty, (struct task_struct *p), thread_group_empty(p))
 RFR(int, unshare_userns, (unsigned long f, struct cred **c), unshare_userns(f, c))
 RFV(exit_shm, (struct task_struct *p), exit_shm(p))
 RFV(perf_event_namespaces, (struct task_struct *p), perf_event_namespaces(p))
-RFV(put_nsproxy, (struct nsproxy *p), put_nsproxy(p))
+RFV(nsproxy_free, (struct nsproxy *p), nsproxy_free(p))
 RFV(put_cred, (const struct cred *p), put_cred(p))
 RFV(vfs_warn_once, (bool on), VFS_WARN_ON_ONCE(on))
 RFR(struct kmem_cache *, kmem_cache_create_usercopy,

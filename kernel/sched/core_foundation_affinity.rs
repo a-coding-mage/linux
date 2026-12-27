@@ -647,6 +647,9 @@ pub unsafe extern "C" fn set_task_cpu(p: *mut task_struct, cpu: c_uint) {
     // for waking or runnable migration; native callbacks update that live task.
     unsafe {
         let state = lupos_core_read_once_uint(addr_of!((*p).__state));
+        let proxy_migrated = lupos_core_sched_proxy_exec()
+            && (*p).is_blocked != 0
+            && lupos_core_task_cpu(p) != (*p).wake_cpu;
         lupos_core_warn_set_cpu_blocked(
             state != LUPOS_CORE_TASK_RUNNING && state != LUPOS_CORE_TASK_WAKING && (*p).on_rq == 0,
         );
@@ -659,7 +662,9 @@ pub unsafe extern "C" fn set_task_cpu(p: *mut task_struct, cpu: c_uint) {
         #[cfg(CONFIG_LOCKDEP)]
         lupos_core_warn_set_cpu_lockdep(p);
         lupos_core_warn_set_cpu_offline(!lupos_core_cpu_online(cpu as c_int));
-        lupos_core_warn_set_cpu_disabled(lupos_core_is_migration_disabled(p));
+        // Proxy execution can move a blocked task's scheduling context to any CPU
+        // without moving its migration-disabled execution context.
+        lupos_core_warn_set_cpu_disabled(lupos_core_is_migration_disabled(p) && !proxy_migrated);
         lupos_core_trace_migrate_task(p, cpu as c_int);
         if lupos_core_task_cpu(p) as c_uint != cpu {
             if let Some(migrate) = (*(*p).sched_class).migrate_task_rq {

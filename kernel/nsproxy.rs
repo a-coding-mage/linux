@@ -102,7 +102,13 @@ unsafe fn create_nsproxy() -> *mut nsproxy {
     }
 }
 
-unsafe fn nsproxy_free(ns: *mut nsproxy) {
+/// Release an inactive namespace proxy and every namespace reference it holds.
+///
+/// # Safety
+/// The caller owns the last reference to a fully initialized proxy whose
+/// namespaces it never made active, or has already deactivated.
+#[no_mangle]
+pub unsafe extern "C" fn nsproxy_free(ns: *mut nsproxy) {
     // SAFETY: The caller owns one fully initialized inactive nsproxy and its
     // constituent references; each is released exactly once in native order.
     unsafe {

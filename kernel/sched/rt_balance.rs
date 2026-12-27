@@ -89,7 +89,8 @@ unsafe fn pick_next_pushable_task(rq: *mut b::rq) -> *mut b::task_struct {
         while node != sentinel {
             let pn = container_of!(node, b::plist_node, node_list);
             let i = container_of!(pn, b::task_struct, pushable_tasks);
-            if !b::rust_rt_task_on_cpu(rq, i) { p = i; break; }
+            // Skip tasks that cannot be migrated.
+            if !b::rust_rt_task_on_cpu(rq, i) && !b::rust_rt_is_migration_disabled(i) { p = i; break; }
             node = (*node).next;
         }
         if p.is_null() { return null_mut(); }

@@ -75,11 +75,13 @@ pub unsafe extern "C" fn sched_change_end(ctx: *mut sched_change_ctx) {
             if let Some(cb) = (*(*p).sched_class).switched_to {
                 cb(rq, p);
             }
+            // Check if the task can preempt the current in case the class was
+            // upgraded: no switch*_from() method knows the new class and no
+            // switch*_to() method knows the old class.
+            if (*ctx).queued {
+                wakeup_preempt(rq, p, 0);
+            }
             if (*ctx).running {
-                if lupos_core_sched_class_above((*p).sched_class, (*ctx).class) {
-                    (*(*rq).next_class).wakeup_preempt.unwrap()(rq, p, 0);
-                    (*rq).next_class = (*p).sched_class;
-                }
                 if lupos_core_sched_class_above((*ctx).class, (*p).sched_class) {
                     resched_curr(rq);
                 }

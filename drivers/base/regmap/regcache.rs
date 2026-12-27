@@ -143,13 +143,11 @@ unsafe fn regcache_hw_exit(map: *mut regmap) {
     }
 }
 
-// Shared original err_exit/normal-exit callback, always under the map lock.
+// Shared original err_exit/normal-exit callback.
 unsafe fn exit_backend(map: *mut regmap) {
     if let Some(exit) = (*(*map).cache_ops).exit {
         rust_regcache_dbg_exit((*map).dev, (*(*map).cache_ops).name);
-        lock(map);
         exit(map);
-        unlock(map);
     }
 }
 
@@ -249,9 +247,7 @@ pub unsafe extern "C" fn regcache_init(map: *mut regmap, config: *const regmap_c
     }
     if let Some(init) = (*selected).init {
         rust_regcache_dbg_init((*map).dev, (*selected).name);
-        lock(map);
         let ret = init(map);
-        unlock(map);
         if ret != 0 {
             kfree((*map).reg_defaults.cast());
             return ret;

@@ -195,6 +195,8 @@ FAIR_LEAF(u64, load_clock_idle, (struct rq *rq), { return u64_u32_load(rq->clock
 #ifdef CONFIG_SCHED_CACHE
 FAIR_LEAF(struct sched_cache_time *, per_cpu_cache_time, (struct sched_cache_time __percpu *base, int cpu), { return per_cpu_ptr(base, cpu); })
 FAIR_LEAF(void, init_mm_sched_lock, (raw_spinlock_t *l), { raw_spin_lock_init(l); })
+FAIR_LEAF(struct sched_cache_group *, alloc_sched_cache_group, (void), { return kzalloc_obj(struct sched_cache_group); })
+FAIR_LEAF(void, free_cache_time, (struct sched_cache_time __percpu *p), { free_percpu(p); })
 FAIR_LEAF(void, store_release_cache_time, (struct sched_cache_time __percpu **dst, struct sched_cache_time __percpu *src), { smp_store_release(dst, src); })
 #endif
 #ifdef CONFIG_CFS_BANDWIDTH

@@ -645,7 +645,7 @@ unsafe fn min_vruntime_update(se: *mut b::sched_entity, _exit: bool) -> bool {
         old == ((*se).min_vruntime, (*se).min_slice, (*se).max_slice)
     }
 }
-// Direct expansion of RB_DECLARE_CALLBACKS: metadata aggregation stays in Rust.
+// Direct expansion of RB_DECLARE_CALLBACKS_MULTI: metadata aggregation stays in Rust.
 unsafe extern "C" fn min_vruntime_propagate(mut node: *mut b::rb_node, stop: *mut b::rb_node) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
@@ -658,18 +658,27 @@ unsafe extern "C" fn min_vruntime_propagate(mut node: *mut b::rb_node, stop: *mu
         }
     }
 }
+unsafe fn min_vruntime_copy_augmented(new: *mut b::sched_entity, old: *mut b::sched_entity) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        (*new).min_vruntime = (*old).min_vruntime;
+        (*new).min_slice = (*old).min_slice;
+        (*new).max_slice = (*old).max_slice;
+    }
+}
 unsafe extern "C" fn min_vruntime_copy(old: *mut b::rb_node, new: *mut b::rb_node) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        (*node_2_se(new)).min_vruntime = (*node_2_se(old)).min_vruntime;
+        min_vruntime_copy_augmented(node_2_se(new), node_2_se(old));
     }
 }
 unsafe extern "C" fn min_vruntime_rotate(old: *mut b::rb_node, new: *mut b::rb_node) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        (*node_2_se(new)).min_vruntime = (*node_2_se(old)).min_vruntime;
+        min_vruntime_copy_augmented(node_2_se(new), node_2_se(old));
         min_vruntime_update(node_2_se(old), false);
     }
 }
@@ -687,6 +696,7 @@ unsafe fn __enqueue_entity(cfs: *mut b::cfs_rq, se: *mut b::sched_entity) {
         sum_w_vruntime_add(cfs, se);
         (*se).min_vruntime = (*se).vruntime;
         (*se).min_slice = (*se).slice;
+        (*se).max_slice = (*se).slice;
         b::rust_fair_rb_add_augmented_cached(
             addr_of_mut!((*se).run_node),
             addr_of_mut!((*cfs).tasks_timeline),
@@ -924,14 +934,13 @@ unsafe fn update_se(rq: *mut b::rq, se: *mut b::sched_entity) -> i64 {
         }
         (*se).exec_start = now;
         if b::rust_fair_entity_is_task(se) {
-            let donor = b::rust_fair_task_of(se);
             let running = b::rust_fair_rq_curr(rq);
             (*running).se.exec_start = now;
             (*running).se.sum_exec_runtime = (*running).se.sum_exec_runtime.wrapping_add(delta as u64);
             b::rust_fair_trace_sched_stat_runtime(running, delta as u64);
             b::rust_fair_account_group_exec_runtime(running, delta as u64);
             account_mm_sched(rq, running, delta);
-            b::rust_fair_cgroup_account_cputime(donor, delta as u64);
+            b::rust_fair_cgroup_account_cputime(running, delta as u64);
         } else {
             (*se).sum_exec_runtime = (*se).sum_exec_runtime.wrapping_add(delta as u64);
         }
@@ -2139,13 +2148,16 @@ unsafe fn place_entity(cfs: *mut b::cfs_rq, se: *mut b::sched_entity, flags: c_i
             if !curr.is_null() && (*curr).on_rq != 0 {
                 load = load.wrapping_add(avg_vruntime_weight(cfs, (*curr).h_load.weight) as c_long);
             }
-            let weight = avg_vruntime_weight(cfs, (*se).h_load.weight) as c_long;
-            lag = lag.wrapping_mul(load.wrapping_add(weight) as i64);
             if load == 0 {
                 b::rust_fair_warn_place_entity_1(true);
                 load = 1;
             }
-            lag = b::rust_fair_div64_long(lag, load);
+            let weight = avg_vruntime_weight(cfs, (*se).h_load.weight) as c_long;
+            // (W + w_i)*vl'_i / W might overflow s64; use vl'_i + w_i*vl'_i/W.
+            lag = lag.wrapping_add(b::rust_fair_div64_long(
+                lag.wrapping_mul(weight as i64),
+                load,
+            ));
             if weight > load {
                 update_zero = true;
             }
@@ -2220,10 +2232,17 @@ unsafe fn set_delayed(mut se: *mut b::sched_entity) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        (*se).sched_delayed = 1;
         if !b::rust_fair_entity_is_task(se) {
+            (*se).sched_delayed = 1;
             return;
         }
+        // Drop a task leaving the runnable set, before sched_delayed is set.
+        // clear_delayed() mirrors this after clearing the flag.
+        pref_llc_running_dec(
+            b::rust_fair_rq_of(b::rust_fair_cfs_rq_of(se)),
+            b::rust_fair_task_of(se),
+        );
+        (*se).sched_delayed = 1;
         while !se.is_null() {
             let cfs = b::rust_fair_cfs_rq_of(se);
             (*cfs).h_nr_runnable = (*cfs).h_nr_runnable.wrapping_sub(1);
@@ -2239,6 +2258,12 @@ unsafe fn clear_delayed(mut se: *mut b::sched_entity) {
         if !b::rust_fair_entity_is_task(se) {
             return;
         }
+        // Re-add on wake. On a final delayed dequeue account_llc_dequeue()
+        // already cleared pref_llc_queued, so this does nothing.
+        pref_llc_running_inc(
+            b::rust_fair_rq_of(b::rust_fair_cfs_rq_of(se)),
+            b::rust_fair_task_of(se),
+        );
         while !se.is_null() {
             let cfs = b::rust_fair_cfs_rq_of(se);
             (*cfs).h_nr_runnable = (*cfs).h_nr_runnable.wrapping_add(1);
@@ -2767,7 +2792,7 @@ unsafe fn throttle_cfs_rq(cfs: *mut b::cfs_rq) -> bool {
     // original C caller-side synchronization required by this operation.
     unsafe {
         let cb = tg_cfs_bandwidth((*cfs).tg);
-        let curr = (*cfs).curr;
+        let curr = (*cfs).h_curr;
         let rq = b::rust_fair_rq_of(cfs);
         b::rust_fair_raw_spin_lock(addr_of_mut!((*cb).lock));
         let target = if !curr.is_null() && (*curr).on_rq != 0 {
@@ -2946,7 +2971,7 @@ unsafe fn distribute_cfs_runtime(cb: *mut b::cfs_bandwidth) -> bool {
                 node = b::rust_fair_list_next_rcu(node);
                 continue;
             }
-            if !(*cfs).curr.is_null() {
+            if !(*cfs).h_curr.is_null() {
                 b::update_rq_clock(rq);
                 update_curr(cfs);
             }
@@ -2987,7 +3012,11 @@ unsafe fn distribute_cfs_runtime(cb: *mut b::cfs_bandwidth) -> bool {
     }
 }
 #[cfg(CONFIG_CFS_BANDWIDTH)]
-unsafe fn do_sched_cfs_period_timer(cb: *mut b::cfs_bandwidth, overrun: c_int) -> c_int {
+unsafe fn do_sched_cfs_period_timer(
+    cb: *mut b::cfs_bandwidth,
+    overrun: c_int,
+    flags: &mut c_ulong,
+) -> c_int {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
@@ -3006,9 +3035,9 @@ unsafe fn do_sched_cfs_period_timer(cb: *mut b::cfs_bandwidth, overrun: c_int) -
         }
         (*cb).nr_throttled = (*cb).nr_throttled.wrapping_add(overrun as _);
         while throttled && (*cb).runtime > 0 {
-            b::rust_fair_raw_spin_unlock_irq_enable(addr_of_mut!((*cb).lock));
+            b::rust_fair_raw_spin_unlock_irqrestore(addr_of_mut!((*cb).lock), *flags);
             throttled = distribute_cfs_runtime(cb);
-            b::rust_fair_raw_spin_lock_irq_disable(addr_of_mut!((*cb).lock));
+            *flags = b::rust_fair_raw_spin_lock_irqsave(addr_of_mut!((*cb).lock));
         }
         (*cb).idle = 0;
         0
@@ -3091,7 +3120,7 @@ unsafe fn do_sched_cfs_slack_timer(cb: *mut b::cfs_bandwidth) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        b::rust_fair_raw_spin_lock_irq_disable(addr_of_mut!((*cb).lock));
+        let flags = b::rust_fair_raw_spin_lock_irqsave(addr_of_mut!((*cb).lock));
         (*cb).slack_started = 0;
         let refresh = runtime_refresh_within(cb, min_bandwidth_expiration) != 0;
         let runtime =
@@ -3100,7 +3129,7 @@ unsafe fn do_sched_cfs_slack_timer(cb: *mut b::cfs_bandwidth) {
             } else {
                 0
             };
-        b::rust_fair_raw_spin_unlock_irq_enable(addr_of_mut!((*cb).lock));
+        b::rust_fair_raw_spin_unlock_irqrestore(addr_of_mut!((*cb).lock), flags);
         if refresh || runtime == 0 {
             return;
         }
@@ -3163,13 +3192,13 @@ unsafe extern "C" fn sched_cfs_period_timer(timer: *mut b::hrtimer) -> b::hrtime
             .cast::<b::cfs_bandwidth>();
         let mut idle = 0;
         let mut count: c_int = 0;
-        b::rust_fair_raw_spin_lock_irq_disable(addr_of_mut!((*cb).lock));
+        let mut flags = b::rust_fair_raw_spin_lock_irqsave(addr_of_mut!((*cb).lock));
         loop {
             let overrun = b::rust_fair_hrtimer_forward_now(timer, (*cb).period) as c_int;
             if overrun == 0 {
                 break;
             }
-            idle = do_sched_cfs_period_timer(cb, overrun);
+            idle = do_sched_cfs_period_timer(cb, overrun, &mut flags);
             count += 1;
             if count > 3 {
                 let old = b::rust_fair_ktime_to_ns((*cb).period) as u64;
@@ -3196,7 +3225,7 @@ unsafe extern "C" fn sched_cfs_period_timer(timer: *mut b::hrtimer) -> b::hrtime
         if idle != 0 {
             (*cb).period_active = 0;
         }
-        b::rust_fair_raw_spin_unlock_irq_enable(addr_of_mut!((*cb).lock));
+        b::rust_fair_raw_spin_unlock_irqrestore(addr_of_mut!((*cb).lock), flags);
         if idle != 0 {
             b::HRTIMER_NORESTART
         } else {
@@ -3530,7 +3559,7 @@ unsafe fn get_sched_cache_scale(mul: c_int) -> c_int {
     }
 }
 #[cfg(CONFIG_SCHED_CACHE)]
-unsafe fn exceed_llc_capacity(mm: *mut b::mm_struct, cpu: c_int) -> bool {
+unsafe fn exceed_llc_capacity(grp: *mut b::sched_cache_group, cpu: c_int) -> bool {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
@@ -3544,7 +3573,7 @@ unsafe fn exceed_llc_capacity(mm: *mut b::mm_struct, cpu: c_int) -> bool {
             }
             if b::rust_fair_numa_balancing_enabled() {
                 let llc = (*sd).llc_bytes;
-                let footprint = read_once!((*mm).__bindgen_anon_1.sc_stat.footprint);
+                let footprint = read_once!((*grp).footprint);
                 let scale = get_sched_cache_scale(256);
                 let exceeds = scale != c_int::MAX
                     && (llc as u64).wrapping_mul(scale as u64)
@@ -3558,7 +3587,7 @@ unsafe fn exceed_llc_capacity(mm: *mut b::mm_struct, cpu: c_int) -> bool {
     }
 }
 #[cfg(CONFIG_SCHED_CACHE)]
-unsafe fn invalid_llc_nr(mm: *mut b::mm_struct, p: *mut b::task_struct, cpu: c_int) -> bool {
+unsafe fn invalid_llc_nr(grp: *mut b::sched_cache_group, p: *mut b::task_struct, cpu: c_int) -> bool {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
@@ -3570,15 +3599,44 @@ unsafe fn invalid_llc_nr(mm: *mut b::mm_struct, p: *mut b::task_struct, cpu: c_i
             return false;
         }
         // The original macro's lhs is u64; do not narrow it to unsigned long on 32b.
-        let lhs = (*mm)
-            .__bindgen_anon_1.sc_stat
-            .nr_running_avg
+        let lhs = read_once!((*grp).nr_running_avg)
             .wrapping_mul(b::cpu_smt_num_threads as u64)
             .wrapping_mul(1280);
         let rhs = scale
             .wrapping_mul(b::rust_fair_sd_llc_size(cpu))
             .wrapping_mul(1024) as u64;
         !(lhs < rhs)
+    }
+}
+// A task counts in nr_pref_llc_running while it is queued on its preferred LLC
+// and runnable (!sched_delayed), so alb_break_llc() can compare the counter
+// with h_nr_runnable.
+#[cfg(CONFIG_SCHED_CACHE)]
+unsafe fn task_pref_llc_runnable(p: *mut b::task_struct) -> bool {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        (*p).pref_llc_queued != 0 && (*p).se.sched_delayed == 0
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+unsafe fn pref_llc_running_inc(rq: *mut b::rq, p: *mut b::task_struct) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        if task_pref_llc_runnable(p) {
+            (*rq).nr_pref_llc_running = (*rq).nr_pref_llc_running.wrapping_add(1);
+        }
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+unsafe fn pref_llc_running_dec(rq: *mut b::rq, p: *mut b::task_struct) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        if task_pref_llc_runnable(p) {
+            (*rq).nr_pref_llc_running = (*rq).nr_pref_llc_running.wrapping_sub(1);
+        }
     }
 }
 #[cfg(CONFIG_SCHED_CACHE)]
@@ -3592,8 +3650,9 @@ unsafe fn account_llc_enqueue(rq: *mut b::rq, p: *mut b::task_struct) {
         }
         let queued = pref == b::rust_fair_task_llc(p);
         (*rq).nr_llc_running = (*rq).nr_llc_running.wrapping_add(1);
-        (*rq).nr_pref_llc_running = (*rq).nr_pref_llc_running.wrapping_add(queued as _);
         (*p).pref_llc_queued = queued as _;
+        // Skipped while delayed; clear_delayed() adds it back on wake.
+        pref_llc_running_inc(rq, p);
         let sd = b::rust_fair_rq_sd_rcu(rq);
         if !sd.is_null() && (pref as c_uint) < (*sd).llc_max {
             let count = (*sd).llc_counts.add(pref as usize);
@@ -3612,7 +3671,10 @@ unsafe fn account_llc_dequeue(rq: *mut b::rq, p: *mut b::task_struct) {
         }
         (*rq).nr_llc_running = (*rq).nr_llc_running.wrapping_sub(1);
         if (*p).pref_llc_queued != 0 {
-            (*rq).nr_pref_llc_running = (*rq).nr_pref_llc_running.wrapping_sub(1);
+            // Skipped if still delayed (set_delayed() already removed it);
+            // clearing pref_llc_queued also stops clear_delayed() from
+            // re-adding it.
+            pref_llc_running_dec(rq, p);
             (*p).pref_llc_queued = 0;
         }
         let sd = b::rust_fair_rq_sd_rcu(rq);
@@ -3626,10 +3688,19 @@ unsafe fn account_llc_dequeue(rq: *mut b::rq, p: *mut b::task_struct) {
 }
 #[cfg(CONFIG_SCHED_CACHE)]
 #[no_mangle]
-pub unsafe extern "C" fn mm_init_sched(mm: *mut b::mm_struct, pcpu: *mut b::sched_cache_time) {
+pub unsafe extern "C" fn mm_init_sched(
+    mm: *mut b::mm_struct,
+    pcpu: *mut b::sched_cache_time,
+) -> c_int {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
+        let grp = b::rust_fair_alloc_sched_cache_group();
+        if grp.is_null() {
+            b::rust_fair_free_cache_time(pcpu);
+            (*mm).__bindgen_anon_1.sched_cache_grp = null_mut();
+            return -(b::ENOMEM as c_int);
+        }
         let mut epoch = 0;
         let mask = b::rust_fair_cpu_possible_mask();
         let mut cpu = b::rust_fair_cpumask_first(mask);
@@ -3641,13 +3712,161 @@ pub unsafe extern "C" fn mm_init_sched(mm: *mut b::mm_struct, pcpu: *mut b::sche
             epoch = (*rq).cpu_epoch;
             cpu = b::rust_fair_cpumask_next(cpu as c_int, mask);
         }
-        b::rust_fair_init_mm_sched_lock(addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.lock));
-        (*mm).__bindgen_anon_1.sc_stat.epoch = epoch;
-        (*mm).__bindgen_anon_1.sc_stat.cpu = -1;
-        (*mm).__bindgen_anon_1.sc_stat.next_scan = b::rust_fair_jiffies();
-        (*mm).__bindgen_anon_1.sc_stat.nr_running_avg = 0;
-        (*mm).__bindgen_anon_1.sc_stat.footprint = 0;
-        b::rust_fair_store_release_cache_time(addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.pcpu_sched), pcpu);
+        b::rust_fair_init_mm_sched_lock(addr_of_mut!((*grp).lock));
+        (*grp).epoch = epoch;
+        (*grp).cpu = -1;
+        (*grp).next_scan = b::rust_fair_jiffies();
+        (*grp).nr_running_avg = 0;
+        (*grp).footprint = 0;
+        b::rust_fair_refcount_set(addr_of_mut!((*grp).refcnt), 1);
+        // Order the initialization above before the per-CPU pointer, and
+        // publish the group last: can_migrate_llc_task() only checks that the
+        // group pointer is non-NULL before it reads the other fields.
+        b::rust_fair_store_release_cache_time(addr_of_mut!((*grp).pcpu_sched), pcpu);
+        store_release_cache_group(addr_of_mut!((*mm).__bindgen_anon_1.sched_cache_grp), grp);
+        0
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+unsafe fn store_release_cache_group(
+    slot: *mut *mut b::sched_cache_group,
+    grp: *mut b::sched_cache_group,
+) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        core::sync::atomic::AtomicPtr::from_ptr(slot)
+            .store(grp, core::sync::atomic::Ordering::Release);
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+unsafe extern "C" fn sched_cache_group_free_rcu(rcu: *mut b::callback_head) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        let grp = rcu
+            .byte_sub(core::mem::offset_of!(b::sched_cache_group, rcu))
+            .cast::<b::sched_cache_group>();
+        b::rust_fair_free_cache_time((*grp).pcpu_sched);
+        b::kfree(grp.cast());
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+unsafe fn sched_cache_group_put(grp: *mut b::sched_cache_group) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        if grp.is_null() || !b::rust_fair_refcount_dec_and_test(addr_of_mut!((*grp).refcnt)) {
+            return;
+        }
+        b::call_rcu(addr_of_mut!((*grp).rcu), Some(sched_cache_group_free_rcu));
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+unsafe fn sched_cache_replace_grp(
+    p: *mut b::task_struct,
+    new: *mut b::sched_cache_group,
+) -> *mut b::sched_cache_group {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        let old = read_once!((*p).sched_cache_grp);
+        store_release_cache_group(addr_of_mut!((*p).sched_cache_grp), new);
+        old
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+#[no_mangle]
+pub unsafe extern "C" fn sched_cache_group_get(
+    grp: *mut b::sched_cache_group,
+) -> *mut b::sched_cache_group {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        // A lockless lookup may find a group whose count already reached zero.
+        if !grp.is_null() && !b::rust_fair_refcount_inc_not_zero(addr_of_mut!((*grp).refcnt)) {
+            return null_mut();
+        }
+        grp
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+#[no_mangle]
+pub unsafe extern "C" fn task_cache_group_get(
+    p: *mut b::task_struct,
+) -> *mut b::sched_cache_group {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        b::rust_fair_rcu_read_lock();
+        let grp = sched_cache_group_get(read_once!((*p).sched_cache_grp));
+        b::rust_fair_rcu_read_unlock();
+        grp
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+#[no_mangle]
+pub unsafe extern "C" fn sched_cache_fork(p: *mut b::task_struct) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        // The child takes its own reference, separate from the one held by the
+        // mm. p is not yet visible to readers, so a plain store is enough.
+        let grp = sched_cache_group_get((*(*p).mm).__bindgen_anon_1.sched_cache_grp);
+        write_once!((*p).sched_cache_grp, grp);
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+#[no_mangle]
+pub unsafe extern "C" fn sched_cache_fork_cleanup(p: *mut b::task_struct) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        // A fork that fails after sched_cache_fork() never reaches exit_mm(),
+        // so drop the reference here. p never became visible to readers.
+        sched_cache_group_put(read_once!((*p).sched_cache_grp));
+        write_once!((*p).sched_cache_grp, null_mut());
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+#[no_mangle]
+pub unsafe extern "C" fn sched_cache_exec_mmap(p: *mut b::task_struct, mm: *mut b::mm_struct) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        // Acquire the new reference before publishing the pointer, then drop the
+        // old one. p is current and the only writer of its own pointer.
+        let new = sched_cache_group_get((*mm).__bindgen_anon_1.sched_cache_grp);
+        sched_cache_group_put(sched_cache_replace_grp(p, new));
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+#[no_mangle]
+pub unsafe extern "C" fn sched_cache_exit_mm(p: *mut b::task_struct) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        let grp = sched_cache_replace_grp(p, null_mut());
+        // Subtract this task's footprint before dropping the reference, so the
+        // group footprint converges as its threads exit. Unlocked for
+        // performance; clamp to avoid underflow.
+        #[cfg(CONFIG_NUMA_BALANCING)]
+        if !grp.is_null() && (*p).total_numa_faults != 0 {
+            let footprint = read_once!((*grp).footprint);
+            let sub = min(footprint, (*p).total_numa_faults);
+            write_once!((*grp).footprint, footprint - sub);
+        }
+        sched_cache_group_put(grp);
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+#[no_mangle]
+pub unsafe extern "C" fn mm_destroy_sched(mm: *mut b::mm_struct) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        sched_cache_group_put((*mm).__bindgen_anon_1.sched_cache_grp);
+        (*mm).__bindgen_anon_1.sched_cache_grp = null_mut();
     }
 }
 #[cfg(CONFIG_SCHED_CACHE)]
@@ -3696,14 +3915,14 @@ unsafe fn fraction_mm_sched(rq: *mut b::rq, pcpu: *mut b::sched_cache_time) -> c
     }
 }
 #[cfg(CONFIG_SCHED_CACHE)]
-unsafe fn get_pref_llc(p: *mut b::task_struct, mm: *mut b::mm_struct) -> c_int {
+unsafe fn get_pref_llc(p: *mut b::task_struct, grp: *mut b::sched_cache_group) -> c_int {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        if mm.is_null() {
+        if grp.is_null() {
             return -1;
         }
-        let cpu = read_once!((*mm).__bindgen_anon_1.sc_stat.cpu);
+        let cpu = read_once!((*grp).cpu);
         let mut llc = -1;
         if cpu != -1 {
             llc = llc_id(cpu);
@@ -3723,31 +3942,34 @@ unsafe fn account_mm_sched(rq: *mut b::rq, p: *mut b::task_struct, delta: i64) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
-        let mm = (*p).mm;
+        let grp = read_once!((*p).sched_cache_grp);
+        // Kernel threads have no cache group; check PF_KTHREAD explicitly to
+        // pair with task_tick_cache().
         if !b::rust_fair_sched_cache_enabled()
             || (*p).sched_class != addr_of!(fair_sched_class)
-            || mm.is_null()
-            || (*mm).__bindgen_anon_1.sc_stat.pcpu_sched.is_null()
+            || (*p).flags & b::PF_KTHREAD != 0
+            || grp.is_null()
+            || (*grp).pcpu_sched.is_null()
         {
             return;
         }
-        let pcpu = b::rust_fair_per_cpu_cache_time((*mm).__bindgen_anon_1.sc_stat.pcpu_sched, b::rust_fair_cpu_of(rq));
+        let pcpu = b::rust_fair_per_cpu_cache_time((*grp).pcpu_sched, b::rust_fair_cpu_of(rq));
         b::rust_fair_raw_spin_lock(addr_of_mut!((*rq).cpu_epoch_lock));
         __update_mm_sched(rq, pcpu);
         (*pcpu).runtime = (*pcpu).runtime.wrapping_add(delta as u64);
         (*rq).cpu_runtime = (*rq).cpu_runtime.wrapping_add(delta as u64);
         let epoch = (*rq).cpu_epoch;
         b::rust_fair_raw_spin_unlock(addr_of_mut!((*rq).cpu_epoch_lock));
-        if epoch.wrapping_sub(read_once!((*mm).__bindgen_anon_1.sc_stat.epoch)) as c_long
+        if epoch.wrapping_sub(read_once!((*grp).epoch)) as c_long
             > llc_epoch_affinity_timeout as c_long
-            || invalid_llc_nr(mm, p, b::rust_fair_cpu_of(rq))
-            || exceed_llc_capacity(mm, b::rust_fair_cpu_of(rq))
+            || invalid_llc_nr(grp, p, b::rust_fair_cpu_of(rq))
+            || exceed_llc_capacity(grp, b::rust_fair_cpu_of(rq))
         {
-            if read_once!((*mm).__bindgen_anon_1.sc_stat.cpu) != -1 {
-                write_once!((*mm).__bindgen_anon_1.sc_stat.cpu, -1);
+            if read_once!((*grp).cpu) != -1 {
+                write_once!((*grp).cpu, -1);
             }
         }
-        let pref = get_pref_llc(p, mm);
+        let pref = get_pref_llc(p, grp);
         if task_running_on_cpu((*rq).cpu, p) != 0 && read_once!((*p).preferred_llc) != pref {
             account_llc_dequeue(rq, p);
             write_once!((*p).preferred_llc, pref);
@@ -3761,34 +3983,38 @@ unsafe fn task_tick_cache(rq: *mut b::rq, p: *mut b::task_struct) {
     // original C caller-side synchronization required by this operation.
     unsafe {
         let work = addr_of_mut!((*p).cache_work);
-        let mm = (*p).mm;
+        let grp = read_once!((*p).sched_cache_grp);
         if !b::rust_fair_sched_cache_enabled()
-            || mm.is_null()
+            || grp.is_null()
             || (*p).flags & b::PF_KTHREAD != 0
-            || (*mm).__bindgen_anon_1.sc_stat.pcpu_sched.is_null()
+            || (*grp).pcpu_sched.is_null()
         {
             return;
         }
         let epoch = (*rq).cpu_epoch;
-        if ((*mm).__bindgen_anon_1.sc_stat.epoch.wrapping_sub(epoch) as c_long) >= 0 {
+        if ((*grp).epoch.wrapping_sub(epoch) as c_long) >= 0 {
             return;
         }
-        b::rust_fair_raw_spin_lock(addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.lock));
+        b::rust_fair_raw_spin_lock(addr_of_mut!((*grp).lock));
         if (*work).next == work {
             b::task_work_add(p, work, b::TWA_RESUME);
-            write_once!((*mm).__bindgen_anon_1.sc_stat.epoch, epoch);
+            write_once!((*grp).epoch, epoch);
         }
-        b::rust_fair_raw_spin_unlock(addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.lock));
+        b::rust_fair_raw_spin_unlock(addr_of_mut!((*grp).lock));
     }
 }
 #[cfg(CONFIG_SCHED_CACHE)]
-unsafe fn get_scan_cpumasks(cpus: *mut b::cpumask, p: *mut b::task_struct) {
+unsafe fn get_scan_cpumasks(
+    cpus: *mut b::cpumask,
+    p: *mut b::task_struct,
+    grp: *mut b::sched_cache_group,
+) {
     // SAFETY: The unsafe caller supplies native object lifetimes and the
     // original C caller-side synchronization required by this operation.
     unsafe {
         #[cfg(CONFIG_NUMA_BALANCING)]
         if b::rust_fair_numa_balancing_enabled() {
-            let cpu = read_once!((*(*p).mm).__bindgen_anon_1.sc_stat.cpu);
+            let cpu = read_once!((*grp).cpu);
             let current = b::rust_fair_task_cpu(p);
             let preferred = (*p).numa_preferred_nid;
             if preferred != b::NUMA_NO_NODE {
@@ -3829,28 +4055,42 @@ unsafe extern "C" fn task_cache_work(work: *mut b::callback_head) {
     // original C caller-side synchronization required by this operation.
     unsafe {
         let p = b::rust_fair_current();
-        let mm = (*p).mm;
-        let now = b::rust_fair_jiffies();
         b::rust_fair_warn_task_cache_work_1(work != addr_of_mut!((*p).cache_work));
         (*work).next = work;
         if (*p).flags & b::PF_EXITING != 0 {
             return;
         }
-        let mut next = read_once!((*mm).__bindgen_anon_1.sc_stat.next_scan);
+        // A reference keeps grp alive: the RCU lock cannot be held across the
+        // cpumask allocation below, which might sleep.
+        let grp = task_cache_group_get(p);
+        if grp.is_null() {
+            return;
+        }
+        task_cache_scan(p, grp);
+        sched_cache_group_put(grp);
+    }
+}
+#[cfg(CONFIG_SCHED_CACHE)]
+unsafe fn task_cache_scan(p: *mut b::task_struct, grp: *mut b::sched_cache_group) {
+    // SAFETY: The unsafe caller supplies native object lifetimes and the
+    // original C caller-side synchronization required by this operation.
+    unsafe {
+        let now = b::rust_fair_jiffies();
+        let mut next = read_once!((*grp).next_scan);
         if (now.wrapping_sub(next) as c_long) < 0 {
             return;
         }
         if !b::rust_fair_try_cmpxchg_ulong(
-            addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.next_scan),
+            addr_of_mut!((*grp).next_scan),
             addr_of_mut!(next),
             now.wrapping_add(max(read_once!(llc_epoch_period) as c_ulong, 1)),
         ) {
             return;
         }
         let current = b::rust_fair_task_cpu(p);
-        if invalid_llc_nr(mm, p, current) || exceed_llc_capacity(mm, current) {
-            if read_once!((*mm).__bindgen_anon_1.sc_stat.cpu) != -1 {
-                write_once!((*mm).__bindgen_anon_1.sc_stat.cpu, -1);
+        if invalid_llc_nr(grp, p, current) || exceed_llc_capacity(grp, current) {
+            if read_once!((*grp).cpu) != -1 {
+                write_once!((*grp).cpu, -1);
             }
             return;
         }
@@ -3865,7 +4105,7 @@ unsafe extern "C" fn task_cache_work(work: *mut b::callback_head) {
         let mut max_occ: c_ulong = 0;
         b::rust_fair_cpus_read_lock();
         b::rust_fair_rcu_read_lock();
-        get_scan_cpumasks(mask, p);
+        get_scan_cpumasks(mask, p, grp);
         let mut cpu = b::rust_fair_cpumask_first(mask);
         while cpu < b::rust_fair_small_cpumask_bits() {
             let sd = b::rust_fair_sd_llc_rcu(cpu as c_int);
@@ -3879,7 +4119,7 @@ unsafe extern "C" fn task_cache_work(work: *mut b::callback_head) {
                     let rq = b::rust_fair_cpu_rq(i as c_int);
                     let occ = fraction_mm_sched(
                         rq,
-                        b::rust_fair_per_cpu_cache_time((*mm).__bindgen_anon_1.sc_stat.pcpu_sched, i as c_int),
+                        b::rust_fair_per_cpu_cache_time((*grp).pcpu_sched, i as c_int),
                     );
                     sum = sum.wrapping_add(occ);
                     if occ > local_max {
@@ -3889,7 +4129,7 @@ unsafe extern "C" fn task_cache_work(work: *mut b::callback_head) {
                     let cur = b::rust_fair_rq_curr_rcu(rq);
                     if !cur.is_null()
                         && (*cur).flags & (b::PF_EXITING | b::PF_KTHREAD) == 0
-                        && (*cur).mm == mm
+                        && read_once!((*cur).sched_cache_grp) == grp
                     {
                         running = running.wrapping_add(1);
                     }
@@ -3899,7 +4139,7 @@ unsafe extern "C" fn task_cache_work(work: *mut b::callback_head) {
                     max_occ = sum;
                     max_cpu = local_cpu;
                 }
-                if llc_id(cpu as c_int) == llc_id(read_once!((*mm).__bindgen_anon_1.sc_stat.cpu)) {
+                if llc_id(cpu as c_int) == llc_id(read_once!((*grp).cpu)) {
                     curr_occ = sum;
                 }
                 b::rust_fair_cpumask_andnot(mask, mask, span);
@@ -3909,9 +4149,9 @@ unsafe extern "C" fn task_cache_work(work: *mut b::callback_head) {
         b::rust_fair_rcu_read_unlock();
         b::rust_fair_cpus_read_unlock();
         if max_occ > curr_occ.wrapping_mul(2) {
-            write_once!((*mm).__bindgen_anon_1.sc_stat.cpu, max_cpu);
+            write_once!((*grp).cpu, max_cpu);
         }
-        update_avg_scale(addr_of_mut!((*mm).__bindgen_anon_1.sc_stat.nr_running_avg), running as u64);
+        update_avg_scale(addr_of_mut!((*grp).nr_running_avg), running as u64);
         b::rust_fair_free_cpumask_var(addr_of_mut!(cpus));
     }
 }
@@ -3924,7 +4164,12 @@ pub unsafe extern "C" fn init_sched_mm(p: *mut b::task_struct) {
         let work = addr_of_mut!((*p).cache_work);
         b::rust_fair_init_task_work(work, Some(task_cache_work));
         (*work).next = work;
+        // dup_task_struct() copied the parent's group pointer, for which the
+        // child holds no reference. Clear it before copy_mm() runs, so the fork
+        // error path never puts a borrowed pointer.
+        write_once!((*p).sched_cache_grp, null_mut());
         (*p).preferred_llc = -1;
+        (*p).pref_llc_queued = 0;
     }
 }
 #[cfg(not(CONFIG_SCHED_CACHE))]
@@ -3942,6 +4187,10 @@ unsafe fn get_pref_llc(_: *mut b::task_struct, _: *mut b::mm_struct) -> c_int {
 unsafe fn account_llc_enqueue(_: *mut b::rq, _: *mut b::task_struct) {}
 #[cfg(not(CONFIG_SCHED_CACHE))]
 unsafe fn account_llc_dequeue(_: *mut b::rq, _: *mut b::task_struct) {}
+#[cfg(not(CONFIG_SCHED_CACHE))]
+unsafe fn pref_llc_running_inc(_: *mut b::rq, _: *mut b::task_struct) {}
+#[cfg(not(CONFIG_SCHED_CACHE))]
+unsafe fn pref_llc_running_dec(_: *mut b::rq, _: *mut b::task_struct) {}
 
 #[cfg(CONFIG_NUMA_BALANCING)]
 #[no_mangle]
@@ -5045,9 +5294,14 @@ unsafe fn task_numa_placement(p: *mut b::task_struct) {
                 }
                 #[cfg(CONFIG_SCHED_CACHE)]
                 {
-                    let footprint =
-                        (read_once!((*(*p).mm).__bindgen_anon_1.sc_stat.footprint) as c_long).wrapping_add(diff);
-                    write_once!((*(*p).mm).__bindgen_anon_1.sc_stat.footprint, max(footprint, 0) as c_ulong);
+                    b::rust_fair_rcu_read_lock();
+                    let grp = read_once!((*p).sched_cache_grp);
+                    if !grp.is_null() {
+                        let footprint =
+                            (read_once!((*grp).footprint) as c_long).wrapping_add(diff);
+                        write_once!((*grp).footprint, max(footprint, 0) as c_ulong);
+                    }
+                    b::rust_fair_rcu_read_unlock();
                 }
             }
             let count = if ng.is_null() { faults } else { group_sum };

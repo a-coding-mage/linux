@@ -108,10 +108,10 @@ unsafe fn fork_mm_alloc_sched(mm: *mut mm_struct) -> c_int {
         if pcpu.is_null() {
             return -(ENOMEM as c_int);
         }
-        // The external initializer publishes pcpu_sched with store-release.
-        // Do not write that field early, including on the allocation failure.
-        rust_fork_mm_init_sched(mm, pcpu);
+        // The external initializer owns pcpu from here, also when it fails.
+        return rust_fork_mm_init_sched(mm, pcpu);
     }
+    #[cfg(not(CONFIG_SCHED_CACHE))]
     0
 }
 
@@ -119,8 +119,7 @@ unsafe fn fork_mm_alloc_sched(mm: *mut mm_struct) -> c_int {
 unsafe fn fork_mm_destroy_sched(mm: *mut mm_struct) {
     #[cfg(CONFIG_SCHED_CACHE)]
     {
-        rust_fork_mm_free_sched_pcpu(*rust_fork_mm_sched_pcpu(mm));
-        *rust_fork_mm_sched_pcpu(mm) = core::ptr::null_mut();
+        rust_fork_mm_destroy_sched(mm);
     }
 }
 

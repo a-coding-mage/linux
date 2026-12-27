@@ -236,7 +236,7 @@ unsafe fn do_wait(wo: *mut wait_opts) -> c_long {
     (*wo).child_wait.func = Some(b::rust_exit_child_wait_callback_native);
     b::add_wait_queue(addr_of_mut!((*(*current).signal).wait_chldexit), addr_of_mut!((*wo).child_wait));
     let retval = loop {
-        b::rust_exit_set_state(TASK_INTERRUPTIBLE as _);
+        b::rust_exit_set_state((TASK_INTERRUPTIBLE | TASK_FREEZABLE) as _);
         let ret = __do_wait(wo) as c_int;
         if ret != -(ERESTARTSYS as c_int) || signal_pending(current) { break ret; }
         b::schedule();

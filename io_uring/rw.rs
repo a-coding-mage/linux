@@ -326,11 +326,15 @@ unsafe fn io_rw_should_reissue(req: *mut io_kiocb) -> bool {
 unsafe fn io_req_end_write(req: *mut io_kiocb) {
     if (*req).flags & REQ_F_ISREG != 0 { rust_rw_end_write(addr_of_mut!((*rw(req)).kiocb)); }
 }
+// Trigger the notifications after having done some IO.
+unsafe fn io_req_io_notify(req: *mut io_kiocb) {
+    if (*rw(req)).kiocb.ki_flags & IOCB_WRITE != 0 { rust_rw_notify_modify(file(req)); }
+    else { rust_rw_notify_access(file(req)); }
+}
+// Finish write accounting and notify, for inline completions only.
 unsafe fn io_req_io_end(req: *mut io_kiocb) {
-    if (*rw(req)).kiocb.ki_flags & IOCB_WRITE != 0 {
-        io_req_end_write(req);
-        rust_rw_notify_modify(file(req));
-    } else { rust_rw_notify_access(file(req)); }
+    if (*rw(req)).kiocb.ki_flags & IOCB_WRITE != 0 { io_req_end_write(req); }
+    io_req_io_notify(req);
 }
 unsafe fn __io_complete_rw_common(req: *mut io_kiocb, res: c_long) {
     if res == (*req).cqe.res as c_long { return; }
@@ -349,7 +353,7 @@ unsafe fn io_fixup_rw_res(req: *mut io_kiocb, mut res: c_long) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn io_req_rw_complete(tw_req: io_tw_req, tw: io_tw_token_t) {
     let req = tw_req.req;
-    io_req_io_end(req);
+    io_req_io_notify(req);
     if (*req).flags & (REQ_F_BUFFER_SELECTED | REQ_F_BUFFER_RING) != 0 {
         (*req).cqe.__bindgen_anon_1.flags |= rust_rw_put_kbuf(req, (*req).cqe.res.max(0), null_mut());
     }
@@ -359,6 +363,8 @@ pub unsafe extern "C" fn io_req_rw_complete(tw_req: io_tw_req, tw: io_tw_token_t
 unsafe extern "C" fn io_complete_rw(kiocb: *mut kiocb, res: c_long) {
     // kiocb is the first field of the generated io_rw overlay and request.
     let req = kiocb.cast::<io_kiocb>();
+    // The ring owner may block in freeze_super() before task_work runs.
+    if (*kiocb).ki_flags & IOCB_WRITE != 0 { io_req_end_write(req); }
     __io_complete_rw_common(req, res);
     rust_rw_set_res(req, io_fixup_rw_res(req, res), 0);
     (*req).__bindgen_anon_4.io_task_work.func = Some(io_req_rw_complete);
@@ -489,6 +495,7 @@ unsafe fn io_rw_init_file(req: *mut io_kiocb, mode: fmode_t, rw_type: c_int) -> 
         (*kiocb).private = null_mut();
         (*kiocb).ki_flags |= IOCB_HIPRI;
         (*req).iopoll_completed = 0;
+        (*req).cqe.__bindgen_anon_1.flags = 0;
         if ctx_flags(ctx) & IORING_SETUP_HYBRID_IOPOLL != 0 {
             (*req).flags &= !REQ_F_IOPOLL_STATE;
             (*req).__bindgen_anon_4.iopoll_start = rust_rw_ktime_get_ns();
@@ -733,7 +740,7 @@ pub unsafe extern "C" fn io_do_iopoll(ctx: *mut io_ring_ctx, force_nonspin: bool
             rust_rw_list_del(node);
             rust_rw_wq_add_tail(req, ctx);
             nr_events = nr_events.wrapping_add(1);
-            (*req).cqe.__bindgen_anon_1.flags = rust_rw_put_kbuf(req, (*req).cqe.res.max(0), null_mut());
+            (*req).cqe.__bindgen_anon_1.flags |= rust_rw_put_kbuf(req, (*req).cqe.res.max(0), null_mut());
             if !rust_rw_is_uring_cmd(req) { io_req_rw_cleanup(req, 0); }
         }
         node = next;

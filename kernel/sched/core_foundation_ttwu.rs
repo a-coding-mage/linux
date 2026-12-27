@@ -50,9 +50,13 @@ pub unsafe extern "C" fn update_rq_avg_idle(rq: *mut rq) {
     // SAFETY: The caller holds the live runqueue's scheduling lock while
     // reading its clock and updating idle-accounting fields.
     unsafe {
-        let delta = lupos_core_rq_clock(rq).wrapping_sub((*rq).idle_stamp);
-        let max = (*rq).max_idle_balance_cost.wrapping_mul(2);
+        let idle_stamp = (*rq).idle_stamp;
+        if idle_stamp == 0 {
+            return;
+        }
+        let delta = lupos_core_rq_clock(rq).wrapping_sub(idle_stamp);
         lupos_core_update_avg(addr_of_mut!((*rq).avg_idle), delta);
+        let max = (*rq).max_idle_balance_cost.wrapping_mul(2);
         if (*rq).avg_idle > max {
             (*rq).avg_idle = max;
         }

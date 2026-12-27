@@ -648,6 +648,8 @@ unsafe fn copy_mm(clone_flags: u64, tsk: *mut task_struct) -> i32 {
     };
     *rust_fork_mm_task_mm(tsk) = mm;
     *rust_fork_mm_task_active_mm(tsk) = mm;
+    #[cfg(CONFIG_SCHED_CACHE)]
+    rust_fork_mm_sched_cache_fork(tsk);
     0
 }
 
@@ -661,9 +663,12 @@ unsafe fn copy_exec_state(clone_flags: u64, tsk: *mut task_struct) -> i32 {
     task_exec_state_copy(tsk)
 }
 
-unsafe fn copy_fs(clone_flags: u64, tsk: *mut task_struct, umh: bool) -> i32 {
+const COPY_FS_UMH: u32 = 1 << 0;
+const COPY_FS_IDLE: u32 = 1 << 1;
+
+unsafe fn copy_fs(clone_flags: u64, tsk: *mut task_struct, flags: u32) -> i32 {
     let current = current_task();
-    let fs = if umh {
+    let fs = if flags & COPY_FS_UMH != 0 {
         if clone_flags & (CLONE_NEWNS as u64 | CLONE_FS as u64) != 0 {
             return -(EINVAL as i32);
         }
@@ -672,6 +677,8 @@ unsafe fn copy_fs(clone_flags: u64, tsk: *mut task_struct, umh: bool) -> i32 {
             return -(EINVAL as i32);
         }
         b::userspace_init_fs
+    } else if flags & COPY_FS_IDLE != 0 {
+        core::ptr::addr_of_mut!(b::init_fs)
     } else {
         let inherited = *rust_fork_mm_task_fs(current);
         rust_fork_mm_warn_fs(inherited != *rust_fork_mm_task_real_fs(current));
@@ -687,6 +694,8 @@ unsafe fn copy_fs(clone_flags: u64, tsk: *mut task_struct, umh: bool) -> i32 {
         let users = rust_fork_mm_fs_users(fs);
         *users = (*users).wrapping_add(1);
         rust_fork_mm_read_sequnlock_excl(lock);
+        *rust_fork_mm_task_fs(tsk) = fs;
+        *rust_fork_mm_task_real_fs(tsk) = fs;
         return 0;
     }
     let copied = copy_fs_struct(fs);

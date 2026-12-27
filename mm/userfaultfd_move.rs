@@ -626,6 +626,7 @@ unsafe fn move_pages(
             }
             if ret != 0 {
                 if ret == error(EAGAIN) as c_long {
+                    ret = 0;
                     continue;
                 }
                 break;

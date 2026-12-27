@@ -450,13 +450,11 @@ unsafe fn ns_put(ns: *mut ns_common) {
     }
 }
 unsafe fn legitimize_ns(kls: *const KListNs, candidate: *mut ns_common) -> *mut ns_common {
-    // SAFETY: candidate is RCU-protected. Only an acquired ref is put on reject.
+    // SAFETY: candidate is RCU-protected; the reference is taken last.
     unsafe {
         if !ns_requested(kls, candidate) { return null_mut(); }
-        let ns = b::rust_nstree_get(candidate);
-        if ns.is_null() { return null_mut(); }
-        if !may_list_ns(kls, ns) { ns_put(ns); return null_mut(); }
-        ns
+        if !may_list_ns(kls, candidate) { return null_mut(); }
+        b::rust_nstree_get(candidate)
     }
 }
 

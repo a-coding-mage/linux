@@ -69,9 +69,10 @@ RX(unsigned long *, mm_hiwater_rss, (struct mm_struct *mm), { return &mm->hiwate
 #ifdef CONFIG_MEMCG
 RX(struct task_struct **, mm_owner, (struct mm_struct *mm), { return &mm->owner; })
 #endif
-#if defined(CONFIG_SCHED_CACHE) && defined(CONFIG_NUMA_BALANCING)
-RX(unsigned long *, mm_footprint, (struct mm_struct *mm), { return &mm->sc_stat.footprint; })
+#ifdef CONFIG_SCHED_CACHE
+RX(void, sched_cache_exit_mm, (struct task_struct *p), { sched_cache_exit_mm(p); })
 #endif
+RX(struct pid *, get_pid, (struct pid *pid), { return get_pid(pid); })
 RX(unsigned long *, page_compound_info, (struct page *p), { return &p->compound_info; })
 RX(unsigned int, page_type_read, (struct page *p), { return data_race(p->page_type); })
 RX(atomic_t *, page_refcount, (struct page *p), { return &p->_refcount; })

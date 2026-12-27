@@ -26,7 +26,11 @@ use kernel::ffi::c_long;
 pub(super) unsafe fn get_boot_config_from_initrd(size_out: *mut usize) -> *mut c_void {
     // SAFETY: early boot supplies the mapped initrd and exclusive bounds/output.
     unsafe {
-        if bindings::initrd_end == 0 {
+        if bindings::initrd_end == 0
+            || bindings::initrd_end < bindings::initrd_start
+            || bindings::initrd_end - bindings::initrd_start
+                < bindings::BOOTCONFIG_MAGIC_LEN as kernel::ffi::c_ulong + 8
+        {
             return core::ptr::null_mut();
         }
         let mut data = (bindings::initrd_end as *mut u8)
@@ -44,16 +48,25 @@ pub(super) unsafe fn get_boot_config_from_initrd(size_out: *mut usize) -> *mut c
             return core::ptr::null_mut();
         }
         let header = data.wrapping_sub(8);
+        if (header as kernel::ffi::c_ulong) < bindings::initrd_start {
+            return core::ptr::null_mut();
+        }
         // get_unaligned_le32 is a header operation, not an external function.
         let size = u32::from_le(header.cast::<u32>().read_unaligned());
         let checksum = u32::from_le(header.add(4).cast::<u32>().read_unaligned());
-        data = header.wrapping_sub(size as usize);
-        if (data as kernel::ffi::c_ulong) < bindings::initrd_start {
+        if size > bindings::XBC_DATA_MAX as u32 {
             main_printk!("get_boot_config_from_initrd",
-                b"\x013bootconfig size %d is greater than initrd size %ld\n\0",
-                size as c_int, bindings::initrd_end.wrapping_sub(bindings::initrd_start) as c_long);
+                b"\x013bootconfig size %u is greater than max size %d\n\0",
+                size, bindings::XBC_DATA_MAX as c_int);
             return core::ptr::null_mut();
         }
+        if size as kernel::ffi::c_ulong > header as kernel::ffi::c_ulong - bindings::initrd_start {
+            main_printk!("get_boot_config_from_initrd",
+                b"\x013bootconfig size %u is greater than initrd size %lu\n\0",
+                size, bindings::initrd_end - bindings::initrd_start);
+            return core::ptr::null_mut();
+        }
+        data = header.wrapping_sub(size as usize);
         let mut sum = 0u32;
         for offset in 0..size as usize {
             sum = sum.wrapping_add(u32::from(data.add(offset).read()));
@@ -151,11 +164,6 @@ pub(super) unsafe fn setup_boot_config() {
                 main_printk!("setup_boot_config",
                     b"\x016No bootconfig data provided, so skipping bootconfig\0");
             }
-            return;
-        }
-        if size >= bindings::XBC_DATA_MAX as usize {
-            main_printk!("setup_boot_config", b"\x013bootconfig size %ld greater than max size %d\n\0",
-                         size as c_long, bindings::XBC_DATA_MAX as c_int);
             return;
         }
         let mut message = core::ptr::null();

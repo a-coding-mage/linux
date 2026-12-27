@@ -535,6 +535,7 @@ unsafe fn free_to_partial_list(
 }
 unsafe fn __slab_try_return_freelist(
     s: *mut kmem_cache,
+    n: *mut kmem_cache_node,
     slab: *mut slab,
     head: *mut Void,
     cnt: i32,
@@ -551,13 +552,19 @@ unsafe fn __slab_try_return_freelist(
     }
     rust_slub_fc_init(&mut new, head, rust_slub_fc_counters(&old));
     rust_slub_fc_set_inuse(&mut new, rust_slub_fc_inuse(&new).wrapping_sub(cnt as u32));
-    slab_update_freelist(
+    let flags = rust_slub_node_lock_irqsave(n);
+    let returned = slab_update_freelist(
         s,
         slab,
         &mut old,
         &mut new,
         c"__slab_try_return_freelist".as_ptr().cast::<CChar>(),
-    )
+    );
+    if returned {
+        add_partial(n, slab, ADD_TO_TAIL);
+    }
+    rust_slub_node_unlock_irqrestore(n, flags);
+    returned
 }
 unsafe fn __slab_free(
     s: *mut kmem_cache,
@@ -713,7 +720,8 @@ unsafe fn __pcs_replace_full_main(
         if !allow_spin {
             return null_mut();
         }
-        empty = alloc_empty_sheaf(s, RSL_GFP_NOWAIT, RSL_SLAB_ALLOC_DEFAULT);
+        // Don't wake up kswapd, it will cause deadlock under pi_lock.
+        empty = alloc_empty_sheaf(s, RSL___GFP_NOWARN, RSL_SLAB_ALLOC_DEFAULT);
         if !empty.is_null() {
             if !rust_slub_pcs_trylock(s) {
                 barn_put_empty_sheaf(barn, empty);
@@ -799,11 +807,6 @@ unsafe extern "C" fn __kfree_rcu_sheaf(
         let mut pcs = rust_slub_this_cpu_sheaves(s);
         if (*pcs).rcu_free.is_null() {
             let alloc_flags = rust_slub_to_alloc_flags(free_flags);
-            let gfp = if allow_spin {
-                RSL_GFP_NOWAIT
-            } else {
-                RSL___GFP_NOWARN
-            };
             if !rust_slub_cache_has_sheaves(s) {
                 rust_slub_pcs_unlock(s);
                 break 'attempt false;
@@ -822,7 +825,7 @@ unsafe extern "C" fn __kfree_rcu_sheaf(
                     (*pcs).rcu_free = empty;
                 } else {
                     rust_slub_pcs_unlock(s);
-                    empty = alloc_empty_sheaf(s, gfp, alloc_flags);
+                    empty = alloc_empty_sheaf(s, RSL___GFP_NOWARN, alloc_flags);
                     if empty.is_null() {
                         break 'attempt false;
                     }
@@ -1593,8 +1596,7 @@ unsafe extern "C" fn rust_slub_refill_objects_node_body(
         }
         if count != 0 {
             let objects = object;
-            if __slab_try_return_freelist(s, slab, objects, count as i32) {
-                rust_slub_list_add(pos, head);
+            if __slab_try_return_freelist(s, n, slab, objects, count as i32) {
                 break;
             }
             let mut tail;

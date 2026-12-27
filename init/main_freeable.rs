@@ -45,7 +45,9 @@ pub(super) unsafe fn kernel_init_freeable() {
         if !pid.is_null() {
             kernel::bindings::refcount_inc(core::ptr::addr_of_mut!((*pid).count).cast());
         }
-        bindings::cad_pid = pid;
+        // rcu_assign_pointer(): order the reference before the publication.
+        core::sync::atomic::AtomicPtr::from_ptr(core::ptr::addr_of_mut!(bindings::cad_pid))
+            .store(pid, core::sync::atomic::Ordering::Release);
 
         #[cfg(all(CONFIG_SMP, CONFIG_X86))]
         {

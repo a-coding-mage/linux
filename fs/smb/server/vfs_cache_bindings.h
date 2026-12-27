@@ -75,6 +75,7 @@ bool rvc_is_err(const void *p);
 bool rvc_is_err_or_null(const void *p);
 void *rvc_err_ptr(long err);
 long rvc_ptr_err(const void *p);
+unsigned int rvc_xchg_work_state(struct ksmbd_work *work, unsigned int state);
 void *rvc_kmalloc(size_t size, gfp_t flags);
 void *rvc_kzalloc(size_t size, gfp_t flags);
 void *rvc_cache_zalloc(struct kmem_cache *cache, gfp_t flags);

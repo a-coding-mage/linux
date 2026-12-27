@@ -13,7 +13,7 @@ unsafe extern "C" fn idle_dummy(_dummy: *mut c_void) -> c_int {
 #[link_section = ".init.text"]
 pub unsafe extern "C" fn fork_idle(cpu: c_int) -> *mut task_struct {
     let mut args: kernel_clone_args = zeroed();
-    args.flags = CLONE_VM as u64;
+    args.flags = (CLONE_VM | CLONE_FS) as u64;
     args.fn_ = Some(idle_dummy);
     args.fn_arg = null_mut();
     args.set_kthread(1);

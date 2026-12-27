@@ -47,6 +47,8 @@ struct list_head *rvc_rcu_list_next(struct list_head *node)
 struct ksmbd_conn *rvc_read_conn(struct ksmbd_file *fp) { return READ_ONCE(fp->conn); }
 struct ksmbd_tree_connect *rvc_read_tcon(struct ksmbd_file *fp) { return READ_ONCE(fp->tcon); }
 unsigned int rvc_read_fstate(struct ksmbd_file *fp) { return READ_ONCE(fp->f_state); }
+unsigned int rvc_xchg_work_state(struct ksmbd_work *work, unsigned int state)
+{ return xchg(&work->state, state); }
 struct inode *rvc_d_inode(struct dentry *d) { return d_inode(d); }
 struct inode *rvc_file_inode(struct file *f) { return file_inode(f); }
 struct mnt_idmap *rvc_file_mnt_idmap(struct file *f) { return file_mnt_idmap(f); }

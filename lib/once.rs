@@ -149,12 +149,12 @@ pub unsafe extern "C" fn __do_once_sleepable_start(done: *mut bool) -> bool {
 /// # Safety
 /// once_mutex is held by a matching __do_once_sleepable_start().
 #[no_mangle]
-pub unsafe extern "C" fn __do_once_sleepable_done(done: *mut bool, once_key: *mut static_key_true, _mod: *mut module) {
+pub unsafe extern "C" fn __do_once_sleepable_done(done: *mut bool, once_key: *mut static_key_true, mod_: *mut module) {
     // SAFETY: forwarded caller contract.
     unsafe {
         *done = true;
         lupos_once_mutex_unlock();
-        lupos_once_branch_disable(once_key);
+        once_disable_jump(once_key, mod_);
     }
 }
 // EXPORT_SYMBOL(__do_once_sleepable_done);

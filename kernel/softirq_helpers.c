@@ -153,7 +153,7 @@ void lupos_sirq_timer_or(unsigned long value) { __this_cpu_or(pending_timer_soft
  * archive slot. This TU defines no daemon, tasklet, BH, IRQ or dispatch body. */
 extern int __init lupos_spawn_ksoftirqd(void);
 early_initcall(lupos_spawn_ksoftirqd);
-EXPORT_SYMBOL(_local_interrupt_disable);
+EXPORT_SYMBOL(_local_interrupt_save_state);
 EXPORT_SYMBOL(_local_interrupt_enable);
 #ifdef CONFIG_TRACE_IRQFLAGS
 EXPORT_PER_CPU_SYMBOL_GPL(hardirqs_enabled);

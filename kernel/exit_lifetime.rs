@@ -83,7 +83,9 @@ pub unsafe extern "C" fn release_task(mut p: *mut task_struct) {
         b::dec_rlimit_ucounts(task_ucounts(p), UCOUNT_RLIMIT_NPROC, 1);
         b::pidfs_exit(p);
         #[cfg(CONFIG_CGROUPS)] b::cgroup_task_release(p);
-        let thread_pid = task_pid(p);
+        // Pin thread_pid before __unhash_process() clears it. The last PIDTYPE
+        // detach can otherwise free it before proc_flush_pid().
+        let thread_pid = b::rust_exit_get_pid(task_pid(p));
         b::rust_exit_tasklist_write_lock_irq();
         ptrace_release_task(p);
         __exit_signal(&mut post, p);
@@ -98,11 +100,12 @@ pub unsafe extern "C" fn release_task(mut p: *mut task_struct) {
         }
         b::rust_exit_tasklist_write_unlock_irq();
         #[cfg(CONFIG_PROC_FS)] b::proc_flush_pid(thread_pid);
+        b::put_pid(thread_pid);
         b::exit_cred_namespaces(p);
         b::add_device_randomness(addr_of!((*p).se.sum_exec_runtime).cast(), size_of_val_raw(addr_of!((*p).se.sum_exec_runtime)) as _);
         b::free_pids(post.as_mut_ptr());
         b::release_thread(p);
-        b::flush_sigqueue(addr_of_mut!((*p).pending));
+        // p->pending has been flushed already in exit_signals().
         if thread_group_leader(p) { b::flush_sigqueue(addr_of_mut!((*(*p).signal).shared_pending)); }
         put_task_struct_rcu_user(p);
         if !zap_leader { break; }

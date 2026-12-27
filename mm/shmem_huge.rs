@@ -293,7 +293,8 @@ pub unsafe extern "C" fn shmem_allowable_huge_orders(
         return 0;
     }
     let global = shmem_huge_global_enabled(inode, index, end, force, vma, flags);
-    if vma.is_null() || !vma_is_anon_shmem(vma) {
+    // Tmpfs huge pages allocation or forced collapse ignores sysfs configs.
+    if vma.is_null() || !vma_is_anon_shmem(vma) || force {
         return global as c_ulong;
     }
     if rust_shmem_data_shmem_huge == RUST_SHMEM_SHMEM_HUGE_DENY {

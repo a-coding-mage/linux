@@ -352,6 +352,20 @@ pub unsafe extern "C" fn rt_mutex_pre_schedule() {
         sched_submit_work(current);
     }
 }
+// Used within the futex syscall context, skips sched_submit_work() because none
+// of its work will be done. The assertions ensure that this is the case.
+#[cfg(CONFIG_RT_MUTEXES)]
+#[no_mangle]
+pub unsafe extern "C" fn rt_mutex_futex_pre_schedule() {
+    // SAFETY: The futex caller owns current's sched_rt_mutex transition.
+    unsafe {
+        let current = lupos_core_current();
+        lupos_core_lockdep_assert_futex_worker(current);
+        let old = lupos_core_task_sched_rt_mutex(current);
+        lupos_core_set_task_sched_rt_mutex(current, true);
+        lupos_core_lockdep_assert_site_7638(!old);
+    }
+}
 #[cfg(CONFIG_RT_MUTEXES)]
 #[no_mangle]
 pub unsafe extern "C" fn rt_mutex_schedule() {
@@ -370,6 +384,17 @@ pub unsafe extern "C" fn rt_mutex_post_schedule() {
     unsafe {
         let current = lupos_core_current();
         sched_update_worker(current);
+        let old = lupos_core_task_sched_rt_mutex(current);
+        lupos_core_set_task_sched_rt_mutex(current, false);
+        lupos_core_lockdep_assert_site_7651(old);
+    }
+}
+#[cfg(CONFIG_RT_MUTEXES)]
+#[no_mangle]
+pub unsafe extern "C" fn rt_mutex_futex_post_schedule() {
+    // SAFETY: The resumed futex caller owns current's matching transition.
+    unsafe {
+        let current = lupos_core_current();
         let old = lupos_core_task_sched_rt_mutex(current);
         lupos_core_set_task_sched_rt_mutex(current, false);
         lupos_core_lockdep_assert_site_7651(old);

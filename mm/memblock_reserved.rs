@@ -371,8 +371,6 @@ pub unsafe extern "C" fn rust_memblock_reserve_mem(mut p: *mut CChar) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn rust_memblock_debug_show(m: *mut seq_file, _private: *mut Void) -> i32 {
     let ty = (*m).private.cast::<memblock_type>();
-    // Match the original first-set-known-flag presentation, including UNKNOWN
-    // for a region whose only bit is MEMBLOCK_RSRV_HUGETLB.
     let names = [
         c"HOTPLUG",
         c"MIRROR",
@@ -381,6 +379,7 @@ pub unsafe extern "C" fn rust_memblock_debug_show(m: *mut seq_file, _private: *m
         c"RSV_NIT",
         c"RSV_KERN",
         c"KHO_SCRATCH",
+        c"RSV_HUGETLB",
     ];
     for i in 0..(*ty).cnt {
         let r = region(ty, i);
@@ -398,17 +397,26 @@ pub unsafe extern "C" fn rust_memblock_debug_show(m: *mut seq_file, _private: *m
         } else {
             seq_printf(m, c"%4c ".as_ptr().cast::<CChar>(), b'x' as i32);
         }
-        let mut name = c"NONE";
         if (*r).flags != 0 {
-            name = c"UNKNOWN";
-            for (j, flag_name) in names.iter().enumerate() {
-                if (*r).flags & (1 << j) != 0 {
-                    name = flag_name;
-                    break;
+            let mut flags = (*r).flags as u32;
+            let mut first = true;
+            let mut j = 0;
+            while flags != 0 {
+                if flags & 1 != 0 {
+                    if !first {
+                        seq_putc(m, b'|' as CChar);
+                    }
+                    let name = names.get(j).copied().unwrap_or(c"UNKNOWN");
+                    seq_puts(m, name.as_ptr().cast::<CChar>());
+                    first = false;
                 }
+                j += 1;
+                flags >>= 1;
             }
+            seq_putc(m, b'\n' as CChar);
+        } else {
+            seq_printf(m, c"%s\n".as_ptr().cast::<CChar>(), c"NONE".as_ptr());
         }
-        seq_printf(m, c"%s\n".as_ptr().cast::<CChar>(), name.as_ptr());
     }
     0
 }

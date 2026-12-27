@@ -193,8 +193,10 @@ pub unsafe extern "C" fn sched_tick() {
         }
         lupos_core_header_sched_clock_tick();
         lupos_core_rq_lock(rq, rf);
+        let curr = lupos_core_rq_curr(rq);
+        // Scheduler accounting goes to the donor task.
         let donor = lupos_core_rq_donor(rq);
-        lupos_core_header_psi_account_irqtime(rq, donor, null_mut());
+        lupos_core_header_psi_account_irqtime(rq, curr, null_mut());
         update_rq_clock(rq);
         let pressure = lupos_core_arch_scale_hw_pressure(lupos_core_cpu_of(rq));
         lupos_core_header_update_hw_load_avg(lupos_core_rq_clock_task(rq), rq, pressure as u64);
@@ -216,8 +218,8 @@ pub unsafe extern "C" fn sched_tick() {
             resched_latency_warn(cpu, latency);
         }
         lupos_core_header_perf_event_task_tick();
-        if (*donor).flags & LUPOS_CORE_PF_WQ_WORKER != 0 {
-            wq_worker_tick(donor);
+        if (*curr).flags & LUPOS_CORE_PF_WQ_WORKER != 0 {
+            wq_worker_tick(curr);
         }
         if !lupos_core_header_scx_switched_all() {
         (*rq).idle_balance = idle_cpu(cpu) as u8;

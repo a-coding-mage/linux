@@ -6,6 +6,7 @@
 #include <linux/errno.h>
 #include <linux/parser.h>
 #include <linux/slab.h>
+#include <linux/rcupdate.h>
 #include "utf8n.h"
 
 /* Only macro/header-inline boundaries; core control flow stays in Rust. */

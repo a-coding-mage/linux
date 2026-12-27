@@ -130,9 +130,7 @@ unsafe fn wakeup_softirqd() {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn _local_interrupt_disable() {
-    // include/linux/interrupt_rc.h::__local_interrupt_disable, in Rust.
-    let flags = lupos_sirq_irq_save();
+pub unsafe extern "C" fn _local_interrupt_save_state(flags: c_ulong) {
     lupos_sirq_interrupt_state_write(flags);
 }
 #[no_mangle]
@@ -315,7 +313,6 @@ unsafe fn irq_exit_common() {
     account_hardirq_exit(current_task());
     lupos_sirq_preempt_sub(RUST_SIRQ_HARDIRQ_OFFSET);
     if !in_interrupt()
-        && lupos_sirq_preempt_count() & RUST_SIRQ_HARDIRQ_DISABLE_MASK == 0
         && lupos_sirq_pending() != 0
     {
         lupos_sirq_hrtimer_rearm();
