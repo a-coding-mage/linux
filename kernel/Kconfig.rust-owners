@@ -298,6 +298,27 @@ config RUST_CLOCKEVENTS
 	  per CPU data, inline functions and the sysfs files stay native in
 	  the _helpers.c file of each.
 
+config RUST_TICK_BROADCAST
+	bool "Rust implementation of the tick broadcast"
+	depends on RUST && 64BIT && SMP
+	depends on GENERIC_CLOCKEVENTS_BROADCAST && TICK_ONESHOT
+	default y
+	help
+	  Build kernel/time/tick-broadcast.rs and tick-broadcast-hrtimer.rs,
+	  which wake CPUs whose own timer stops in deep idle states. The lock, CPU masks and per CPU
+	  data stay native in kernel/time/tick-broadcast_helpers.c.
+
+config RUST_TICK_SCHED
+	bool "Rust implementation of the tick that stops when a CPU is idle"
+	depends on RUST && 64BIT && SMP && NO_HZ_COMMON && HIGH_RES_TIMERS
+	depends on !HAVE_VIRT_CPU_ACCOUNTING_IDLE
+	default y
+	help
+	  Build kernel/time/tick-sched.rs, which advances jiffies, runs the
+	  tick from a timer, and stops the tick on idle CPUs and those of
+	  nohz_full=. Per CPU data, locks, boot parameters, messages and trace
+	  points stay native in kernel/time/tick-sched_helpers.c.
+
 config RUST_JIFFIES
 	bool "Rust implementation of the jiffies conversions for sysctls"
 	depends on RUST && 64BIT

@@ -108,6 +108,7 @@
 #include <linux/slab.h>
 #include <linux/sys_soc.h>
 #include <linux/task_work.h>
+#include <linux/tick.h>
 #include <linux/tracepoint.h>
 #include <linux/usb.h>
 #include <linux/union_find.h>
@@ -119,6 +120,8 @@
 #include <net/genetlink.h>
 #include <net/netlink.h>
 #include <trace/events/rust_sample.h>
+
+#include "../../kernel/time/tick-sched.h"
 
 #ifdef CONFIG_RUST_EARLYCPIO
 #include <linux/earlycpio.h>

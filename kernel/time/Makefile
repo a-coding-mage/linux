@@ -30,11 +30,11 @@ endif
 
 obj-$(CONFIG_GENERIC_CLOCKEVENTS)		+= $(if $(CONFIG_RUST_CLOCKEVENTS),clockevents_rust.o clockevents_helpers.o tick-common_rust.o tick-common_helpers.o,clockevents.o tick-common.o)
 ifeq ($(CONFIG_GENERIC_CLOCKEVENTS_BROADCAST),y)
- obj-y						+= tick-broadcast.o
- obj-$(CONFIG_TICK_ONESHOT)			+= tick-broadcast-hrtimer.o
+ obj-y						+= $(if $(CONFIG_RUST_TICK_BROADCAST),tick-broadcast_rust.o tick-broadcast_helpers.o,tick-broadcast.o)
+ obj-$(CONFIG_TICK_ONESHOT)			+= $(if $(CONFIG_RUST_TICK_BROADCAST),tick-broadcast-hrtimer_rust.o,tick-broadcast-hrtimer.o)
 endif
 obj-$(CONFIG_GENERIC_SCHED_CLOCK)		+= sched_clock.o
-obj-$(CONFIG_TICK_ONESHOT)			+= $(if $(CONFIG_RUST_CLOCKEVENTS),tick-oneshot_rust.o tick-oneshot_helpers.o,tick-oneshot.o) tick-sched.o
+obj-$(CONFIG_TICK_ONESHOT)			+= $(if $(CONFIG_RUST_CLOCKEVENTS),tick-oneshot_rust.o tick-oneshot_helpers.o,tick-oneshot.o) $(if $(CONFIG_RUST_TICK_SCHED),tick-sched_rust.o tick-sched_helpers.o,tick-sched.o)
 obj-$(CONFIG_LEGACY_TIMER_TICK)			+= tick-legacy.o
 ifeq ($(CONFIG_SMP),y)
  obj-$(CONFIG_NO_HZ_COMMON)			+= timer_migration.o
